@@ -20,12 +20,15 @@ func main() {
 	pass := flag.String("password", "", "login password (required unless demo login)")
 	register := flag.Bool("register", false, "register account before login")
 	cluster := flag.Bool("cluster", false, "use 3-part routes (serverType.service.method) for cluster backends")
+	sendMsg := flag.String("send", "", "send one chat message then exit (non-interactive)")
+	expectPush := flag.String("expect-push", "", "wait for onMessage containing this substring then exit")
+	timeoutSec := flag.Int("timeout", 15, "seconds for --expect-push / --send wait")
 	flag.Parse()
 
 	username := strings.TrimSpace(*user)
 	password := strings.TrimSpace(*pass)
 	if username == "" {
-		fmt.Fprintln(os.Stderr, "usage: client --addr host:port --user name [--password pass] [--register] [--cluster]")
+		fmt.Fprintln(os.Stderr, "usage: client --addr host:port --user name [--password pass] [--register] [--cluster] [--send msg] [--expect-push substr]")
 		os.Exit(2)
 	}
 
@@ -71,9 +74,38 @@ func main() {
 		os.Exit(1)
 	}
 
+	fmt.Printf("logged in as %s via %s (cluster=%v)\n", username, *addr, *cluster)
+
+	expect := strings.TrimSpace(*expectPush)
+	send := strings.TrimSpace(*sendMsg)
+	timeout := time.Duration(*timeoutSec) * time.Second
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+
+	if expect != "" {
+		if err := waitForPush(c, expect, timeout); err != nil {
+			fmt.Fprintf(os.Stderr, "expect-push: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("got expected push containing %q\n", expect)
+		return
+	}
+
+	if send != "" {
+		body, _ := json.Marshal(map[string]string{"content": send})
+		if err := c.SendNotify(rt("room.message"), body); err != nil {
+			fmt.Fprintf(os.Stderr, "send: %v\n", err)
+			os.Exit(1)
+		}
+		// 给 NATS push 一点时间发出；非交互模式随即退出。
+		time.Sleep(500 * time.Millisecond)
+		fmt.Printf("sent %q\n", send)
+		return
+	}
+
 	go drainPushes(c)
 
-	fmt.Printf("logged in as %s via %s (cluster=%v)\n", username, *addr, *cluster)
 	fmt.Println("type a message and press Enter; Ctrl+D to quit")
 
 	sc := bufio.NewScanner(os.Stdin)
@@ -85,6 +117,36 @@ func main() {
 		body, _ := json.Marshal(map[string]string{"content": text})
 		if err := c.SendNotify(rt("room.message"), body); err != nil {
 			fmt.Fprintf(os.Stderr, "send: %v\n", err)
+		}
+	}
+}
+
+// waitForPush 等待 onMessage 内容包含 want（用于跨 connector / 双 room 烟雾）。
+func waitForPush(c *client.Client, want string, timeout time.Duration) error {
+	deadline := time.After(timeout)
+	for {
+		select {
+		case <-deadline:
+			return fmt.Errorf("timeout waiting for onMessage containing %q", want)
+		case msg := <-c.MsgChannel():
+			if msg == nil {
+				continue
+			}
+			if msg.Type == message.Push || msg.Type == message.Notify {
+				if msg.Route == "onMessage" {
+					var m struct {
+						Name    string `json:"name"`
+						Content string `json:"content"`
+					}
+					_ = json.Unmarshal(msg.Data, &m)
+					fmt.Printf("[%s] %s\n", m.Name, m.Content)
+					if strings.Contains(m.Content, want) || strings.Contains(string(msg.Data), want) {
+						return nil
+					}
+					continue
+				}
+				printPush(msg)
+			}
 		}
 	}
 }

@@ -1,0 +1,55 @@
+# 双 room 烟雾覆盖层：与默认 compose 叠加。
+# 用法：
+#   docker compose -f docker-compose.yml -f docker-compose.dual-room.yml up -d --build
+#   make verify-dual-room
+#
+# 前提：集群 Groups 已是 etcd（本仓默认）。稳定 server.ID 便于日志/排障；
+# PITAYA_REQUIRE_STABLE_SERVER_ID=1 时缺少 ID 会直接启动失败。
+
+services:
+  room:
+    environment:
+      PITAYA_SERVER_ID: room-10
+      PITAYA_REQUIRE_STABLE_SERVER_ID: "1"
+    command: ["--type", "room", "--node_id", "10", "--health_port", "8008"]
+
+  room-2:
+    build: .
+    command: ["--type", "room", "--node_id", "11", "--health_port", "8008"]
+    environment:
+      PITAYA_ETCD_ENDPOINTS: etcd:2379
+      PITAYA_NATS_URL: nats://nats:4222
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-compose-dev-secret}
+      LUBAN_DATA_DIR: /app/data/cfg
+      PITAYA_ENV: ${PITAYA_ENV:-development}
+      PITAYA_SERVER_ID: room-11
+      PITAYA_REQUIRE_STABLE_SERVER_ID: "1"
+    ports:
+      - "18085:8008"
+    depends_on:
+      etcd:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    restart: unless-stopped
+
+  connector-1:
+    environment:
+      PITAYA_SERVER_ID: connector-1
+      PITAYA_REQUIRE_STABLE_SERVER_ID: "1"
+    depends_on:
+      room-2:
+        condition: service_started
+
+  connector-2:
+    environment:
+      PITAYA_SERVER_ID: connector-2
+      PITAYA_REQUIRE_STABLE_SERVER_ID: "1"
+    depends_on:
+      room-2:
+        condition: service_started
+
+  account:
+    environment:
+      PITAYA_SERVER_ID: account-5
+      PITAYA_REQUIRE_STABLE_SERVER_ID: "1"

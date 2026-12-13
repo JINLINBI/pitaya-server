@@ -1,0 +1,104 @@
+# 多副本运营心智（connector / room / account）
+
+本文说明本仓集群下「加副本」时什么能扩、什么会坏、怎么验收。
+
+## 一句话结论
+
+| 角色 | 默认可水平扩展？ | 关键依赖 |
+|------|------------------|--------|
+| **connector** | 是（compose 已 ×2） | 客户端 sticky 到同一 frontend；push 经 NATS 用户主题 |
+| **room** | 大厅聊天：**可以**（需 etcd Groups，本仓集群默认） | 稳定 `server.ID`；无 Memory Groups |
+| **account** | **否**（当前 SQLite 单卷） | 换 Postgres/MySQL 共享库前保持 1 副本 |
+
+## Memory vs etcd Groups
+
+大厅成员存在 Pitaya **Groups**（组名 `lobby`）。
+
+| 模式 | Groups 实现 | 含义 |
+|------|-------------|------|
+| 单体 `monolith` | **Memory** | 仅本进程；无跨节点共享 |
+| 集群 `connector` / `room` / `account` | **etcd**（`PITAYA_ETCD_ENDPOINTS`） | 所有节点看到同一 `lobby` 成员 |
+
+启动路径：`internal/serverwire.NewGroupService` —— 集群且未配 etcd 会**直接失败**（不会静默落到 Memory）。
+
+Pitaya 官方 cluster demo 常用 Memory Groups；**本仓刻意不用**，否则第二台 room 上的 `join` / `message` 看不到另一副本上的成员，跨 connector 广播会丢。
+
+## Sticky session / frontend affinity
+
+- TCP 连接落在哪台 connector，会话就在那台（本机 session）。
+- 客户端应对 **同一用户保持连同一 connector**（hostPort `38080` / `38081` 或 LB sticky）。
+- Push：`GroupBroadcast` → NATS `pitaya/connector/user/{uid}/push`，由绑定该 uid 的 connector 投递；**不需要** room 知道 frontend ID。
+- 默认开启 Pitaya **unique session**：同一 uid 在第二台 connector bind 会踢掉旧会话。
+
+断线退大厅：集群 room **不能** `session.OnClose`（`ErrOnCloseBackend`）。本仓在 **connector** 的 `SessionPool.OnSessionClose` 上从 etcd `lobby` 退组。
+
+## 扩容指南
+
+### connector
+
+- 加副本即可分担接入；客户端分端口或 LB。
+- 验收：`make cluster-smoke` / `make verify`（跨 frontend 广播）。
+
+### room
+
+- **今日可加第二副本**（etcd Groups + 默认 random 路由）。
+- `room.join` / `room.message` 可能打到不同 room 进程；成员与广播仍一致，因为 Groups 在 etcd。
+- 玩法若变成「房间内权威状态在进程内存」，则需要自定义路由 / 按 roomId sticky，**当前大厅没有这块**。
+- 每副本设不同稳定 ID（见下）。
+
+### account
+
+- 持有 SQLite 卷；第二副本抢同一文件或不共享数据 → **禁止**。
+- 扩展前：`DATABASE_DRIVER` + 共享 DSN（Postgres/MySQL），再考虑多副本与迁移。
+
+## 第二台 room 今天会怎样
+
+| 若… | 结果 |
+|-----|------|
+| 集群 + etcd Groups（本仓默认） | 大厅 join/广播应跨副本工作；用 `make verify-dual-room` 证明 |
+| 误用 Memory Groups | 成员分裂，跨副本 / 跨 connector 聊天丢消息 |
+| 两副本相同 `PITAYA_SERVER_ID` | etcd SD 互相覆盖，路由紊乱；必须唯一 |
+| 依赖 backend `OnClose` 退组 | 不会执行；须靠 connector 钩子（已接好） |
+
+## `PITAYA_SERVER_ID` / `PITAYA_SERVER_SERIAL` / `--node_id`
+
+Pitaya 默认 `server.ID` 为 UUID。多副本运维建议稳定 ID：
+
+| 来源 | 优先级 |
+|------|--------|
+| `PITAYA_SERVER_ID` | 最高 |
+| `PITAYA_SERVER_SERIAL` | 次之（与 Pomelo serial 心智对齐的别名） |
+| `--node_id N`（N>0） | 推导 `{type}-{N}`，如 `room-10` |
+| 都无 | 保留 UUID |
+
+`PITAYA_REQUIRE_STABLE_SERVER_ID=1` 时三者皆空 → **启动失败**（dual-room compose 已开启）。
+
+日志含 `server_id=...`；metadata 带 `node_id`。
+
+## 怎么验收
+
+```bash
+# 默认：connector×2 + account×1 + room×1，跨 frontend 广播
+make verify
+
+# 双 room：叠加 docker-compose.dual-room.yml（room-10 + room-11，健康口 18085）
+make verify-dual-room
+
+# 仅烟雾（假定已 up）
+make cluster-smoke
+make dual-room-smoke   # 会 up dual-room 并跑跨 frontend 烟雾
+```
+
+CLI 辅助：
+
+```bash
+# 等待 push（烟雾用）
+go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --register --cluster \
+  --expect-push TOKEN --timeout 30
+
+# 发一条后退出
+go run ./cmd/client --addr 127.0.0.1:38080 --user alice --password secret --register --cluster \
+  --send "hello TOKEN"
+```
+
+健康口：connector `18081`/`18082`，account `18083`，room `18084`，dual-room 第二 room `18085`。

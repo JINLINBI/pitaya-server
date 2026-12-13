@@ -19,8 +19,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 常用命令
 
 ```bash
-# 默认验收（集群 up + 健康等待 + 烟雾）
+# 默认验收（集群 up + 健康等待 + 跨 frontend 广播烟雾）
 make verify
+# 双 room 验收（compose 叠加 + 第二 room 健康口 18085）
+make verify-dual-room
 
 # 单体（同进程 connector + account + mailbox + room）
 AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250
@@ -69,6 +71,7 @@ docs/adding-a-service.md      新服务注册约定
 
 - `PITAYA_ETCD_ENDPOINTS`（逗号分隔，如 `etcd:2379`；集群下同时用于 **Groups** 与 SD）
 - `PITAYA_NATS_URL`（如 `nats://nats:4222`）
+- `PITAYA_SERVER_ID` / `PITAYA_SERVER_SERIAL` / `--node_id`（稳定 `server.ID`；`PITAYA_REQUIRE_STABLE_SERVER_ID=1` 时缺一不可）
 
 CLI / 容器参数（对齐 BTA workload）：
 
@@ -94,6 +97,8 @@ CLI / 容器参数（对齐 BTA workload）：
 集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`；`connector.bind` 仍两段。
 
 Push：`onMessage` / `onNewUser` / `onMembers`。大厅 group：`lobby`；`GroupBroadcast` frontend 类型固定 `connector`。
+
+多副本运营（Memory vs etcd Groups、sticky、扩容、双 room、`PITAYA_SERVER_ID`）：见 [docs/multi-replica.md](./docs/multi-replica.md)。
 
 ## 与 BTA 的契约
 

@@ -24,11 +24,14 @@ make verify
 | `make rebuild` | 强制重建并重启 |
 | `make logs` / `make ps` | 看日志 / 状态 |
 | `make wait-healthy` | 轮询 `18081–18084/healthz` |
-| `make cluster-smoke` | 仅烟雾（假定已 up） |
+| `make cluster-smoke` | 仅烟雾（假定已 up；含跨 frontend 广播） |
+| `make verify-dual-room` | 双 room 叠加 compose + 跨 frontend 烟雾 |
 | `make test` | `go test ./...` |
 | `make clean` | down -v + 清理 bin |
 
 可选：复制 `.env.example` 为 `.env`，统一改 `AUTH_JWT_SECRET`（所有服务必须一致）。
+
+多副本运营心智（何时 Memory/etcd Groups、sticky、扩 connector/room/account、双 room 限制与验收）：见 [docs/multi-replica.md](./docs/multi-replica.md)。
 
 ## 本地单体（开发）
 
@@ -70,9 +73,9 @@ go run ./cmd/client --addr 127.0.0.1:38080 --user alice --password secret --regi
 go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --register --cluster
 ```
 
-健康口：connector `18081`/`18082`，account `18083`，room `18084`。
+健康口：connector `18081`/`18082`，account `18083`，room `18084`（`verify-dual-room` 时第二 room `18085`）。
 
-账户与邮箱数据在 **account** 服务 SQLite 卷；connector / room 不连库。
+账户与邮箱数据在 **account** 服务 SQLite 卷；connector / room 不连库。account **勿**水平扩展，除非先换共享 DB。
 
 ## 启动参数
 
@@ -87,7 +90,9 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 
 | 变量 | 说明 |
 |------|------|
-| `PITAYA_ETCD_ENDPOINTS` / `PITAYA_NATS_URL` | **集群必填**（etcd 亦用于共享 lobby 群组） |
+| `PITAYA_ETCD_ENDPOINTS` / `PITAYA_NATS_URL` | **集群必填**（etcd 亦用于共享 lobby 群组与 SD） |
+| `PITAYA_SERVER_ID` / `PITAYA_SERVER_SERIAL` | 稳定 Pitaya `server.ID`（优先 ID）；未设时 `--node_id` 推导 `{type}-{n}`，否则 UUID |
+| `PITAYA_REQUIRE_STABLE_SERVER_ID` | `1` 时缺少稳定 ID 则启动失败（dual-room compose 开启） |
 | `AUTH_JWT_SECRET` | JWT 密钥（connector + account 需一致）；集群 / `PITAYA_ENV=production` 禁止默认 `dev-change-me`，且至少 16 字符 |
 | `PITAYA_ENV` | `development`（默认）\| `production`；生产拒绝 `ALLOW_DEMO_LOGIN` |
 | `DATABASE_DSN` / `DATABASE_DRIVER` | 默认 SQLite 文件 `pitaya.db`；生产可 postgres/mysql DSN |
@@ -95,7 +100,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 | `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload`；生产缺省不设更安全 |
 | `ALLOW_DEMO_LOGIN` | `1` 时允许无密码 `connector.login` |
 
-启动失败时 bootstrap 会打印多行 `invalid runtime config:` 说明缺哪项。
+启动失败时 bootstrap 会打印多行 `invalid runtime config:` 说明缺哪项；server ID / Groups 误配也会在启动期 `log.Fatal`。
 
 ## 客户端路由
 
