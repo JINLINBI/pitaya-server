@@ -1,6 +1,11 @@
 # 可选参考配置。运行时优先读环境变量：
 #   PITAYA_ETCD_ENDPOINTS=etcd:2379
 #   PITAYA_NATS_URL=nats://nats:4222
+#   PITAYA_SERVER_ID=room-10          # 稳定 server.ID（或 PITAYA_SERVER_SERIAL）
+#   PITAYA_REQUIRE_STABLE_SERVER_ID=1 # 缺稳定 ID 则启动失败
+#
+# 集群 Groups 必须走 etcd（与 SD 同 endpoints）；勿在集群用 Memory Groups。
+# 详见 docs/multi-replica.md。
 #
 # pitaya 默认即 localhost:2379 / nats://localhost:4222。
 

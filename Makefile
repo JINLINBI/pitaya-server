@@ -1,4 +1,4 @@
-.PHONY: build test luban up down rebuild logs ps wait-healthy cluster-smoke verify clean
+.PHONY: build test luban up down rebuild logs ps wait-healthy cluster-smoke dual-room-smoke verify verify-dual-room clean
 
 build:
 	go build -o bin/server ./cmd/server
@@ -12,11 +12,16 @@ luban:
 
 # --- 集群部署 ---
 
+COMPOSE_DUAL := -f docker-compose.yml -f docker-compose.dual-room.yml
+
 up:
 	docker compose up -d --build
 
+up-dual-room:
+	docker compose $(COMPOSE_DUAL) up -d --build
+
 down:
-	docker compose down
+	docker compose down --remove-orphans
 
 rebuild:
 	docker compose up -d --build --force-recreate
@@ -35,9 +40,16 @@ cluster-smoke:
 	chmod +x ./scripts/cluster_smoke.sh
 	./scripts/cluster_smoke.sh
 
-# 默认验收路径：拉起集群 → 等健康 → 烟雾
+dual-room-smoke:
+	chmod +x ./scripts/dual_room_smoke.sh
+	./scripts/dual_room_smoke.sh
+
+# 默认验收路径：拉起集群 → 等健康 → 跨 frontend 广播烟雾
 verify: up wait-healthy cluster-smoke
 
+# 双 room：etcd Groups 下第二 room 副本 + 跨 frontend 广播
+verify-dual-room: dual-room-smoke
+
 clean:
-	docker compose down -v --remove-orphans
+	docker compose $(COMPOSE_DUAL) down -v --remove-orphans 2>/dev/null || docker compose down -v --remove-orphans
 	rm -f bin/server bin/client

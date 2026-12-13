@@ -9,7 +9,10 @@ import (
 	"github.com/topfreegames/pitaya/v3/pkg/component"
 )
 
-const groupName = "lobby"
+// LobbyGroup 大厅群组名（集群需 etcd Groups；单体用 Memory）。
+const LobbyGroup = "lobby"
+
+const groupName = LobbyGroup
 
 // UserMessage 聊天消息。
 type UserMessage struct {
@@ -63,9 +66,14 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 	if err := r.app.GroupAddMember(ctx, groupName, uid); err != nil {
 		return nil, err
 	}
-	s.OnClose(func() {
+	// 单体：本进程 session 是 frontend，OnClose 可用。
+	// 集群 room backend：OnClose 返回 ErrOnCloseBackend；退组由 connector SessionClose 钩子负责。
+	if err := s.OnClose(func() {
 		_ = r.app.GroupRemoveMember(context.Background(), groupName, uid)
-	})
+	}); err != nil {
+		// 忽略 ErrOnCloseBackend；其它错误也不阻断进房。
+		_ = err
+	}
 	members, err := r.app.GroupMembers(ctx, groupName)
 	if err != nil {
 		return nil, err

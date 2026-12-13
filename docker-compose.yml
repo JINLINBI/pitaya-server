@@ -43,6 +43,7 @@ services:
       <<: *app-env
       DATABASE_DSN: /data/pitaya.db
       DATABASE_DRIVER: sqlite
+      PITAYA_SERVER_ID: account-5
     volumes:
       - pitaya-db:/data
     ports:
@@ -59,6 +60,7 @@ services:
     command: ["--type", "room", "--node_id", "10", "--health_port", "8008"]
     environment:
       <<: *app-env
+      PITAYA_SERVER_ID: room-10
     ports:
       - "18084:8008"
     depends_on:
@@ -76,6 +78,7 @@ services:
       - "18081:8008"
     environment:
       <<: *app-env
+      PITAYA_SERVER_ID: connector-1
     depends_on:
       etcd:
         condition: service_healthy
@@ -95,6 +98,7 @@ services:
       - "18082:8008"
     environment:
       <<: *app-env
+      PITAYA_SERVER_ID: connector-2
     depends_on:
       etcd:
         condition: service_healthy

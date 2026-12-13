@@ -24,11 +24,9 @@ import (
 func main() {
 	svType := flag.String("type", "connector", "server type: connector | room | account | monolith")
 	port := flag.Int("port", 3250, "TCP acceptor port (frontend only)")
-	nodeID := flag.Int("node_id", 0, "node id (for BTA workload args; informational)")
+	nodeID := flag.Int("node_id", 0, "node id；未设 PITAYA_SERVER_ID/SERIAL 时推导稳定 server.ID（{type}-{node_id}）")
 	healthPort := flag.Int("health_port", 8008, "HTTP health check port")
 	flag.Parse()
-
-	_ = nodeID
 
 	mode := strings.ToLower(strings.TrimSpace(*svType))
 	cluster := mode != "monolith" && mode != "standalone"
@@ -60,13 +58,13 @@ func main() {
 
 	switch mode {
 	case "monolith", "standalone":
-		runMonolith(*port, hs, platform)
+		runMonolith(*port, *nodeID, hs, platform)
 	case "connector":
-		runClusterFrontend(*port, hs, platform)
+		runClusterFrontend(*port, *nodeID, hs, platform)
 	case "room":
-		runClusterBackend("room", hs, platform, false)
+		runClusterBackend("room", *nodeID, hs, platform, false)
 	case "account":
-		runClusterBackend("account", hs, platform, true)
+		runClusterBackend("account", *nodeID, hs, platform, true)
 	default:
 		log.Fatalf("unknown --type %q (want connector|room|account|monolith)", *svType)
 	}
@@ -92,12 +90,28 @@ func attachGroups(builder *pitaya.Builder, cluster bool, cfg *config.PitayaConfi
 	builder.Groups = gs
 }
 
-func runMonolith(port int, hs *health.Server, platform *bootstrap.Platform) {
+func applyServerIdentity(builder *pitaya.Builder, svType string, nodeID int) string {
+	id, err := serverwire.ResolveServerID(svType, nodeID)
+	if err != nil {
+		log.Fatalf("server id: %v", err)
+	}
+	if err := serverwire.ApplyServerID(builder, id); err != nil {
+		log.Fatalf("server id: %v", err)
+	}
+	serverwire.AnnotateServerMetadata(builder.Server, nodeID)
+	return builder.Server.ID
+}
+
+func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platform) {
 	cfg := config.NewDefaultPitayaConfig()
 	builder := pitaya.NewDefaultBuilder(true, "connector", pitaya.Standalone, map[string]string{}, *cfg)
 	builder.AddAcceptor(acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port)))
 	attachGroups(builder, false, cfg)
-	app := builder.Build()
+	sid := applyServerIdentity(builder, "connector", nodeID)
+
+	var app pitaya.Pitaya
+	room.AttachFrontendLeaveHook(builder.SessionPool, &app)
+	app = builder.Build()
 	defer app.Shutdown()
 
 	registerFrontend(app, platform)
@@ -106,34 +120,40 @@ func runMonolith(port int, hs *health.Server, platform *bootstrap.Platform) {
 	registerRoom(app, "connector")
 
 	hs.SetReady(true)
-	log.Printf("monolith listening tcp :%d", port)
+	log.Printf("monolith listening tcp :%d server_id=%s groups=memory", port, sid)
 	app.Start()
 }
 
-func runClusterFrontend(port int, hs *health.Server, platform *bootstrap.Platform) {
+func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap.Platform) {
 	cfg := config.NewDefaultPitayaConfig()
 	serverwire.ApplyClusterEnv(cfg)
 
 	builder := pitaya.NewDefaultBuilder(true, "connector", pitaya.Cluster, map[string]string{}, *cfg)
 	builder.AddAcceptor(acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port)))
 	attachGroups(builder, true, cfg)
-	app := builder.Build()
+	sid := applyServerIdentity(builder, "connector", nodeID)
+
+	var app pitaya.Pitaya
+	// 大厅退组必须在 frontend：backend room.Join 无法注册 session.OnClose。
+	room.AttachFrontendLeaveHook(builder.SessionPool, &app)
+	app = builder.Build()
 	defer app.Shutdown()
 
 	registerFrontend(app, platform)
 
 	hs.SetReady(true)
-	log.Printf("connector listening tcp :%d (etcd=%v nats=%s)",
-		port, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
+	log.Printf("connector listening tcp :%d server_id=%s groups=etcd etcd=%v nats=%s",
+		port, sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	app.Start()
 }
 
-func runClusterBackend(svType string, hs *health.Server, platform *bootstrap.Platform, withAccount bool) {
+func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *bootstrap.Platform, withAccount bool) {
 	cfg := config.NewDefaultPitayaConfig()
 	serverwire.ApplyClusterEnv(cfg)
 
 	builder := pitaya.NewDefaultBuilder(false, svType, pitaya.Cluster, map[string]string{}, *cfg)
 	attachGroups(builder, true, cfg)
+	sid := applyServerIdentity(builder, svType, nodeID)
 	app := builder.Build()
 	defer app.Shutdown()
 
@@ -141,12 +161,12 @@ func runClusterBackend(svType string, hs *health.Server, platform *bootstrap.Pla
 		// 仅 Register handler：客户端经 connector 用三元组路由转发（account.account.*）。
 		registerAccount(app, platform)
 		registerMailbox(app, platform)
-		log.Printf("account backend started (etcd=%v nats=%s)",
-			cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
+		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
+			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	} else {
 		registerRoom(app, "connector")
-		log.Printf("room backend started (groups=etcd etcd=%v nats=%s)",
-			cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
+		log.Printf("room backend started server_id=%s groups=etcd etcd=%v nats=%s",
+			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	}
 
 	hs.SetReady(true)
