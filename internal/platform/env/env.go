@@ -22,6 +22,8 @@ type Settings struct {
 	LubanDataDir   string
 	AdminToken     string
 	AllowDemoLogin bool
+	// CfgWatch 为 true 时监听 LUBAN_DATA_DIR 下 JSON 变更并自动 Reload。
+	CfgWatch bool
 	// EnvName 运行环境名：development（默认）| production。
 	EnvName string
 }
@@ -56,6 +58,7 @@ func Load() Settings {
 		s.EnvName = "development"
 	}
 	s.AllowDemoLogin = truthy(os.Getenv("ALLOW_DEMO_LOGIN"))
+	s.CfgWatch = truthy(os.Getenv("CFG_WATCH"))
 	return s
 }
 
@@ -139,8 +142,8 @@ func NeedDB(serverType string) bool {
 
 // String 脱敏摘要（日志用）。
 func (s Settings) String() string {
-	return fmt.Sprintf("env=%s db_driver=%s luban_dir=%s demo_login=%v",
-		s.EnvName, s.DatabaseDriver, s.LubanDataDir, s.AllowDemoLogin)
+	return fmt.Sprintf("env=%s db_driver=%s luban_dir=%s demo_login=%v cfg_watch=%v",
+		s.EnvName, s.DatabaseDriver, s.LubanDataDir, s.AllowDemoLogin, s.CfgWatch)
 }
 
 // ParseBoolEnv 解析布尔环境变量（测试用导出）。

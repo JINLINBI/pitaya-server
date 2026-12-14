@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/JINLINBI/pitaya-server/internal/domain/account"
@@ -37,6 +38,11 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cfg: %w", err)
 	}
+	if settings.CfgWatch {
+		if err := cfg.StartWatch(context.Background()); err != nil {
+			return nil, fmt.Errorf("cfg watch: %w", err)
+		}
+	}
 	jwt := auth.NewJWT(settings.AuthJWTSecret, 0)
 
 	p := &Platform{
@@ -52,8 +58,8 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		}
 		p.DB = st.DB
 		p.Accounts = account.NewService(st.Accounts, jwt, cfg.Get)
-		p.Mailbox = mailbox.NewService(st.Mailbox)
-		p.Friends = friends.NewService(st.Friends)
+		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get)
+		p.Friends = friends.NewService(st.Friends, cfg.Get)
 	}
 	return p, nil
 }

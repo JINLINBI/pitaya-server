@@ -16,7 +16,7 @@ func testService(t *testing.T) *Service {
 	if err := db.Migrate(gdb, &Friendship{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	return NewService(NewRepository(gdb))
+	return NewService(NewRepository(gdb), nil)
 }
 
 func TestRequestAcceptListRemove(t *testing.T) {

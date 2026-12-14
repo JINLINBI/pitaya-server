@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 
+	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
 	"github.com/JINLINBI/pitaya-server/internal/bootstrap"
 	"github.com/JINLINBI/pitaya-server/internal/health"
 	"github.com/JINLINBI/pitaya-server/internal/platform/pitayalog"
@@ -44,8 +45,11 @@ func main() {
 	if platform.Cfg != nil {
 		hs.SetAdmin(health.AdminHooks{
 			AdminToken: platform.Settings.AdminToken,
-			OnCfgReload: func() error {
-				return platform.Cfg.Reload(context.Background())
+			OnCfgReload: func() (map[string]int32, error) {
+				if err := platform.Cfg.Reload(context.Background()); err != nil {
+					return nil, err
+				}
+				return platform.Cfg.Summary(), nil
 			},
 		})
 	}
@@ -123,7 +127,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	registerAccount(app, platform)
 	registerMailbox(app, platform)
 	registerFriends(app, platform)
-	registerRoom(app, "connector")
+	registerRoom(app, "connector", platform)
 
 	hs.SetReady(true)
 	log.Printf("monolith listening tcp :%d server_id=%s groups=memory", port, sid)
@@ -171,7 +175,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	} else {
-		registerRoom(app, "connector")
+		registerRoom(app, "connector", platform)
 		log.Printf("room backend started server_id=%s groups=etcd etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	}
@@ -211,8 +215,12 @@ func registerFriends(app pitaya.Pitaya, platform *bootstrap.Platform) {
 	)
 }
 
-func registerRoom(app pitaya.Pitaya, frontendType string) {
-	r := room.New(app, frontendType)
+func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Platform) {
+	var cfgGet func() *gencfg.Tables
+	if platform != nil && platform.Cfg != nil {
+		cfgGet = platform.Cfg.Get
+	}
+	r := room.New(app, frontendType, cfgGet)
 	app.Register(r,
 		component.WithName("room"),
 		component.WithNameFunc(strings.ToLower),

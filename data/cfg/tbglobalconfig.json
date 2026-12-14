@@ -1,6 +1,13 @@
 [
   {
     "min_username_len": 3,
-    "max_username_len": 32
+    "max_username_len": 32,
+    "max_friends": 50,
+    "max_mailbox_title_len": 64,
+    "max_mailbox_body_len": 1024,
+    "max_mailbox_messages": 100,
+    "default_list_limit": 50,
+    "max_lobby_members": 200,
+    "max_chat_message_len": 256
   }
 ]

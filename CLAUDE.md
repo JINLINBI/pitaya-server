@@ -56,10 +56,11 @@ internal/services/friends     friends.request / accept / list / remove
 internal/services/connector   connector.bind（JWT）；ALLOW_DEMO_LOGIN 时 connector.login
 internal/services/room        大厅聊天
 internal/health               /healthz；ADMIN_TOKEN 时 /admin/cfg/reload
-gen/cfg + data/cfg            Luban 生成物与 JSON 数据
+gen/cfg + data/cfg            Luban 生成物与 JSON 数据（全局限额表）
 configs/pitaya.yaml           Pitaya 参考配置
 docs/adding-a-service.md      新服务注册约定
 docs/db-load-layer.md         DB 打开 / 迁移 / 仓储边界
+docs/cfg-hot-reload.md        Luban 热更、校验、集群逐节点 reload
 ```
 
 ### 运行模式
@@ -89,8 +90,11 @@ CLI / 容器参数（对齐 BTA workload）：
 - `AUTH_JWT_SECRET`（集群 / production 禁止默认 `dev-change-me`，≥16 字符）
 - `PITAYA_ENV`（`development`\|`production`；生产拒绝 demo 登录）
 - `LUBAN_DATA_DIR`（默认 `data/cfg`）
-- `ADMIN_TOKEN`（配置后启用热更 API）
+- `CFG_WATCH`（`1` 时 fsnotify 自动 Reload）
+- `ADMIN_TOKEN`（配置后启用热更 API；响应带 summary）
 - `ALLOW_DEMO_LOGIN`（默认关）
+
+配置热更约定见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)（校验 fail-closed、集群逐节点 reload）。
 
 集群启动时 `env.Validate` 会校验 etcd / nats / JWT，失败信息为多行列表。
 

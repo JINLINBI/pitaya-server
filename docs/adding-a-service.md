@@ -30,7 +30,8 @@ service_test.go
 ```
 
 - 错误用包级 `var ErrXxx = errors.New(...)`
-- 不读 `os.Getenv`；配置经构造注入（见 `account.Service` 的 `cfg func()`）
+- 不读 `os.Getenv`；配置经构造注入（见 `account` / `friends` / `mailbox` 的 `cfg func() *gencfg.Tables`）
+- 限额类规则读 `TbGlobalConfig` 快照，便于 `POST /admin/cfg/reload` 后立即生效（见 [cfg-hot-reload.md](./cfg-hot-reload.md)）
 
 ## 2. Service handler（`internal/services/<name>/`）
 

@@ -51,6 +51,15 @@ func (r *Repository) ListForPlayer(ctx context.Context, playerID string, limit i
 	return rows, err
 }
 
+// CountAccepted 统计玩家已接受好友数（任一方向）。
+func (r *Repository) CountAccepted(ctx context.Context, playerID string) (int64, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&Friendship{}).
+		Where("status = ? AND (player_id = ? OR friend_id = ?)", StatusAccepted, playerID, playerID).
+		Count(&n).Error
+	return n, err
+}
+
 // UpdateStatus 更新状态（仅匹配指定发起方→对方）。
 func (r *Repository) UpdateStatus(ctx context.Context, playerID, friendID, status string) error {
 	res := r.db.WithContext(ctx).

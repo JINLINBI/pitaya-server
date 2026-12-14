@@ -75,6 +75,9 @@ func (h *Handler) Send(ctx context.Context, req *SendReq) (*SendResp, error) {
 		Body:     req.Body,
 	})
 	if err != nil {
+		if errors.Is(err, domain.ErrMailboxFull) {
+			return &SendResp{Code: 403, Msg: "mailbox full"}, nil
+		}
 		return &SendResp{Code: 400, Msg: err.Error()}, nil
 	}
 	return &SendResp{Code: 200, ID: m.ID, Msg: "ok"}, nil

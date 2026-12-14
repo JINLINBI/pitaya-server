@@ -36,6 +36,15 @@ func (r *Repository) ListByPlayer(ctx context.Context, playerID string, limit in
 	return rows, err
 }
 
+// CountByPlayer 统计玩家邮件数。
+func (r *Repository) CountByPlayer(ctx context.Context, playerID string) (int64, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&Message{}).
+		Where("player_id = ?", playerID).
+		Count(&n).Error
+	return n, err
+}
+
 // FindByID 按主键查询。
 func (r *Repository) FindByID(ctx context.Context, id uint64) (*Message, error) {
 	var m Message

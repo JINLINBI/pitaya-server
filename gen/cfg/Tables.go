@@ -30,7 +30,11 @@ func newTablesFromLoader(loader func(string) ([]byte, error)) (*Tables, error) {
 	if len(rows) == 0 {
 		return nil, fmt.Errorf("tbglobalconfig: empty")
 	}
-	return &Tables{TbGlobalConfig: &rows[0]}, nil
+	g := rows[0]
+	if err := g.Validate(); err != nil {
+		return nil, fmt.Errorf("tbglobalconfig: %w", err)
+	}
+	return &Tables{TbGlobalConfig: &g}, nil
 }
 
 func jsonLoader(dataDir string) func(string) ([]byte, error) {
