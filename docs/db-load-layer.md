@@ -27,7 +27,7 @@ domain/*/repository   只持有 *gorm.DB，不负责打开/迁移
 2. 在 `internal/store/store.go` 的 `Models()` 追加实体，并在 `Store` 增加仓储字段
 3. 在 `bootstrap` 用该仓储构造 `domain.Service`
 
-脚手架 `make new-service` 不会改 store；见脚本末尾清单。
+脚手架 `make new-service` 不会改 store；见脚本末尾清单。可对照已挂载的 `mailbox` / `friends`。
 
 ## 单测
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/JINLINBI/pitaya-server/internal/domain/account"
+	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	"github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
 	"github.com/JINLINBI/pitaya-server/internal/platform/auth"
 	cfgmgr "github.com/JINLINBI/pitaya-server/internal/platform/cfg"
@@ -21,6 +22,7 @@ type Platform struct {
 	DB       *gorm.DB
 	Accounts *account.Service
 	Mailbox  *mailbox.Service
+	Friends  *friends.Service
 }
 
 // Init 按进程类型初始化平台组件。
@@ -51,6 +53,7 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		p.DB = st.DB
 		p.Accounts = account.NewService(st.Accounts, jwt, cfg.Get)
 		p.Mailbox = mailbox.NewService(st.Mailbox)
+		p.Friends = friends.NewService(st.Friends)
 	}
 	return p, nil
 }
