@@ -4,20 +4,16 @@ import (
 	"context"
 	"testing"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"github.com/JINLINBI/pitaya-server/internal/platform/db"
 )
 
 func testService(t *testing.T) *Service {
 	t.Helper()
-	gdb, err := gorm.Open(sqlite.Open("file::memory:?cache=shared"), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
+	gdb, err := db.OpenMemory()
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if err := gdb.AutoMigrate(&Message{}); err != nil {
+	if err := db.Migrate(gdb, &Message{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return NewService(NewRepository(gdb))

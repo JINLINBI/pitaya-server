@@ -9,6 +9,7 @@ import (
 	cfgmgr "github.com/JINLINBI/pitaya-server/internal/platform/cfg"
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
 	"github.com/JINLINBI/pitaya-server/internal/platform/env"
+	"github.com/JINLINBI/pitaya-server/internal/store"
 	"gorm.io/gorm"
 )
 
@@ -24,33 +25,32 @@ type Platform struct {
 
 // Init 按进程类型初始化平台组件。
 func Init(serverType string, cluster bool) (*Platform, error) {
-	st := env.Load()
-	if err := st.Validate(cluster); err != nil {
+	settings := env.Load()
+	if err := settings.Validate(cluster); err != nil {
 		return nil, err
 	}
 	needDB := env.NeedDB(serverType)
 
-	cfg, err := cfgmgr.NewManager(st.LubanDataDir)
+	cfg, err := cfgmgr.NewManager(settings.LubanDataDir)
 	if err != nil {
 		return nil, fmt.Errorf("cfg: %w", err)
 	}
-	jwt := auth.NewJWT(st.AuthJWTSecret, 0)
+	jwt := auth.NewJWT(settings.AuthJWTSecret, 0)
 
 	p := &Platform{
-		Settings: st,
+		Settings: settings,
 		Cfg:      cfg,
 		JWT:      jwt,
 	}
 
 	if needDB {
-		gdb, err := db.Open(st)
+		st, err := store.Open(db.ConfigFromEnv(settings))
 		if err != nil {
 			return nil, fmt.Errorf("db: %w", err)
 		}
-		p.DB = gdb
-		repo := account.NewRepository(gdb)
-		p.Accounts = account.NewService(repo, jwt, cfg.Get)
-		p.Mailbox = mailbox.NewService(mailbox.NewRepository(gdb))
+		p.DB = st.DB
+		p.Accounts = account.NewService(st.Accounts, jwt, cfg.Get)
+		p.Mailbox = mailbox.NewService(st.Mailbox)
 	}
 	return p, nil
 }

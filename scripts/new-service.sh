@@ -16,7 +16,7 @@ usage() {
   internal/domain/<name>/{model,repository,service,service_test}.go
   internal/services/<name>/{deps,<name>}.go
 
-不自动改 bootstrap / db AutoMigrate / cmd/server；见脚本末尾清单。
+不自动改 bootstrap / store.Models / cmd/server；见脚本末尾清单。
 EOF
 }
 
@@ -224,11 +224,12 @@ echo "  $SVC_DIR/"
 echo
 cat <<EOF
 ── 手工挂载清单（脚本不改这些文件）────────────────────────
-[ ] 1. internal/bootstrap/bootstrap.go
+[ ] 1. internal/store/store.go
+      - Models() 追加 &${PKG}.Item{}（或你的实体）
+      - Store 增加仓储字段并在 fromDB 里 NewRepository
+[ ] 2. internal/bootstrap/bootstrap.go
       - Platform 增加字段: ${PASCAL} *${PKG}.Service
-      - NeedDB 分支: NewRepository + NewService 赋给 Platform
-[ ] 2. internal/platform/db/db.go
-      - AutoMigrate 追加 &${PKG}.Item{}（或你的实体）
+      - NeedDB 分支: 用 store 仓储 NewService 赋给 Platform
 [ ] 3. cmd/server/main.go
       - register${PASCAL}(app, platform)
       - monolith / account（或新 --type）里调用注册
@@ -241,7 +242,7 @@ cat <<EOF
 [ ] 5. 验收
       - go test ./internal/domain/${NAME}/ ./internal/services/${NAME}/
       - go test ./...
-      - 对照 docs/adding-a-service.md 与 mailbox 金样
+      - 对照 docs/adding-a-service.md、docs/db-load-layer.md 与 mailbox 金样
 
 会话鉴权: handler 内使用 sessionx.RequireUID / RequireSession（已写入 stub）。
 EOF
