@@ -18,7 +18,7 @@ make new-service NAME=inventory
 | `internal/domain/<name>/` | `model.go` / `repository.go` / `service.go` / `service_test.go` |
 | `internal/services/<name>/` | `deps.go` + `<name>.go`（已接 `sessionx.RequireUID`） |
 
-脚本**不会**改 `bootstrap` / `db.AutoMigrate` / `cmd/server`；终端会打印手工挂载清单。
+脚本**不会**改 `bootstrap` / `store.Models` / `cmd/server`；终端会打印手工挂载清单。
 
 ## 1. Domain（`internal/domain/<name>/`）
 
@@ -62,13 +62,12 @@ if err != nil {
 需要 session 对象（Push / OnClose / Get）时用 `sessionx.RequireSession(ctx)`。  
 `room` 与 `mailbox` 已按此模式接入；不要再手写 `GetSessionFromCtx` + 空 UID 判断。
 
-## 3. Bootstrap
+## 3. Store + Bootstrap
 
-在 `internal/bootstrap/bootstrap.go`：
+DB 边界见 [db-load-layer.md](./db-load-layer.md)。
 
-1. `Platform` 增加字段（如 `Mailbox *mailbox.Service`）
-2. `NeedDB` 为真时 `NewRepository` + `NewService` 赋给 Platform
-3. 若有新表：在 `internal/platform/db/db.go` 的 `AutoMigrate` 追加实体
+1. `internal/store/store.go`：`Models()` 追加实体；`Store` 增加仓储字段并在 `fromDB` 里 `NewRepository`
+2. `internal/bootstrap/bootstrap.go`：`Platform` 增加字段；`NeedDB` 时用 `store` 仓储构造 `NewService`
 
 ## 4. 注册（`cmd/server/main.go`）
 
@@ -96,7 +95,7 @@ func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
 - [ ] `make new-service NAME=...`（或手写同等目录）
 - [ ] domain 单元测试（不启 Pitaya）
 - [ ] handler 使用 `sessionx.RequireUID` / `RequireSession`
-- [ ] bootstrap + AutoMigrate + `cmd/server` 注册
+- [ ] store.Models + bootstrap + `cmd/server` 注册
 - [ ] `go test ./...`
 - [ ] 单体：`AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250`
 - [ ] 集群：业务挂在带 DB 的 backend；`make verify`

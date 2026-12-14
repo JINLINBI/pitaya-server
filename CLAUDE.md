@@ -44,8 +44,9 @@ make build && make test
 
 ```
 cmd/server                    monolith | connector | account | room
-internal/bootstrap            装配 DB / JWT / cfg.Manager / domain services
-internal/platform             db, auth, cfg 热更, env（集群校验 JWT/etcd/nats）
+internal/bootstrap            装配 store / JWT / cfg.Manager / domain services
+internal/platform             db（仅连接）, auth, cfg 热更, env（集群校验 JWT/etcd/nats）
+internal/store                Models + AutoMigrate + Repository 构造
 internal/domain/account       账户用例（无 Pitaya 依赖）
 internal/domain/mailbox       邮箱示例领域（无 Pitaya 依赖）
 internal/services/account     account.register / account.login
@@ -56,6 +57,7 @@ internal/health               /healthz；ADMIN_TOKEN 时 /admin/cfg/reload
 gen/cfg + data/cfg            Luban 生成物与 JSON 数据
 configs/pitaya.yaml           Pitaya 参考配置
 docs/adding-a-service.md      新服务注册约定
+docs/db-load-layer.md         DB 打开 / 迁移 / 仓储边界
 ```
 
 ### 运行模式
@@ -119,9 +121,9 @@ GitLab 项目占位常为 `demo/pitaya-server`；真实流水线需改成可达�
 ## 代码约定
 
 - 注释、日志、面向用户的 CLI 文案、提交说明用**中文**；提交用 Conventional Commits（如 `feat(room): ...`、`fix(client): ...`）
-- 包分层：`cmd` 只装配；`internal/domain/*` 无 Pitaya；`internal/services/*` 薄适配（`Deps`，不直接依赖 `bootstrap`）；集群 Groups 经 `internal/serverwire` 接 etcd
+- 包分层：`cmd` 只装配；`internal/domain/*` 无 Pitaya；`internal/services/*` 薄适配（`Deps`，不直接依赖 `bootstrap`）；`platform/db` 只负责连接，`store` 负责 Models/仓储；集群 Groups 经 `internal/serverwire` 接 etcd
 - 依赖 Pitaya v3（`github.com/topfreegames/pitaya/v3`）；传输默认 **TCP**（`pitaya/pkg/client` + `TCPAcceptor`）
-- 持久化默认 SQLite（`github.com/glebarez/sqlite` 纯 Go，镜像 CGO_ENABLED=0）；生产用 `DATABASE_DSN` 切 Postgres/MySQL
+- 持久化默认 SQLite（`github.com/glebarez/sqlite` 纯 Go，镜像 CGO_ENABLED=0）；生产用 `DATABASE_DSN` 切 Postgres/MySQL（见 [docs/db-load-layer.md](./docs/db-load-layer.md)）
 - 镜像：`CGO_ENABLED=0` 静态编译；`ENTRYPOINT` 为 `/app/pitaya-server`，`CMD` 可被 K8s args 覆盖
 
 ## 非目标（当前阶段）
