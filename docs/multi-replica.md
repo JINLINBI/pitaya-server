@@ -75,6 +75,12 @@ Pitaya 默认 `server.ID` 为 UUID。多副本运维建议稳定 ID：
 
 日志含 `server_id=...`；metadata 带 `node_id`。
 
+## BTA 一键部署
+
+权威集群模板 `deploy/bta/pitaya-server-cluster.json` 默认即为 **connector×2 + account×1 + room×2**（`node_id` 10/11），并注入 `PITAYA_REQUIRE_STABLE_SERVER_ID=1`。BTA 用 workload 的 `server_type` / `node_id` 生成 `--type` / `--node_id`，得到稳定 `server.ID`。说明与 sandbox 验收步骤见 [deploy/bta/README.md](../deploy/bta/README.md)。
+
+本地 compose 默认仍是 room×1；双 room 用 `docker-compose.dual-room.yml` / `make verify-dual-room` 证明，不替代 BTA 模板。
+
 ## 怎么验收
 
 ```bash
