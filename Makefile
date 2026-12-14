@@ -1,4 +1,4 @@
-.PHONY: build test luban up down rebuild logs ps wait-healthy cluster-smoke dual-room-smoke verify verify-dual-room clean
+.PHONY: build test luban new-service up down rebuild logs ps wait-healthy cluster-smoke dual-room-smoke verify verify-dual-room clean
 
 build:
 	go build -o bin/server ./cmd/server
@@ -9,6 +9,12 @@ test:
 
 luban:
 	./scripts/gen_luban.sh
+
+# 生成业务服务骨架：make new-service NAME=inventory
+new-service:
+	@test -n "$(NAME)" || (echo "用法: make new-service NAME=<name>" >&2; exit 1)
+	chmod +x ./scripts/new-service.sh
+	./scripts/new-service.sh "$(NAME)"
 
 # --- 集群部署 ---
 

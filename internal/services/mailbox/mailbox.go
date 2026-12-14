@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
+	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
 )
@@ -24,9 +25,9 @@ type SendResp struct {
 
 // ListResp 列表。
 type ListResp struct {
-	Code     int         `json:"code"`
-	Messages []MsgView   `json:"messages"`
-	Msg      string      `json:"msg"`
+	Code     int       `json:"code"`
+	Messages []MsgView `json:"messages"`
+	Msg      string    `json:"msg"`
 }
 
 // MsgView 对外视图。
@@ -51,13 +52,12 @@ type MarkReadResp struct {
 // Handler 邮箱 Pitaya 组件（薄适配层）。
 type Handler struct {
 	component.Base
-	app     pitaya.Pitaya
 	mailbox *domain.Service
 }
 
 // New 创建 Handler。
-func New(app pitaya.Pitaya, d Deps) *Handler {
-	return &Handler{app: app, mailbox: d.Mailbox}
+func New(d Deps) *Handler {
+	return &Handler{mailbox: d.Mailbox}
 }
 
 // Send 向当前会话玩家投递邮件。
@@ -65,7 +65,7 @@ func (h *Handler) Send(ctx context.Context, req *SendReq) (*SendResp, error) {
 	if h.mailbox == nil {
 		return nil, pitaya.Error(errors.New("mailbox unavailable"), "CN-MAILBOX", nil)
 	}
-	uid, err := h.uid(ctx)
+	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
 		return &SendResp{Code: 401, Msg: "not logged in"}, nil
 	}
@@ -85,7 +85,7 @@ func (h *Handler) List(ctx context.Context) (*ListResp, error) {
 	if h.mailbox == nil {
 		return nil, pitaya.Error(errors.New("mailbox unavailable"), "CN-MAILBOX", nil)
 	}
-	uid, err := h.uid(ctx)
+	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
 		return &ListResp{Code: 401, Msg: "not logged in"}, nil
 	}
@@ -105,7 +105,7 @@ func (h *Handler) MarkRead(ctx context.Context, req *MarkReadReq) (*MarkReadResp
 	if h.mailbox == nil {
 		return nil, pitaya.Error(errors.New("mailbox unavailable"), "CN-MAILBOX", nil)
 	}
-	uid, err := h.uid(ctx)
+	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
 		return &MarkReadResp{Code: 401, Msg: "not logged in"}, nil
 	}
@@ -116,12 +116,4 @@ func (h *Handler) MarkRead(ctx context.Context, req *MarkReadReq) (*MarkReadResp
 		return &MarkReadResp{Code: 400, Msg: err.Error()}, nil
 	}
 	return &MarkReadResp{Code: 200, Msg: "ok"}, nil
-}
-
-func (h *Handler) uid(ctx context.Context) (string, error) {
-	s := h.app.GetSessionFromCtx(ctx)
-	if s == nil || s.UID() == "" {
-		return "", errors.New("not bound")
-	}
-	return s.UID(), nil
 }
