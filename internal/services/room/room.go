@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
 )
@@ -39,8 +40,8 @@ type JoinResponse struct {
 // Room 聊天房间组件。
 type Room struct {
 	component.Base
-	app            pitaya.Pitaya
-	frontendType   string // GroupBroadcast 目标前端类型
+	app          pitaya.Pitaya
+	frontendType string // GroupBroadcast 目标前端类型
 }
 
 // New 创建 Room；frontendType 为 connector（集群）或本进程 server type（单体）。
@@ -58,11 +59,11 @@ func (r *Room) Init() {
 
 // Join 加入大厅并推送成员列表。
 func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
-	s := r.app.GetSessionFromCtx(ctx)
-	uid := s.UID()
-	if uid == "" {
+	s, err := sessionx.RequireSession(ctx)
+	if err != nil {
 		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
 	}
+	uid := s.UID()
 	if err := r.app.GroupAddMember(ctx, groupName, uid); err != nil {
 		return nil, err
 	}
@@ -87,7 +88,10 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 
 // Message 广播聊天消息（展示名取自会话，忽略客户端 name 防冒充）。
 func (r *Room) Message(ctx context.Context, msg *UserMessage) {
-	s := r.app.GetSessionFromCtx(ctx)
+	s, err := sessionx.RequireSession(ctx)
+	if err != nil {
+		return
+	}
 	name := s.UID()
 	if v := s.Get("username"); v != nil {
 		if uname, ok := v.(string); ok && strings.TrimSpace(uname) != "" {

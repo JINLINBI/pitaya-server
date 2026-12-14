@@ -189,7 +189,7 @@ func registerAccount(app pitaya.Pitaya, platform *bootstrap.Platform) {
 }
 
 func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
-	h := mailbox.New(app, mailDeps(platform))
+	h := mailbox.New(mailDeps(platform))
 	app.Register(h,
 		component.WithName("mailbox"),
 		component.WithNameFunc(strings.ToLower),

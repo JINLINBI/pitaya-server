@@ -2,7 +2,23 @@
 
 本仓库分层约定：**domain 无 Pitaya 依赖** → **services 薄适配** → **bootstrap 装配 Deps** → **cmd/server 按 `--type` 注册**。
 
-邮箱（`mailbox`）是可运行的示例，可直接对照复制。
+邮箱（`mailbox`）是可运行的金样；新服务优先用脚手架生成骨架，再填业务。
+
+## 0. 脚手架（推荐）
+
+```bash
+make new-service NAME=inventory
+# 等价: ./scripts/new-service.sh inventory
+```
+
+生成：
+
+| 路径 | 内容 |
+|------|------|
+| `internal/domain/<name>/` | `model.go` / `repository.go` / `service.go` / `service_test.go` |
+| `internal/services/<name>/` | `deps.go` + `<name>.go`（已接 `sessionx.RequireUID`） |
+
+脚本**不会**改 `bootstrap` / `db.AutoMigrate` / `cmd/server`；终端会打印手工挂载清单。
 
 ## 1. Domain（`internal/domain/<name>/`）
 
@@ -20,7 +36,7 @@ service_test.go
 
 ```text
 deps.go     # type Deps struct { ... }  — 不依赖 bootstrap
-<name>.go   # Pitaya component；从 session 取 UID，调用 domain
+<name>.go   # Pitaya component；sessionx 取 UID，调用 domain
 ```
 
 ```go
@@ -28,8 +44,23 @@ type Deps struct {
     Mailbox *domain.Service
 }
 
-func New(app pitaya.Pitaya, d Deps) *Handler { ... }
+func New(d Deps) *Handler { ... }
+// 需要 Group / RPC 时再注入 pitaya.Pitaya（见 room.New）
 ```
+
+### 会话鉴权（`internal/sessionx`）
+
+需登录的路由统一：
+
+```go
+uid, err := sessionx.RequireUID(ctx)
+if err != nil {
+    return &Resp{Code: 401, Msg: "not logged in"}, nil
+}
+```
+
+需要 session 对象（Push / OnClose / Get）时用 `sessionx.RequireSession(ctx)`。  
+`room` 与 `mailbox` 已按此模式接入；不要再手写 `GetSessionFromCtx` + 空 UID 判断。
 
 ## 3. Bootstrap
 
@@ -53,7 +84,7 @@ func New(app pitaya.Pitaya, d Deps) *Handler { ... }
 
 ```go
 func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
-    h := mailbox.New(app, mailbox.Deps{Mailbox: platform.Mailbox})
+    h := mailbox.New(mailbox.Deps{Mailbox: platform.Mailbox})
     app.Register(h, component.WithName("mailbox"), component.WithNameFunc(strings.ToLower))
 }
 ```
@@ -62,7 +93,10 @@ func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
 
 ## 5. 清单
 
+- [ ] `make new-service NAME=...`（或手写同等目录）
 - [ ] domain 单元测试（不启 Pitaya）
+- [ ] handler 使用 `sessionx.RequireUID` / `RequireSession`
+- [ ] bootstrap + AutoMigrate + `cmd/server` 注册
 - [ ] `go test ./...`
 - [ ] 单体：`AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250`
 - [ ] 集群：业务挂在带 DB 的 backend；`make verify`
@@ -72,3 +106,4 @@ func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
 - 在 `cmd/server` 写业务逻辑
 - domain 引用 `pitaya` / `component`
 - services 直接 import `bootstrap`（用 `Deps` 注入）
+- 各 handler 各自复制「取 session / 判 UID」逻辑（用 `sessionx`）
