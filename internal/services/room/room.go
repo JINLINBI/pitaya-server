@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
+	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
@@ -42,14 +44,41 @@ type Room struct {
 	component.Base
 	app          pitaya.Pitaya
 	frontendType string // GroupBroadcast 目标前端类型
+	cfg          func() *gencfg.Tables
 }
 
 // New 创建 Room；frontendType 为 connector（集群）或本进程 server type（单体）。
-func New(app pitaya.Pitaya, frontendType string) *Room {
+// cfg 可为 nil（用内置默认限额）。
+func New(app pitaya.Pitaya, frontendType string, cfg func() *gencfg.Tables) *Room {
 	if frontendType == "" {
 		frontendType = "connector"
 	}
-	return &Room{app: app, frontendType: frontendType}
+	return &Room{app: app, frontendType: frontendType, cfg: cfg}
+}
+
+func (r *Room) global() *gencfg.GlobalConfig {
+	if r.cfg == nil {
+		return nil
+	}
+	t := r.cfg()
+	if t == nil {
+		return nil
+	}
+	return t.TbGlobalConfig
+}
+
+func (r *Room) maxLobbyMembers() int {
+	if g := r.global(); g != nil && g.MaxLobbyMembers > 0 {
+		return int(g.MaxLobbyMembers)
+	}
+	return 200
+}
+
+func (r *Room) maxChatLen() int {
+	if g := r.global(); g != nil && g.MaxChatMessageLen > 0 {
+		return int(g.MaxChatMessageLen)
+	}
+	return 256
 }
 
 // Init 创建大厅 group。
@@ -64,6 +93,22 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
 	}
 	uid := s.UID()
+
+	members, err := r.app.GroupMembers(ctx, groupName)
+	if err != nil {
+		return nil, err
+	}
+	already := false
+	for _, m := range members {
+		if m == uid {
+			already = true
+			break
+		}
+	}
+	if !already && len(members) >= r.maxLobbyMembers() {
+		return &JoinResponse{Code: 403, Result: "lobby full"}, nil
+	}
+
 	if err := r.app.GroupAddMember(ctx, groupName, uid); err != nil {
 		return nil, err
 	}
@@ -75,7 +120,7 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 		// 忽略 ErrOnCloseBackend；其它错误也不阻断进房。
 		_ = err
 	}
-	members, err := r.app.GroupMembers(ctx, groupName)
+	members, err = r.app.GroupMembers(ctx, groupName)
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +145,9 @@ func (r *Room) Message(ctx context.Context, msg *UserMessage) {
 	}
 	content := strings.TrimSpace(msg.Content)
 	if content == "" {
+		return
+	}
+	if utf8.RuneCountInString(content) > r.maxChatLen() {
 		return
 	}
 	_ = r.app.GroupBroadcast(ctx, r.frontendType, groupName, "onMessage", &UserMessage{

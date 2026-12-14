@@ -145,6 +145,8 @@ func mapRequestErr(err error) *RequestResp {
 	switch {
 	case errors.Is(err, domain.ErrAlreadyExists):
 		return &RequestResp{Code: 409, Msg: "already exists"}
+	case errors.Is(err, domain.ErrFriendLimit):
+		return &RequestResp{Code: 403, Msg: "friend limit reached"}
 	case errors.Is(err, domain.ErrSelfFriend),
 		errors.Is(err, domain.ErrEmptyFriend),
 		errors.Is(err, domain.ErrEmptyPlayer):
@@ -160,6 +162,8 @@ func mapAcceptErr(err error) *AcceptResp {
 		return &AcceptResp{Code: 404, Msg: "not found"}
 	case errors.Is(err, domain.ErrNotPending):
 		return &AcceptResp{Code: 400, Msg: "not pending"}
+	case errors.Is(err, domain.ErrFriendLimit):
+		return &AcceptResp{Code: 403, Msg: "friend limit reached"}
 	default:
 		return &AcceptResp{Code: 400, Msg: err.Error()}
 	}

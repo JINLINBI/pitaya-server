@@ -10,8 +10,8 @@ import (
 
 // AdminHooks 可选管理端点（需 ADMIN_TOKEN）。
 type AdminHooks struct {
-	AdminToken string
-	OnCfgReload func() error
+	AdminToken  string
+	OnCfgReload func() (summary map[string]int32, err error)
 }
 
 // Server 提供 K8s / BTA 健康检查 HTTP。
@@ -68,13 +68,19 @@ func (s *Server) ListenAndServe(addr string) error {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
-			if err := s.admin.OnCfgReload(); err != nil {
+			summary, err := s.admin.OnCfgReload()
+			if err != nil {
+				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusInternalServerError)
 				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 				return
 			}
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "reloaded"})
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":  "reloaded",
+				"summary": summary,
+			})
 		})
 	}
 	return http.ListenAndServe(addr, mux)

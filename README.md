@@ -54,12 +54,15 @@ go run ./cmd/client --addr 127.0.0.1:3250 --user alice
 
 ## 配置热更（Luban JSON）
 
-数据目录默认 `data/cfg`（`LUBAN_DATA_DIR` 可改）。修改例如 `data/cfg/tbglobalconfig.json` 后：
+数据目录默认 `data/cfg`（`LUBAN_DATA_DIR` 可改）。`TbGlobalConfig` 含账号长度与好友/邮箱/大厅限额；域通过 `cfg.Get` 读快照。修改 JSON 后：
 
 ```bash
-curl -X POST http://127.0.0.1:8008/admin/cfg/reload \
+curl -sS -X POST http://127.0.0.1:8008/admin/cfg/reload \
   -H "X-Admin-Token: $ADMIN_TOKEN"
+# 成功返回 summary；坏数据 fail-closed（保留旧表）
 ```
+
+可选 `CFG_WATCH=1` 监听目录自动 Reload。集群需逐节点 reload（或共享目录 + watch）。详见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)。
 
 表代码：`gen/cfg`；策划源与生成脚本见 `configs/luban`、`scripts/gen_luban.sh`（需 .NET + Luban）。
 
@@ -97,6 +100,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 | `PITAYA_ENV` | `development`（默认）\| `production`；生产拒绝 `ALLOW_DEMO_LOGIN` |
 | `DATABASE_DSN` / `DATABASE_DRIVER` | 默认 SQLite 文件 `pitaya.db`；生产可 postgres/mysql DSN |
 | `LUBAN_DATA_DIR` | Luban 导出 JSON 目录 |
+| `CFG_WATCH` | `1` 时监听配置目录 JSON 变更并自动 Reload |
 | `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload`；生产缺省不设更安全 |
 | `ALLOW_DEMO_LOGIN` | `1` 时允许无密码 `connector.login` |
 

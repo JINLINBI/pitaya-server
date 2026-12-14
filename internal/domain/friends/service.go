@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+
+	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
 )
 
 var (
@@ -13,16 +15,46 @@ var (
 	ErrSelfFriend    = errors.New("cannot friend yourself")
 	ErrAlreadyExists = errors.New("friendship already exists")
 	ErrNotPending    = errors.New("no pending request from that player")
+	ErrFriendLimit   = errors.New("friend limit reached")
 )
 
 // Service 好友用例（纯领域，不依赖 Pitaya）。
 type Service struct {
 	repo *Repository
+	cfg  func() *gencfg.Tables
 }
 
-// NewService 创建好友服务。
-func NewService(repo *Repository) *Service {
-	return &Service{repo: repo}
+// NewService 创建好友服务；cfg 可为 nil（用内置默认限额）。
+func NewService(repo *Repository, cfg func() *gencfg.Tables) *Service {
+	return &Service{repo: repo, cfg: cfg}
+}
+
+func (s *Service) global() *gencfg.GlobalConfig {
+	if s.cfg == nil {
+		return nil
+	}
+	t := s.cfg()
+	if t == nil {
+		return nil
+	}
+	return t.TbGlobalConfig
+}
+
+func (s *Service) maxFriends() int {
+	if g := s.global(); g != nil && g.MaxFriends > 0 {
+		return int(g.MaxFriends)
+	}
+	return 50
+}
+
+func (s *Service) listLimit(limit int) int {
+	if limit > 0 {
+		return limit
+	}
+	if g := s.global(); g != nil && g.DefaultListLimit > 0 {
+		return int(g.DefaultListLimit)
+	}
+	return 50
 }
 
 // Request 发起好友申请（pending）。
@@ -37,6 +69,14 @@ func (s *Service) Request(ctx context.Context, playerID, friendID string) (*Frie
 	}
 	if playerID == friendID {
 		return nil, ErrSelfFriend
+	}
+
+	n, err := s.repo.CountAccepted(ctx, playerID)
+	if err != nil {
+		return nil, err
+	}
+	if int(n) >= s.maxFriends() {
+		return nil, ErrFriendLimit
 	}
 
 	// 任一方向已有关系则拒绝重复。
@@ -69,6 +109,14 @@ func (s *Service) Accept(ctx context.Context, playerID, fromPlayerID string) err
 		return ErrEmptyFriend
 	}
 
+	n, err := s.repo.CountAccepted(ctx, playerID)
+	if err != nil {
+		return err
+	}
+	if int(n) >= s.maxFriends() {
+		return ErrFriendLimit
+	}
+
 	row, err := s.repo.FindPair(ctx, fromPlayerID, playerID)
 	if err != nil {
 		return err
@@ -88,7 +136,7 @@ func (s *Service) List(ctx context.Context, playerID string, limit int) ([]Frien
 	if playerID == "" {
 		return nil, ErrEmptyPlayer
 	}
-	return s.repo.ListForPlayer(ctx, playerID, limit)
+	return s.repo.ListForPlayer(ctx, playerID, s.listLimit(limit))
 }
 
 // Remove 解除好友（任一方向）。
