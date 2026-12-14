@@ -49,8 +49,10 @@ internal/platform             db（仅连接）, auth, cfg 热更, env（集群�
 internal/store                Models + AutoMigrate + Repository 构造
 internal/domain/account       账户用例（无 Pitaya 依赖）
 internal/domain/mailbox       邮箱示例领域（无 Pitaya 依赖）
+internal/domain/friends       好友示例领域（申请/接受，无 Pitaya 依赖）
 internal/services/account     account.register / account.login
 internal/services/mailbox     mailbox.send / list / markread
+internal/services/friends     friends.request / accept / list / remove
 internal/services/connector   connector.bind（JWT）；ALLOW_DEMO_LOGIN 时 connector.login
 internal/services/room        大厅聊天
 internal/health               /healthz；ADMIN_TOKEN 时 /admin/cfg/reload
@@ -64,10 +66,10 @@ docs/db-load-layer.md         DB 打开 / 迁移 / 仓储边界
 
 | `--type` | 说明 |
 |----------|------|
-| `monolith` / `standalone` | `pitaya.Standalone`；同进程 connector + account + mailbox + room；无需 etcd/nats |
+| `monolith` / `standalone` | `pitaya.Standalone`；同进程 connector + account + mailbox + friends + room；无需 etcd/nats |
 | `connector` | 集群 frontend；TCP acceptor；需 etcd + nats |
 | `room` | 集群 backend；大厅 handler；需 etcd + nats |
-| `account` | 集群 backend；账户/邮箱与 DB；仅 Register handler；需 etcd + nats |
+| `account` | 集群 backend；账户/邮箱/好友与 DB；仅 Register handler；需 etcd + nats |
 
 环境变量（集群）：
 
@@ -94,9 +96,9 @@ CLI / 容器参数（对齐 BTA workload）：
 
 ### 客户端路由
 
-单体两段：`account.register` → `connector.bind` → `room.join` / `mailbox.*`。
+单体两段：`account.register` → `connector.bind` → `room.join` / `mailbox.*` / `friends.*`。
 
-集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`；`connector.bind` 仍两段。
+集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`、`account.friends.*`；`connector.bind` 仍两段。
 
 Push：`onMessage` / `onNewUser` / `onMembers`。大厅 group：`lobby`；`GroupBroadcast` frontend 类型固定 `connector`。
 

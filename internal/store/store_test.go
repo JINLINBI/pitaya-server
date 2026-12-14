@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/JINLINBI/pitaya-server/internal/domain/account"
+	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	"github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
 )
@@ -14,7 +15,7 @@ func TestOpenMemoryRepos(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenMemory: %v", err)
 	}
-	if s.DB == nil || s.Accounts == nil || s.Mailbox == nil {
+	if s.DB == nil || s.Accounts == nil || s.Mailbox == nil || s.Friends == nil {
 		t.Fatalf("nil fields: %+v", s)
 	}
 
@@ -35,6 +36,15 @@ func TestOpenMemoryRepos(t *testing.T) {
 	list, err := s.Mailbox.ListByPlayer(ctx, "1", 10)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("list: len=%d err=%v", len(list), err)
+	}
+
+	fs := &friends.Friendship{PlayerID: "1", FriendID: "2", Status: friends.StatusPending}
+	if err := s.Friends.Create(ctx, fs); err != nil {
+		t.Fatalf("friends create: %v", err)
+	}
+	flist, err := s.Friends.ListForPlayer(ctx, "1", 10)
+	if err != nil || len(flist) != 1 {
+		t.Fatalf("friends list: len=%d err=%v", len(flist), err)
 	}
 }
 
@@ -61,9 +71,9 @@ func TestOpenSQLiteFile(t *testing.T) {
 	}
 }
 
-func TestModelsIncludesAccountAndMailbox(t *testing.T) {
+func TestModelsIncludesAccountMailboxFriends(t *testing.T) {
 	models := Models()
-	if len(models) < 2 {
-		t.Fatalf("want at least account+mailbox models, got %d", len(models))
+	if len(models) < 3 {
+		t.Fatalf("want at least account+mailbox+friends models, got %d", len(models))
 	}
 }

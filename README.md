@@ -110,14 +110,15 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 2. `connector.bind` `{"token":"..."}`
 3. `room.join` → `room.message` notify
 4. 示例：`mailbox.send` / `mailbox.list` / `mailbox.markread`
-5. Push：`onMessage` / `onNewUser` / `onMembers`
+5. 示例：`friends.request` / `friends.accept` / `friends.list` / `friends.remove`
+6. Push：`onMessage` / `onNewUser` / `onMembers`
 
 集群（CLI 加 `--cluster`，映射为三元组 `serverType.service.method`）：
 
 - `account.account.register` / `account.account.login`
 - `connector.bind`（仍在 frontend）
 - `room.room.join` / `room.room.message`
-- `account.mailbox.*`（mailbox 与 account 同进程）
+- `account.mailbox.*` / `account.friends.*`（与 account 同进程）
 
 ## BTA 应用模板
 

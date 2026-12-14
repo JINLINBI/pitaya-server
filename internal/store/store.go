@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/JINLINBI/pitaya-server/internal/domain/account"
+	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	"github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
 	"gorm.io/gorm"
@@ -15,6 +16,7 @@ type Store struct {
 	DB       *gorm.DB
 	Accounts *account.Repository
 	Mailbox  *mailbox.Repository
+	Friends  *friends.Repository
 }
 
 // Models 本应用 AutoMigrate 实体清单。新表在此追加，勿在 platform/db 硬编码。
@@ -22,6 +24,7 @@ func Models() []any {
 	return []any{
 		&account.Entity{},
 		&mailbox.Message{},
+		&friends.Friendship{},
 	}
 }
 
@@ -51,5 +54,6 @@ func fromDB(gdb *gorm.DB) (*Store, error) {
 		DB:       gdb,
 		Accounts: account.NewRepository(gdb),
 		Mailbox:  mailbox.NewRepository(gdb),
+		Friends:  friends.NewRepository(gdb),
 	}, nil
 }

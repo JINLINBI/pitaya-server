@@ -13,6 +13,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/serverwire"
 	"github.com/JINLINBI/pitaya-server/internal/services/account"
 	"github.com/JINLINBI/pitaya-server/internal/services/connector"
+	"github.com/JINLINBI/pitaya-server/internal/services/friends"
 	"github.com/JINLINBI/pitaya-server/internal/services/mailbox"
 	"github.com/JINLINBI/pitaya-server/internal/services/room"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
@@ -82,6 +83,10 @@ func mailDeps(p *bootstrap.Platform) mailbox.Deps {
 	return mailbox.Deps{Mailbox: p.Mailbox}
 }
 
+func friendsDeps(p *bootstrap.Platform) friends.Deps {
+	return friends.Deps{Friends: p.Friends}
+}
+
 func attachGroups(builder *pitaya.Builder, cluster bool, cfg *config.PitayaConfig) {
 	gs, err := serverwire.NewGroupService(cluster, cfg)
 	if err != nil {
@@ -117,6 +122,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	registerFrontend(app, platform)
 	registerAccount(app, platform)
 	registerMailbox(app, platform)
+	registerFriends(app, platform)
 	registerRoom(app, "connector")
 
 	hs.SetReady(true)
@@ -161,6 +167,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 		// 仅 Register handler：客户端经 connector 用三元组路由转发（account.account.*）。
 		registerAccount(app, platform)
 		registerMailbox(app, platform)
+		registerFriends(app, platform)
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	} else {
@@ -192,6 +199,14 @@ func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
 	h := mailbox.New(mailDeps(platform))
 	app.Register(h,
 		component.WithName("mailbox"),
+		component.WithNameFunc(strings.ToLower),
+	)
+}
+
+func registerFriends(app pitaya.Pitaya, platform *bootstrap.Platform) {
+	h := friends.New(friendsDeps(platform))
+	app.Register(h,
+		component.WithName("friends"),
 		component.WithNameFunc(strings.ToLower),
 	)
 }

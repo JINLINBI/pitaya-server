@@ -161,6 +161,7 @@ func newRouter(cluster bool) func(string) string {
 	prefix := map[string]string{
 		"account.":   "account.",
 		"mailbox.":   "account.", // mailbox 与 account 同进程
+		"friends.":   "account.", // friends 与 account 同进程
 		"room.":      "room.",
 		"connector.": "", // frontend 本地，保持两段
 	}

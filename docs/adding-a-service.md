@@ -2,7 +2,7 @@
 
 本仓库分层约定：**domain 无 Pitaya 依赖** → **services 薄适配** → **bootstrap 装配 Deps** → **cmd/server 按 `--type` 注册**。
 
-邮箱（`mailbox`）是可运行的金样；新服务优先用脚手架生成骨架，再填业务。
+邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）。新服务优先用脚手架生成骨架，再填业务。
 
 ## 0. 脚手架（推荐）
 
@@ -60,7 +60,7 @@ if err != nil {
 ```
 
 需要 session 对象（Push / OnClose / Get）时用 `sessionx.RequireSession(ctx)`。  
-`room` 与 `mailbox` 已按此模式接入；不要再手写 `GetSessionFromCtx` + 空 UID 判断。
+`room`、`mailbox` 与 `friends` 已按此模式接入；不要再手写 `GetSessionFromCtx` + 空 UID 判断。
 
 ## 3. Store + Bootstrap
 
@@ -88,7 +88,9 @@ func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
 }
 ```
 
-路由名 = 组件名 + 方法名小写，如 `mailbox.send` / `mailbox.list` / `mailbox.markread`。
+路由名 = 组件名 + 方法名小写，如 `mailbox.send` / `mailbox.list` / `mailbox.markread`，以及 `friends.request` / `friends.accept` / `friends.list` / `friends.remove`。
+
+`friends` 与 `mailbox` 一样挂在带 DB 的 `account` backend（单体同进程注册）；集群客户端短路由经 CLI 前缀映射为 `account.friends.*`。
 
 ## 5. 清单
 

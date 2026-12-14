@@ -16,6 +16,8 @@ func TestNewRouterClusterPrefixes(t *testing.T) {
 		"account.login":    "account.account.login",
 		"mailbox.send":     "account.mailbox.send",
 		"mailbox.list":     "account.mailbox.list",
+		"friends.request":  "account.friends.request",
+		"friends.list":     "account.friends.list",
 		"room.join":        "room.room.join",
 		"room.message":     "room.room.message",
 		"connector.bind":   "connector.bind",
