@@ -85,7 +85,7 @@
       },
       {
         "id": "account",
-        "display_name": "account",
+        "display_name": "account（SQLite 禁止水平扩展）",
         "server_type": "account",
         "node_id": 5,
         "replicas": 1,
@@ -95,9 +95,19 @@
       },
       {
         "id": "room",
-        "display_name": "room",
+        "display_name": "room-10",
         "server_type": "room",
         "node_id": 10,
+        "replicas": 1,
+        "expose_mode": "cluster_ip",
+        "enabled": true,
+        "host_ports": []
+      },
+      {
+        "id": "room-11",
+        "display_name": "room-11",
+        "server_type": "room",
+        "node_id": 11,
         "replicas": 1,
         "expose_mode": "cluster_ip",
         "enabled": true,
@@ -180,7 +190,14 @@
       "source": "literal",
       "value": "sqlite",
       "required": false,
-      "label": "数据库驱动"
+      "label": "数据库驱动（account 保持 replicas=1；换共享库前禁止水平扩展）"
+    },
+    {
+      "name": "PITAYA_REQUIRE_STABLE_SERVER_ID",
+      "source": "literal",
+      "value": "1",
+      "required": false,
+      "label": "要求稳定 server.ID（BTA 由 workload.node_id 注入 --node_id）"
     }
   ]
 }

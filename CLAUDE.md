@@ -109,7 +109,7 @@ Push：`onMessage` / `onNewUser` / `onMembers`。大厅 group：`lobby`；`Group
 
 - 用本仓库 Dockerfile 风格的 inline 构建（`go build ./cmd/server` + `data/cfg`）
 - 集群 ephemeral：`etcd` + `nats`，注入 `PITAYA_ETCD_ENDPOINTS` / `PITAYA_NATS_URL`
-- 集群 workload：`connector`×2 + `account` + `room`；`container_args` 可由 `server_type` / `node_id` 推导（覆盖镜像 CMD）
+- 集群 workload：`connector`×2 + `account`×1 + `room`×2（`room`/`room-11`）；`container_args` 可由 `server_type` / `node_id` 推导（覆盖镜像 CMD）；`PITAYA_REQUIRE_STABLE_SERVER_ID=1`
 - 健康口：`container_port=8008`，`health_path=/healthz`
 
 改启动参数、环境变量名或健康路径时，必须同步改 `deploy/bta/*.json`，否则一键部署会断。

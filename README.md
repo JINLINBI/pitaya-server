@@ -121,7 +121,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 
 ## BTA 应用模板
 
-助手侧沙盒部署模板在 [`deploy/bta/`](./deploy/bta/)（单体 + 集群）。配置 `app_preset_dir` 指向该目录即可导入，见 [deploy/bta/README.md](./deploy/bta/README.md)。
+助手侧沙盒部署模板在 [`deploy/bta/`](./deploy/bta/)（单体 + 集群：connector×2 / account×1 / room×2）。配置 `app_preset_dir` 指向该目录即可导入，见 [deploy/bta/README.md](./deploy/bta/README.md)。多副本运营见 [docs/multi-replica.md](./docs/multi-replica.md)。
 
 ## 仓库
 
