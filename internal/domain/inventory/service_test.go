@@ -90,6 +90,37 @@ func TestGrantListConsume(t *testing.T) {
 	}
 }
 
+func TestConcurrentFirstGrantsAccumulate(t *testing.T) {
+	dir := writeCfgDir(t, `[{"id": 2001, "name": "health_potion", "max_stack": 99}]`)
+	var ptr atomic.Pointer[gencfg.Tables]
+	ptr.Store(loadTables(t, dir))
+	svc := openSvc(t, ptr.Load)
+	ctx := context.Background()
+
+	const n = 20
+	errCh := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func() {
+			_, err := svc.Grant(ctx, "p1", 2001, 1)
+			errCh <- err
+		}()
+	}
+	ok := 0
+	for i := 0; i < n; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		ok++
+	}
+	list, err := svc.List(ctx, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Quantity != int32(n) {
+		t.Fatalf("want qty=%d got %+v (ok=%d)", n, list, ok)
+	}
+}
+
 func TestGrantInt32OverflowRejected(t *testing.T) {
 	dir := writeCfgDir(t, `[{"id": 2001, "name": "health_potion", "max_stack": 99}]`)
 	var ptr atomic.Pointer[gencfg.Tables]

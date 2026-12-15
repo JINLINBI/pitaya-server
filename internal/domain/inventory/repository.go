@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -45,44 +46,77 @@ func (r *Repository) ListByPlayer(ctx context.Context, playerID string) ([]Stack
 	return rows, err
 }
 
-// AdjustDelta 在事务内增减堆叠：delta>0 发放（受 maxStack），delta<0 消耗。
-// 用 int64 做加减，避免 int32 溢出；行锁降低并发覆盖。
+// AdjustDelta 原子增减堆叠：delta>0 发放（受 maxStack），delta<0 消耗。
+// 发放用 INSERT…ON CONFLICT 做 quantity+=delta（带上限谓词）；消耗用
+// conditional UPDATE。不依赖 FOR UPDATE，SQLite / MySQL / Postgres 均适用。
 func (r *Repository) AdjustDelta(ctx context.Context, playerID string, itemID, delta, maxStack int32) (int32, error) {
-	var next int32
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		cur, err := findStack(tx.Clauses(clause.Locking{Strength: "UPDATE"}), playerID, itemID)
-		if err != nil {
-			return err
-		}
-		have := int32(0)
-		if cur != nil {
-			have = cur.Quantity
-		}
-		sum := int64(have) + int64(delta)
-		if delta > 0 {
-			if sum > int64(maxStack) {
-				return ErrStackOverflow
-			}
-		} else if delta < 0 {
-			if sum < 0 {
-				return ErrNotEnough
-			}
-		} else {
-			return ErrBadQuantity
-		}
-		next = int32(sum)
-		return upsertQuantity(tx, playerID, itemID, next)
-	})
-	return next, err
+	if delta == 0 {
+		return 0, ErrBadQuantity
+	}
+	db := r.db.WithContext(ctx)
+	if delta > 0 {
+		return grantAtomic(db, playerID, itemID, delta, maxStack)
+	}
+	return consumeAtomic(db, playerID, itemID, -delta)
 }
 
-func upsertQuantity(db *gorm.DB, playerID string, itemID, qty int32) error {
-	if qty <= 0 {
-		return db.Where("player_id = ? AND item_id = ?", playerID, itemID).Delete(&Stack{}).Error
+func grantAtomic(db *gorm.DB, playerID string, itemID, qty, maxStack int32) (int32, error) {
+	if int64(qty) > int64(maxStack) {
+		return 0, ErrStackOverflow
 	}
-	s := Stack{PlayerID: playerID, ItemID: itemID, Quantity: qty}
-	return db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "player_id"}, {Name: "item_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"quantity", "updated_at"}),
-	}).Create(&s).Error
+	now := time.Now()
+	row := Stack{PlayerID: playerID, ItemID: itemID, Quantity: qty, CreatedAt: now, UpdatedAt: now}
+	res := db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "player_id"}, {Name: "item_id"}},
+		DoUpdates: clause.Assignments(map[string]interface{}{
+			"quantity":   gorm.Expr("quantity + excluded.quantity"),
+			"updated_at": now,
+		}),
+		Where: clause.Where{Exprs: []clause.Expression{
+			gorm.Expr("quantity + excluded.quantity <= ?", maxStack),
+		}},
+	}).Create(&row)
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return 0, ErrStackOverflow
+	}
+	cur, err := findStack(db, playerID, itemID)
+	if err != nil {
+		return 0, err
+	}
+	if cur == nil {
+		return 0, ErrStackOverflow
+	}
+	return cur.Quantity, nil
+}
+
+func consumeAtomic(db *gorm.DB, playerID string, itemID, qty int32) (int32, error) {
+	res := db.Model(&Stack{}).
+		Where("player_id = ? AND item_id = ? AND quantity >= ?", playerID, itemID, qty).
+		Updates(map[string]interface{}{
+			"quantity":   gorm.Expr("quantity - ?", qty),
+			"updated_at": time.Now(),
+		})
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return 0, ErrNotEnough
+	}
+	cur, err := findStack(db, playerID, itemID)
+	if err != nil {
+		return 0, err
+	}
+	if cur == nil {
+		return 0, nil
+	}
+	if cur.Quantity <= 0 {
+		if err := db.Where("player_id = ? AND item_id = ?", playerID, itemID).Delete(&Stack{}).Error; err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+	return cur.Quantity, nil
 }
