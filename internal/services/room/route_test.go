@@ -54,3 +54,17 @@ func TestRegistryOwns(t *testing.T) {
 		t.Fatal("removed room should not be owned")
 	}
 }
+
+func TestRegistryTryPutCap(t *testing.T) {
+	t.Parallel()
+	r := newRegistry()
+	if !r.tryPut("a", 1) {
+		t.Fatal("first put should succeed")
+	}
+	if r.tryPut("b", 1) {
+		t.Fatal("second put should fail at cap 1")
+	}
+	if r.len() != 1 {
+		t.Fatalf("len=%d", r.len())
+	}
+}

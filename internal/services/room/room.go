@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
@@ -45,7 +46,8 @@ type Room struct {
 	app          pitaya.Pitaya
 	frontendType string // GroupBroadcast 目标前端类型
 	cfg          func() *gencfg.Tables
-	owned        *registry // 本进程创建的实例房
+	owned        *registry  // 本进程创建的实例房
+	instMu       sync.Mutex // 串行化 create/enter/exit/reclaim
 }
 
 // New 创建 Room；frontendType 为 connector（集群）或本进程 server type（单体）。

@@ -54,14 +54,14 @@ func sessionInstRoomID(s interface{ Get(string) interface{} }) string {
 	return ""
 }
 
-// reclaimIfEmpty 空房则删 etcd Group 并丢掉本进程 registry。
+// reclaimIfEmpty 在 instMu 下调用：成员为 0 或 Group 已不存在则删 Group 并丢掉 registry。
 func (r *Room) reclaimIfEmpty(ctx context.Context, roomID string) {
 	if roomID == "" || !r.owned.has(roomID) {
 		return
 	}
 	group := InstanceGroup(roomID)
 	n, err := r.app.GroupCountMembers(ctx, group)
-	if err != nil || n > 0 {
+	if err == nil && n > 0 {
 		return
 	}
 	_ = r.app.GroupDelete(ctx, group)
@@ -75,6 +75,7 @@ func (r *Room) reclaimEmptyOwned(ctx context.Context) {
 }
 
 // Create 在本进程创建实例房，创建者自动入房。集群下须经 sticky 路由带回的 serverId 访问。
+// 创建者随后断开只会退组成员，不会删空房（供他人 enter）。
 func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -83,13 +84,11 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	if cur := sessionInstRoomID(s); cur != "" {
 		return &CreateResponse{Code: 409, Result: "already in a room"}, nil
 	}
-	if r.owned.len() >= maxRoomsPerProcess {
-		r.reclaimEmptyOwned(ctx)
-	}
-	if r.owned.len() >= maxRoomsPerProcess {
-		return &CreateResponse{Code: 503, Result: "room capacity reached"}, nil
-	}
 
+	r.instMu.Lock()
+	defer r.instMu.Unlock()
+
+	r.reclaimEmptyOwned(ctx)
 	uid := s.UID()
 	roomID := uuid.NewString()
 	group := InstanceGroup(roomID)
@@ -97,7 +96,10 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	if err := r.app.GroupCreate(ctx, group); err != nil {
 		return nil, err
 	}
-	r.owned.put(roomID)
+	if !r.owned.tryPut(roomID, maxRoomsPerProcess) {
+		_ = r.app.GroupDelete(ctx, group)
+		return &CreateResponse{Code: 503, Result: "room capacity reached"}, nil
+	}
 	if err := r.app.GroupAddMember(ctx, group, uid); err != nil {
 		r.owned.remove(roomID)
 		_ = r.app.GroupDelete(ctx, group)
@@ -107,9 +109,9 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	_ = s.Set(SessionInstRoomID, roomID)
 	_ = s.Set(SessionInstServerID, serverID)
 	_ = s.PushToFront(ctx)
+	// 断线只退组，不回收空房（见 leave.go / 文档）。
 	if err := s.OnClose(func() {
 		_ = r.app.GroupRemoveMember(context.Background(), group, uid)
-		r.reclaimIfEmpty(context.Background(), roomID)
 	}); err != nil {
 		_ = err
 	}
@@ -137,11 +139,18 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	if roomID == "" {
 		return &JoinResponse{Code: 400, Result: "roomId required"}, nil
 	}
-	if !r.owned.has(roomID) {
-		return &JoinResponse{Code: 404, Result: "room not on this server"}, nil
+	if cur := sessionInstRoomID(s); cur != "" && cur != roomID {
+		return &JoinResponse{Code: 409, Result: "already in a room"}, nil
 	}
 	if want := strings.TrimSpace(req.ServerID); want != "" && want != r.app.GetServerID() {
 		return &JoinResponse{Code: 404, Result: "serverId mismatch"}, nil
+	}
+
+	r.instMu.Lock()
+	defer r.instMu.Unlock()
+
+	if !r.owned.has(roomID) {
+		return &JoinResponse{Code: 404, Result: "room not on this server"}, nil
 	}
 
 	uid := s.UID()
@@ -170,7 +179,6 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 
 	if err := s.OnClose(func() {
 		_ = r.app.GroupRemoveMember(context.Background(), group, uid)
-		r.reclaimIfEmpty(context.Background(), roomID)
 	}); err != nil {
 		_ = err
 	}
@@ -186,7 +194,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	return &JoinResponse{Code: 200, Result: "success"}, nil
 }
 
-// Exit 离开实例房；若空房则回收 Group 与 registry。
+// Exit 离开实例房；若空房则回收 Group 与 registry（显式离开才回收）。
 func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -199,6 +207,10 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	if roomID == "" {
 		return &JoinResponse{Code: 400, Result: "roomId required"}, nil
 	}
+
+	r.instMu.Lock()
+	defer r.instMu.Unlock()
+
 	if !r.owned.has(roomID) {
 		return &JoinResponse{Code: 404, Result: "room not on this server"}, nil
 	}
