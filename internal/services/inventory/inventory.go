@@ -65,7 +65,7 @@ func New(d Deps) *Handler {
 // Grant 向当前玩家发放道具（受 TbItem.max_stack 约束）。
 func (h *Handler) Grant(ctx context.Context, req *GrantReq) (*GrantResp, error) {
 	if h.svc == nil {
-		return nil, pitaya.Error(errors.New("inventory unavailable"), "CN-Inventory", nil)
+		return nil, pitaya.Error(errors.New("inventory unavailable"), "CN-INVENTORY", nil)
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
@@ -81,7 +81,7 @@ func (h *Handler) Grant(ctx context.Context, req *GrantReq) (*GrantResp, error) 
 // List 列出当前玩家背包。
 func (h *Handler) List(ctx context.Context) (*ListResp, error) {
 	if h.svc == nil {
-		return nil, pitaya.Error(errors.New("inventory unavailable"), "CN-Inventory", nil)
+		return nil, pitaya.Error(errors.New("inventory unavailable"), "CN-INVENTORY", nil)
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
@@ -101,7 +101,7 @@ func (h *Handler) List(ctx context.Context) (*ListResp, error) {
 // Consume 消耗当前玩家道具。
 func (h *Handler) Consume(ctx context.Context, req *ConsumeReq) (*ConsumeResp, error) {
 	if h.svc == nil {
-		return nil, pitaya.Error(errors.New("inventory unavailable"), "CN-Inventory", nil)
+		return nil, pitaya.Error(errors.New("inventory unavailable"), "CN-INVENTORY", nil)
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
