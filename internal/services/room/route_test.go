@@ -42,6 +42,13 @@ func TestRegistryOwns(t *testing.T) {
 	if !r.has("x") {
 		t.Fatal("expected own x")
 	}
+	if r.len() != 1 {
+		t.Fatalf("len=%d", r.len())
+	}
+	ids := r.ids()
+	if len(ids) != 1 || ids[0] != "x" {
+		t.Fatalf("ids=%v", ids)
+	}
 	r.remove("x")
 	if r.has("x") {
 		t.Fatal("removed room should not be owned")

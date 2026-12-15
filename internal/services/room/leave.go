@@ -31,7 +31,12 @@ func AttachFrontendLeaveHook(pool session.SessionPool, appPtr *pitaya.Pitaya) {
 		_ = app.GroupRemoveMember(ctx, LobbyGroup, uid)
 		if v := s.Get(SessionInstRoomID); v != nil {
 			if roomID, ok := v.(string); ok && roomID != "" {
-				_ = app.GroupRemoveMember(ctx, InstanceGroup(roomID), uid)
+				group := InstanceGroup(roomID)
+				_ = app.GroupRemoveMember(ctx, group, uid)
+				// 空房删 etcd Group（本进程 registry 由 owner 侧 Exit/OnClose/create 回收）。
+				if n, err := app.GroupCountMembers(ctx, group); err == nil && n == 0 {
+					_ = app.GroupDelete(ctx, group)
+				}
 			}
 		}
 	})

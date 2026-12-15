@@ -30,3 +30,19 @@ func (r *registry) remove(roomID string) {
 	defer r.mu.Unlock()
 	delete(r.rooms, roomID)
 }
+
+func (r *registry) len() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.rooms)
+}
+
+func (r *registry) ids() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]string, 0, len(r.rooms))
+	for id := range r.rooms {
+		out = append(out, id)
+	}
+	return out
+}

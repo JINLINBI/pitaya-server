@@ -10,7 +10,10 @@ import (
 	"github.com/google/uuid"
 )
 
-const maxInstanceMembers = 8
+const (
+	maxInstanceMembers = 8
+	maxRoomsPerProcess = 64
+)
 
 // CreateReq 创建实例房（可空）。
 type CreateReq struct{}
@@ -42,12 +45,51 @@ type SayReq struct {
 	Content  string `json:"content"`
 }
 
+func sessionInstRoomID(s interface{ Get(string) interface{} }) string {
+	if v := s.Get(SessionInstRoomID); v != nil {
+		if id, ok := v.(string); ok {
+			return strings.TrimSpace(id)
+		}
+	}
+	return ""
+}
+
+// reclaimIfEmpty 空房则删 etcd Group 并丢掉本进程 registry。
+func (r *Room) reclaimIfEmpty(ctx context.Context, roomID string) {
+	if roomID == "" || !r.owned.has(roomID) {
+		return
+	}
+	group := InstanceGroup(roomID)
+	n, err := r.app.GroupCountMembers(ctx, group)
+	if err != nil || n > 0 {
+		return
+	}
+	_ = r.app.GroupDelete(ctx, group)
+	r.owned.remove(roomID)
+}
+
+func (r *Room) reclaimEmptyOwned(ctx context.Context) {
+	for _, id := range r.owned.ids() {
+		r.reclaimIfEmpty(ctx, id)
+	}
+}
+
 // Create 在本进程创建实例房，创建者自动入房。集群下须经 sticky 路由带回的 serverId 访问。
 func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
 		return &CreateResponse{Code: 401, Result: "not logged in"}, nil
 	}
+	if cur := sessionInstRoomID(s); cur != "" {
+		return &CreateResponse{Code: 409, Result: "already in a room"}, nil
+	}
+	if r.owned.len() >= maxRoomsPerProcess {
+		r.reclaimEmptyOwned(ctx)
+	}
+	if r.owned.len() >= maxRoomsPerProcess {
+		return &CreateResponse{Code: 503, Result: "room capacity reached"}, nil
+	}
+
 	uid := s.UID()
 	roomID := uuid.NewString()
 	group := InstanceGroup(roomID)
@@ -65,6 +107,12 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	_ = s.Set(SessionInstRoomID, roomID)
 	_ = s.Set(SessionInstServerID, serverID)
 	_ = s.PushToFront(ctx)
+	if err := s.OnClose(func() {
+		_ = r.app.GroupRemoveMember(context.Background(), group, uid)
+		r.reclaimIfEmpty(context.Background(), roomID)
+	}); err != nil {
+		_ = err
+	}
 
 	members, err := r.app.GroupMembers(ctx, group)
 	if err != nil {
@@ -122,6 +170,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 
 	if err := s.OnClose(func() {
 		_ = r.app.GroupRemoveMember(context.Background(), group, uid)
+		r.reclaimIfEmpty(context.Background(), roomID)
 	}); err != nil {
 		_ = err
 	}
@@ -137,7 +186,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	return &JoinResponse{Code: 200, Result: "success"}, nil
 }
 
-// Exit 离开实例房。
+// Exit 离开实例房；若空房则回收 Group 与 registry。
 func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -145,11 +194,7 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	}
 	roomID := strings.TrimSpace(req.RoomID)
 	if roomID == "" {
-		if v := s.Get(SessionInstRoomID); v != nil {
-			if id, ok := v.(string); ok {
-				roomID = id
-			}
-		}
+		roomID = sessionInstRoomID(s)
 	}
 	if roomID == "" {
 		return &JoinResponse{Code: 400, Result: "roomId required"}, nil
@@ -163,10 +208,11 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	_ = s.Set(SessionInstRoomID, "")
 	_ = s.Set(SessionInstServerID, "")
 	_ = s.PushToFront(ctx)
+	r.reclaimIfEmpty(ctx, roomID)
 	return &JoinResponse{Code: 200, Result: "success"}, nil
 }
 
-// Say 实例房聊天（仅 owner 进程）。
+// Say 实例房聊天（仅 owner 进程，且调用者须在房内）。
 func (r *Room) Say(ctx context.Context, req *SayReq) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -176,6 +222,12 @@ func (r *Room) Say(ctx context.Context, req *SayReq) {
 	if roomID == "" || !r.owned.has(roomID) {
 		return
 	}
+	uid := s.UID()
+	group := InstanceGroup(roomID)
+	ok, err := r.app.GroupContainsMember(ctx, group, uid)
+	if err != nil || !ok {
+		return
+	}
 	content := strings.TrimSpace(req.Content)
 	if content == "" {
 		return
@@ -183,13 +235,13 @@ func (r *Room) Say(ctx context.Context, req *SayReq) {
 	if utf8.RuneCountInString(content) > r.maxChatLen() {
 		return
 	}
-	name := s.UID()
+	name := uid
 	if v := s.Get("username"); v != nil {
 		if uname, ok := v.(string); ok && strings.TrimSpace(uname) != "" {
 			name = strings.TrimSpace(uname)
 		}
 	}
-	_ = r.app.GroupBroadcast(ctx, r.frontendType, InstanceGroup(roomID), "onMessage", &UserMessage{
+	_ = r.app.GroupBroadcast(ctx, r.frontendType, group, "onMessage", &UserMessage{
 		Name:    name,
 		Content: content,
 	})
