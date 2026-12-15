@@ -54,7 +54,7 @@ internal/domain/inventory     背包示例领域（读 TbItem.max_stack，无 Pi
 internal/services/account     account.register / account.login
 internal/services/mailbox     mailbox.send / list / markread
 internal/services/friends     friends.request / accept / list / remove
-internal/services/inventory   inventory.grant / list / consume
+internal/services/inventory   inventory.grant（非 production）/ list / consume
 internal/services/connector   connector.bind（JWT）；ALLOW_DEMO_LOGIN 时 connector.login
 internal/services/room        大厅聊天
 internal/health               /healthz；ADMIN_TOKEN 时 /admin/cfg/reload

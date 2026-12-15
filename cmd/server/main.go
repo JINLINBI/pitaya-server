@@ -96,7 +96,10 @@ func friendsDeps(p *bootstrap.Platform) friends.Deps {
 }
 
 func inventoryDeps(p *bootstrap.Platform) inventory.Deps {
-	return inventory.Deps{Inventory: p.Inventory}
+	return inventory.Deps{
+		Inventory:        p.Inventory,
+		AllowClientGrant: !p.Settings.IsProduction(),
+	}
 }
 
 // scaffold:deps:end

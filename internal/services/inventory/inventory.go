@@ -54,18 +54,23 @@ type ConsumeResp struct {
 // Handler 背包 Pitaya 组件（薄适配层）。
 type Handler struct {
 	component.Base
-	svc *domain.Service
+	svc              *domain.Service
+	allowClientGrant bool
 }
 
 // New 创建 Handler。
 func New(d Deps) *Handler {
-	return &Handler{svc: d.Inventory}
+	return &Handler{svc: d.Inventory, allowClientGrant: d.AllowClientGrant}
 }
 
 // Grant 向当前玩家发放道具（受 TbItem.max_stack 约束）。
+// 仅 AllowClientGrant（非 production）开放；正式发放应由服务端调用 domain，勿对玩家暴露。
 func (h *Handler) Grant(ctx context.Context, req *GrantReq) (*GrantResp, error) {
 	if h.svc == nil {
 		return nil, pitaya.Error(errors.New("inventory unavailable"), "CN-INVENTORY", nil)
+	}
+	if !h.allowClientGrant {
+		return &GrantResp{Code: 403, Msg: "client grant disabled"}, nil
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
