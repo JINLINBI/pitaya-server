@@ -226,17 +226,17 @@ GO_RESERVED = frozenset(
 )
 
 
-def same_service_progress(server: str, store: str, boot: str, name: str, pascal: str) -> bool:
-    """任一挂载点已有本服务痕迹 → 视为同名续挂（允许幂等补全半截挂载）。"""
+def same_service_progress(server: str, store: str, boot: str, name: str, pkg: str) -> bool:
+    """仅凭 name/pkg 专属痕迹判定同名续挂（不用裸 Pascal 字段，避免异名同 Pascal 误判）。"""
     if f'component.WithName("{name}")' in server:
         return True
     if f'internal/domain/{name}"' in store or f'internal/domain/{name}"' in boot:
         return True
     if f'internal/services/{name}"' in server:
         return True
-    if re.search(rf"(?m)^\s*{re.escape(pascal)}\s+", store) or re.search(
-        rf"(?m)^\s*{re.escape(pascal)}\s+", boot
-    ):
+    if f"*{pkg}.Repository" in store or f"{pkg}.NewRepository" in store:
+        return True
+    if f"*{pkg}.Service" in boot or f"{pkg}.NewService" in boot:
         return True
     return False
 
@@ -250,15 +250,16 @@ def check_collisions(root: Path, name: str, pkg: str, pascal: str) -> None:
     store = read(store_path)
     boot = read(boot_path)
 
-    if same_service_progress(server, store, boot, name, pascal):
+    # 关键字/遮蔽始终拒绝（即使误判续挂也不能放过）
+    if pkg in GO_RESERVED or name in GO_RESERVED:
+        fail(f"标识冲突: {pkg!r} 为 Go 关键字/预声明标识")
+    if pkg in MOUNT_LOCAL_SHADOWS or name in MOUNT_LOCAL_SHADOWS:
+        fail(f"标识冲突: {pkg!r} 会遮蔽挂载点局部变量/参数（如 app/st/gdb/p/err）")
+
+    if same_service_progress(server, store, boot, name, pkg):
         return
 
     problems: list[str] = []
-    if pkg in GO_RESERVED or name in GO_RESERVED:
-        problems.append(f"{pkg!r} 为 Go 关键字/预声明标识")
-    if pkg in MOUNT_LOCAL_SHADOWS or name in MOUNT_LOCAL_SHADOWS:
-        problems.append(f"{pkg!r} 会遮蔽挂载点局部变量/参数（如 app/st/gdb/p/err）")
-
     if re.search(rf"\bfunc {re.escape(pkg)}Deps\(", server):
         problems.append(f"cmd/server 已有 func {pkg}Deps")
     if re.search(rf"\bfunc register{re.escape(pascal)}\(", server):
