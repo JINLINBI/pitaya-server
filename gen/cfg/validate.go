@@ -1,6 +1,9 @@
 package cfg
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Validate 校验全局表：坏数据 fail-closed（调用方不得 Store）。
 func (g *GlobalConfig) Validate() error {
@@ -50,4 +53,38 @@ func (g *GlobalConfig) Summary() map[string]int32 {
 		"max_lobby_members":     g.MaxLobbyMembers,
 		"max_chat_message_len":  g.MaxChatMessageLen,
 	}
+}
+
+// Validate 校验道具行。
+func (it *ItemConfig) Validate() error {
+	if it == nil {
+		return fmt.Errorf("nil")
+	}
+	if it.ID <= 0 {
+		return fmt.Errorf("id must be > 0")
+	}
+	if strings.TrimSpace(it.Name) == "" {
+		return fmt.Errorf("name required")
+	}
+	if it.MaxStack <= 0 {
+		return fmt.Errorf("max_stack must be > 0")
+	}
+	return nil
+}
+
+// Summary 合并全局限额与道具表规模（admin reload）。
+func (t *Tables) Summary() map[string]int32 {
+	if t == nil {
+		return nil
+	}
+	out := map[string]int32{}
+	if t.TbGlobalConfig != nil {
+		for k, v := range t.TbGlobalConfig.Summary() {
+			out[k] = v
+		}
+	}
+	if t.TbItem != nil {
+		out["item_count"] = int32(t.TbItem.Len())
+	}
+	return out
 }

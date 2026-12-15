@@ -1,0 +1,17 @@
+[
+  {
+    "id": 1001,
+    "name": "gold",
+    "max_stack": 999999
+  },
+  {
+    "id": 2001,
+    "name": "health_potion",
+    "max_stack": 99
+  },
+  {
+    "id": 2002,
+    "name": "mana_potion",
+    "max_stack": 50
+  }
+]

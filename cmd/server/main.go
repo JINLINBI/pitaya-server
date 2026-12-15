@@ -16,6 +16,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/services/connector"
 	// scaffold:service-imports:begin
 	"github.com/JINLINBI/pitaya-server/internal/services/friends"
+	"github.com/JINLINBI/pitaya-server/internal/services/inventory"
 	"github.com/JINLINBI/pitaya-server/internal/services/mailbox"
 	// scaffold:service-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/services/room"
@@ -94,6 +95,13 @@ func friendsDeps(p *bootstrap.Platform) friends.Deps {
 	return friends.Deps{Friends: p.Friends}
 }
 
+func inventoryDeps(p *bootstrap.Platform) inventory.Deps {
+	return inventory.Deps{
+		Inventory:        p.Inventory,
+		AllowClientGrant: !p.Settings.IsProduction(),
+	}
+}
+
 // scaffold:deps:end
 
 func attachGroups(builder *pitaya.Builder, cluster bool, cfg *config.PitayaConfig) {
@@ -133,6 +141,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	// scaffold:account-handlers:begin
 	registerMailbox(app, platform)
 	registerFriends(app, platform)
+	registerInventory(app, platform)
 	// scaffold:account-handlers:end
 	registerRoom(app, "connector", platform)
 
@@ -184,6 +193,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 		// scaffold:account-handlers:begin
 		registerMailbox(app, platform)
 		registerFriends(app, platform)
+		registerInventory(app, platform)
 		// scaffold:account-handlers:end
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
@@ -225,6 +235,14 @@ func registerFriends(app pitaya.Pitaya, platform *bootstrap.Platform) {
 	h := friends.New(friendsDeps(platform))
 	app.Register(h,
 		component.WithName("friends"),
+		component.WithNameFunc(strings.ToLower),
+	)
+}
+
+func registerInventory(app pitaya.Pitaya, platform *bootstrap.Platform) {
+	h := inventory.New(inventoryDeps(platform))
+	app.Register(h,
+		component.WithName("inventory"),
 		component.WithNameFunc(strings.ToLower),
 	)
 }

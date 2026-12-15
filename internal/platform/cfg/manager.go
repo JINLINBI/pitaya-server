@@ -42,13 +42,13 @@ func (m *Manager) DataDir() string {
 	return m.dataDir
 }
 
-// Summary 当前全局表摘要（无表时 nil）。
+// Summary 当前 Tables 摘要（无表时 nil）；含全局限额与 item_count。
 func (m *Manager) Summary() map[string]int32 {
 	t := m.Get()
-	if t == nil || t.TbGlobalConfig == nil {
+	if t == nil {
 		return nil
 	}
-	return t.TbGlobalConfig.Summary()
+	return t.Summary()
 }
 
 // Reload 从磁盘重新加载；解析或校验失败时保留旧表并返回 error。
@@ -61,8 +61,12 @@ func (m *Manager) Reload(ctx context.Context) error {
 	}
 	m.val.Store(tables)
 	g := tables.TbGlobalConfig
-	log.Printf("cfg loaded from %s (min_username=%d max_username=%d max_friends=%d max_lobby=%d)",
-		m.dataDir, g.MinUsernameLen, g.MaxUsernameLen, g.MaxFriends, g.MaxLobbyMembers)
+	nItem := 0
+	if tables.TbItem != nil {
+		nItem = tables.TbItem.Len()
+	}
+	log.Printf("cfg loaded from %s (min_username=%d max_username=%d max_friends=%d max_lobby=%d items=%d)",
+		m.dataDir, g.MinUsernameLen, g.MaxUsernameLen, g.MaxFriends, g.MaxLobbyMembers, nItem)
 	return nil
 }
 

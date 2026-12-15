@@ -15,6 +15,13 @@ func writeGlobal(t *testing.T, dir string, raw string) {
 	}
 }
 
+func writeItems(t *testing.T, dir string, raw string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "tbitem.json"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const goodCfg = `[
   {
     "min_username_len": 3,
@@ -29,9 +36,20 @@ const goodCfg = `[
   }
 ]`
 
+const goodItems = `[
+  {"id": 1001, "name": "gold", "max_stack": 999999},
+  {"id": 2001, "name": "health_potion", "max_stack": 99}
+]`
+
+func writeGoodTables(t *testing.T, dir string) {
+	t.Helper()
+	writeGlobal(t, dir, goodCfg)
+	writeItems(t, dir, goodItems)
+}
+
 func TestManagerReloadChangesBehavior(t *testing.T) {
 	dir := t.TempDir()
-	writeGlobal(t, dir, goodCfg)
+	writeGoodTables(t, dir)
 
 	m, err := NewManager(dir)
 	if err != nil {
@@ -55,6 +73,7 @@ func TestManagerReloadChangesBehavior(t *testing.T) {
   }
 ]`
 	writeGlobal(t, dir, tight)
+	writeItems(t, dir, `[{"id": 2001, "name": "health_potion", "max_stack": 3}]`)
 	if err := m.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -62,15 +81,19 @@ func TestManagerReloadChangesBehavior(t *testing.T) {
 	if g.MaxFriends != 2 || g.MaxLobbyMembers != 8 || g.MinUsernameLen != 4 {
 		t.Fatalf("reload did not apply: %+v", g)
 	}
+	it := m.Get().TbItem.Get(2001)
+	if it == nil || it.MaxStack != 3 {
+		t.Fatalf("item reload: %+v", it)
+	}
 	sum := m.Summary()
-	if sum["max_friends"] != 2 {
+	if sum["max_friends"] != 2 || sum["item_count"] != 1 {
 		t.Fatalf("summary: %v", sum)
 	}
 }
 
 func TestManagerReloadFailClosed(t *testing.T) {
 	dir := t.TempDir()
-	writeGlobal(t, dir, goodCfg)
+	writeGoodTables(t, dir)
 	m, err := NewManager(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +118,7 @@ func TestManagerReloadFailClosed(t *testing.T) {
 
 func TestManagerWatchReloads(t *testing.T) {
 	dir := t.TempDir()
-	writeGlobal(t, dir, goodCfg)
+	writeGoodTables(t, dir)
 	m, err := NewManager(dir)
 	if err != nil {
 		t.Fatal(err)
