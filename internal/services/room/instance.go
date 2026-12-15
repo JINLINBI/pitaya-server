@@ -75,14 +75,18 @@ func (r *Room) reclaimEmptyOwned(ctx context.Context) {
 	}
 }
 
-// clearStaleUID 若 uidRoom 指向的房已不含该 uid，清掉陈旧映射（断线退组后）。
+// clearStaleUID 若 uidRoom 指向的房已明确不含该 uid，清掉陈旧映射（断线退组后）。
+// GroupContainsMember 出错时保留映射（避免瞬时故障误放行二次进房）。
 func (r *Room) clearStaleUID(ctx context.Context, uid string) {
 	rid, ok := r.uidRoom[uid]
 	if !ok || rid == "" {
 		return
 	}
 	in, err := r.app.GroupContainsMember(ctx, InstanceGroup(rid), uid)
-	if err != nil || !in {
+	if err != nil {
+		return
+	}
+	if !in {
 		delete(r.uidRoom, uid)
 	}
 }
@@ -249,6 +253,16 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 		return nil, err
 	}
 	if !in {
+		// 已不在组内：若 session 仍记着本房，清掉陈旧标记（幂等 exit），避免永久 409。
+		if cur == roomID {
+			if r.uidRoom[uid] == roomID {
+				delete(r.uidRoom, uid)
+			}
+			_ = s.Set(SessionInstRoomID, "")
+			_ = s.Set(SessionInstServerID, "")
+			_ = s.PushToFront(ctx)
+			return &JoinResponse{Code: 200, Result: "success"}, nil
+		}
 		return &JoinResponse{Code: 403, Result: "not in room"}, nil
 	}
 	_ = r.app.GroupRemoveMember(ctx, group, uid)
