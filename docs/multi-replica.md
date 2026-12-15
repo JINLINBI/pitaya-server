@@ -42,7 +42,7 @@ Pitaya 官方 cluster demo 常用 Memory Groups；**本仓刻意不用**，否�
 ### room
 
 - **大厅：** 可加第二副本（etcd Groups + 默认 random 路由）。`room.join` / `room.message` 可能打到不同 room 进程；成员与广播仍一致，因为 Groups 在 etcd。
-- **实例房（sticky）：** `room.create` 在**某一** room 进程创建本地权威房间，返回 `roomId` + `serverId`。后续 `room.enter` / `room.say` / `room.exit` 请求体必须带同一 `serverId`；connector 上 `AddStickyRoute` 按 payload 的 `serverId` 粘到该副本。若打到错误副本 → `404 room not on this server`。`room.say` 要求调用者已在 `inst:{roomId}` 成员内；已在其他实例房时 `enter`/`create` → `409`。每进程最多 64 个实例房。断线只退组成员、**不删空房**（create 后客户端退出仍可供他人 enter）；显式 `exit` 或 Create 前容量回收才 `GroupDelete` 空房。成员列表用 etcd Groups 名 `inst:{roomId}` 做广播；断线退组仍走 connector SessionClose 钩子。
+- **实例房（sticky）：** `room.create` 在**某一** room 进程创建本地权威房间，返回 `roomId` + `serverId`。后续 `room.enter` / `room.say` / `room.exit` 请求体必须带同一 `serverId`；connector 上 `AddStickyRoute` 按 payload 的 `serverId` 粘到该副本。若打到错误副本 → `404 room not on this server`。`room.say` / `exit` 要求调用者已在 `inst:{roomId}` 成员内；已在其他实例房时 `enter`/`create` → `409`。每进程最多 64 个实例房。断线只退组成员、**不删空房**（create 后客户端退出仍可供他人 enter）；显式 `exit` 空房、或 Create 在**已满容量**时 prune 才 `GroupDelete`（计数出错不删）。成员列表用 etcd Groups 名 `inst:{roomId}` 做广播；断线退组仍走 connector SessionClose 钩子。
 - 大厅 Group 名仍为 `lobby`，与实例房并存。
 - 每副本设不同稳定 ID（见下）。
 
