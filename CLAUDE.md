@@ -104,9 +104,9 @@ CLI / 容器参数（对齐 BTA workload）：
 
 集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`、`account.friends.*`；`connector.bind` 仍两段。
 
-Push：`onMessage` / `onNewUser` / `onMembers`。大厅 group：`lobby`；`GroupBroadcast` frontend 类型固定 `connector`。
+Push：`onMessage` / `onNewUser` / `onMembers`。大厅 group：`lobby`；实例房 group：`inst:{roomId}`（`room.create` / `enter` / `say` / `exit`，粘 `serverId`）。`GroupBroadcast` frontend 类型固定 `connector`。
 
-多副本运营（Memory vs etcd Groups、sticky、扩容、双 room、`PITAYA_SERVER_ID`）：见 [docs/multi-replica.md](./docs/multi-replica.md)。
+多副本运营（Memory vs etcd Groups、frontend sticky、实例房 serverId sticky、扩容、双 room、`PITAYA_SERVER_ID`）：见 [docs/multi-replica.md](./docs/multi-replica.md)。
 
 ## 与 BTA 的契约
 
