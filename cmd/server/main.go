@@ -14,8 +14,10 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/serverwire"
 	"github.com/JINLINBI/pitaya-server/internal/services/account"
 	"github.com/JINLINBI/pitaya-server/internal/services/connector"
+	// scaffold:service-imports:begin
 	"github.com/JINLINBI/pitaya-server/internal/services/friends"
 	"github.com/JINLINBI/pitaya-server/internal/services/mailbox"
+	// scaffold:service-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/services/room"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/acceptor"
@@ -83,6 +85,7 @@ func acctDeps(p *bootstrap.Platform) account.Deps {
 	return account.Deps{Accounts: p.Accounts}
 }
 
+// scaffold:deps:begin
 func mailDeps(p *bootstrap.Platform) mailbox.Deps {
 	return mailbox.Deps{Mailbox: p.Mailbox}
 }
@@ -90,6 +93,8 @@ func mailDeps(p *bootstrap.Platform) mailbox.Deps {
 func friendsDeps(p *bootstrap.Platform) friends.Deps {
 	return friends.Deps{Friends: p.Friends}
 }
+
+// scaffold:deps:end
 
 func attachGroups(builder *pitaya.Builder, cluster bool, cfg *config.PitayaConfig) {
 	gs, err := serverwire.NewGroupService(cluster, cfg)
@@ -125,8 +130,10 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 
 	registerFrontend(app, platform)
 	registerAccount(app, platform)
+	// scaffold:account-handlers:begin
 	registerMailbox(app, platform)
 	registerFriends(app, platform)
+	// scaffold:account-handlers:end
 	registerRoom(app, "connector", platform)
 
 	hs.SetReady(true)
@@ -170,8 +177,10 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 	if withAccount {
 		// 仅 Register handler：客户端经 connector 用三元组路由转发（account.account.*）。
 		registerAccount(app, platform)
+		// scaffold:account-handlers:begin
 		registerMailbox(app, platform)
 		registerFriends(app, platform)
+		// scaffold:account-handlers:end
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	} else {
@@ -199,6 +208,7 @@ func registerAccount(app pitaya.Pitaya, platform *bootstrap.Platform) {
 	)
 }
 
+// scaffold:register-funcs:begin
 func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
 	h := mailbox.New(mailDeps(platform))
 	app.Register(h,
@@ -214,6 +224,8 @@ func registerFriends(app pitaya.Pitaya, platform *bootstrap.Platform) {
 		component.WithNameFunc(strings.ToLower),
 	)
 }
+
+// scaffold:register-funcs:end
 
 func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Platform) {
 	var cfgGet func() *gencfg.Tables

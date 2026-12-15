@@ -158,12 +158,20 @@ func newRouter(cluster bool) func(string) string {
 		return func(short string) string { return short }
 	}
 	// 业务挂在哪个 --type 进程上，就以该 type 为 SvType。
+	// accountColocated：与 account 同进程的短路由前缀（脚手架追加）。
+	accountColocated := []string{
+		// scaffold:account-services:begin
+		"mailbox",
+		"friends",
+		// scaffold:account-services:end
+	}
 	prefix := map[string]string{
 		"account.":   "account.",
-		"mailbox.":   "account.", // mailbox 与 account 同进程
-		"friends.":   "account.", // friends 与 account 同进程
 		"room.":      "room.",
 		"connector.": "", // frontend 本地，保持两段
+	}
+	for _, name := range accountColocated {
+		prefix[name+"."] = "account."
 	}
 	return func(short string) string {
 		for p, sv := range prefix {

@@ -5,8 +5,10 @@ import (
 	"fmt"
 
 	"github.com/JINLINBI/pitaya-server/internal/domain/account"
+	// scaffold:domain-imports:begin
 	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	"github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
+	// scaffold:domain-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/platform/auth"
 	cfgmgr "github.com/JINLINBI/pitaya-server/internal/platform/cfg"
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
@@ -22,8 +24,10 @@ type Platform struct {
 	JWT      *auth.JWT
 	DB       *gorm.DB
 	Accounts *account.Service
-	Mailbox  *mailbox.Service
-	Friends  *friends.Service
+	// scaffold:services:begin
+	Mailbox *mailbox.Service
+	Friends *friends.Service
+	// scaffold:services:end
 }
 
 // Init 按进程类型初始化平台组件。
@@ -58,8 +62,10 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		}
 		p.DB = st.DB
 		p.Accounts = account.NewService(st.Accounts, jwt, cfg.Get)
+		// scaffold:new-service:begin
 		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get)
 		p.Friends = friends.NewService(st.Friends, cfg.Get)
+		// scaffold:new-service:end
 	}
 	return p, nil
 }

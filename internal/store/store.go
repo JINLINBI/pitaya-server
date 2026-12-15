@@ -4,8 +4,10 @@ import (
 	"fmt"
 
 	"github.com/JINLINBI/pitaya-server/internal/domain/account"
+	// scaffold:domain-imports:begin
 	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	"github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
+	// scaffold:domain-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
 	"gorm.io/gorm"
 )
@@ -15,16 +17,21 @@ import (
 type Store struct {
 	DB       *gorm.DB
 	Accounts *account.Repository
-	Mailbox  *mailbox.Repository
-	Friends  *friends.Repository
+	// scaffold:repo-fields:begin
+	Mailbox *mailbox.Repository
+	Friends *friends.Repository
+	// scaffold:repo-fields:end
 }
 
 // Models 本应用 AutoMigrate 实体清单。新表在此追加，勿在 platform/db 硬编码。
+// 脚手架会改 scaffold:* 标记块；也可用 make new-service NAME=... 自动挂载。
 func Models() []any {
 	return []any{
 		&account.Entity{},
+		// scaffold:models:begin
 		&mailbox.Message{},
 		&friends.Friendship{},
+		// scaffold:models:end
 	}
 }
 
@@ -53,7 +60,9 @@ func fromDB(gdb *gorm.DB) (*Store, error) {
 	return &Store{
 		DB:       gdb,
 		Accounts: account.NewRepository(gdb),
-		Mailbox:  mailbox.NewRepository(gdb),
-		Friends:  friends.NewRepository(gdb),
+		// scaffold:repos:begin
+		Mailbox: mailbox.NewRepository(gdb),
+		Friends: friends.NewRepository(gdb),
+		// scaffold:repos:end
 	}, nil
 }

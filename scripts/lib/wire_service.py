@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""在 scaffold:* 标记块内挂载新业务服务（store / bootstrap / cmd/server / cmd/client）。"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+MARKER_RE = re.compile(
+    r"(?P<indent>[ \t]*)// scaffold:(?P<name>[a-z0-9-]+):begin\n"
+    r"(?P<body>.*?)"
+    r"(?P=indent)// scaffold:(?P=name):end\n",
+    re.DOTALL,
+)
+
+
+def fail(msg: str) -> None:
+    print(f"错误: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def read(path: Path) -> str:
+    if not path.is_file():
+        fail(f"找不到文件 {path}")
+    return path.read_text(encoding="utf-8")
+
+
+def write(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+
+
+def gofmt(paths: list[Path]) -> None:
+    if not paths:
+        return
+    subprocess.run(["gofmt", "-w", *[str(p) for p in paths]], check=True)
+
+
+def find_blocks(text: str, name: str) -> list[re.Match[str]]:
+    return [m for m in MARKER_RE.finditer(text) if m.group("name") == name]
+
+
+def ensure_block(text: str, name: str, path: Path) -> list[re.Match[str]]:
+    blocks = find_blocks(text, name)
+    if not blocks:
+        fail(f"{path}: 缺少 // scaffold:{name}:begin/end 标记")
+    return blocks
+
+
+def line_present(body: str, line: str) -> bool:
+    needle = line.strip()
+    return any(ln.strip() == needle for ln in body.splitlines())
+
+
+def append_line_to_blocks(text: str, name: str, line: str, path: Path) -> tuple[str, bool]:
+    """在每个 name 标记块末尾追加一行（已存在则跳过）。返回 (新文本, 是否有改动)。"""
+    blocks = ensure_block(text, name, path)
+    changed = False
+    # 从后往前替换，避免偏移
+    for m in reversed(blocks):
+        body = m.group("body")
+        if line_present(body, line):
+            continue
+        indent = m.group("indent")
+        # 保持块内缩进：用 body 里非空行的缩进，否则用标记缩进 + 一制表/空格习惯
+        inner = indent
+        for ln in body.splitlines():
+            if ln.strip():
+                inner = ln[: len(ln) - len(ln.lstrip())]
+                break
+        new_body = body
+        if new_body and not new_body.endswith("\n"):
+            new_body += "\n"
+        new_body += f"{inner}{line.lstrip()}\n"
+        replacement = (
+            f"{indent}// scaffold:{name}:begin\n"
+            f"{new_body}"
+            f"{indent}// scaffold:{name}:end\n"
+        )
+        text = text[: m.start()] + replacement + text[m.end() :]
+        changed = True
+    return text, changed
+
+
+def append_snippet_to_blocks(text: str, name: str, snippet: str, path: Path, idempotent_key: str) -> tuple[str, bool]:
+    """在每个 name 标记块末尾追加多行片段；若块内已含 idempotent_key 则跳过。"""
+    blocks = ensure_block(text, name, path)
+    changed = False
+    for m in reversed(blocks):
+        body = m.group("body")
+        if idempotent_key in body:
+            continue
+        indent = m.group("indent")
+        new_body = body
+        if new_body and not new_body.endswith("\n"):
+            new_body += "\n"
+        # snippet 自带缩进（相对函数级）
+        new_body += snippet
+        if not new_body.endswith("\n"):
+            new_body += "\n"
+        replacement = (
+            f"{indent}// scaffold:{name}:begin\n"
+            f"{new_body}"
+            f"{indent}// scaffold:{name}:end\n"
+        )
+        text = text[: m.start()] + replacement + text[m.end() :]
+        changed = True
+    return text, changed
+
+
+def unify_diff(path: Path, before: str, after: str) -> str:
+    return "".join(
+        difflib.unified_diff(
+            before.splitlines(keepends=True),
+            after.splitlines(keepends=True),
+            fromfile=str(path),
+            tofile=str(path),
+        )
+    )
+
+
+def wire_store(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, str, str, bool]:
+    path = root / "internal/store/store.go"
+    before = read(path)
+    text = before
+    any_changed = False
+
+    line = f'"github.com/JINLINBI/pitaya-server/internal/domain/{name}"'
+    text, ch = append_line_to_blocks(text, "domain-imports", line, path)
+    any_changed |= ch
+
+    text, ch = append_line_to_blocks(text, "repo-fields", f"{pascal} *{pkg}.Repository", path)
+    any_changed |= ch
+
+    text, ch = append_line_to_blocks(text, "models", f"&{pkg}.Item{{}},", path)
+    any_changed |= ch
+
+    text, ch = append_line_to_blocks(text, "repos", f"{pascal}: {pkg}.NewRepository(gdb),", path)
+    any_changed |= ch
+
+    return path, before, text, any_changed
+
+
+def wire_bootstrap(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, str, str, bool]:
+    path = root / "internal/bootstrap/bootstrap.go"
+    before = read(path)
+    text = before
+    any_changed = False
+
+    line = f'"github.com/JINLINBI/pitaya-server/internal/domain/{name}"'
+    text, ch = append_line_to_blocks(text, "domain-imports", line, path)
+    any_changed |= ch
+
+    text, ch = append_line_to_blocks(text, "services", f"{pascal} *{pkg}.Service", path)
+    any_changed |= ch
+
+    text, ch = append_line_to_blocks(
+        text,
+        "new-service",
+        f"p.{pascal} = {pkg}.NewService(st.{pascal}, cfg.Get)",
+        path,
+    )
+    any_changed |= ch
+
+    return path, before, text, any_changed
+
+
+def wire_server(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, str, str, bool]:
+    path = root / "cmd/server/main.go"
+    before = read(path)
+    text = before
+    any_changed = False
+
+    line = f'"github.com/JINLINBI/pitaya-server/internal/services/{name}"'
+    text, ch = append_line_to_blocks(text, "service-imports", line, path)
+    any_changed |= ch
+
+    deps_fn = f"{pkg}Deps"
+    deps_snippet = (
+        f"func {deps_fn}(p *bootstrap.Platform) {pkg}.Deps {{\n"
+        f"\treturn {pkg}.Deps{{{pascal}: p.{pascal}}}\n"
+        f"}}\n\n"
+    )
+    text, ch = append_snippet_to_blocks(text, "deps", deps_snippet, path, f"func {deps_fn}(")
+    any_changed |= ch
+
+    text, ch = append_line_to_blocks(text, "account-handlers", f"register{pascal}(app, platform)", path)
+    any_changed |= ch
+
+    reg_snippet = (
+        f"func register{pascal}(app pitaya.Pitaya, platform *bootstrap.Platform) {{\n"
+        f"\th := {pkg}.New({deps_fn}(platform))\n"
+        f"\tapp.Register(h,\n"
+        f'\t\tcomponent.WithName("{name}"),\n'
+        f"\t\tcomponent.WithNameFunc(strings.ToLower),\n"
+        f"\t)\n"
+        f"}}\n\n"
+    )
+    text, ch = append_snippet_to_blocks(
+        text, "register-funcs", reg_snippet, path, f"func register{pascal}("
+    )
+    any_changed |= ch
+
+    return path, before, text, any_changed
+
+
+def wire_client(root: Path, name: str) -> tuple[Path, str, str, bool]:
+    path = root / "cmd/client/main.go"
+    before = read(path)
+    text, ch = append_line_to_blocks(text := before, "account-services", f'"{name}",', path)
+    return path, before, text, ch
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="脚手架：挂载业务服务到 store/bootstrap/cmd")
+    ap.add_argument("mode", choices=["apply", "dry-run"], help="apply 写盘；dry-run 只打印 diff")
+    ap.add_argument("--root", required=True, help="仓库根目录")
+    ap.add_argument("--name", required=True, help="服务名（目录名，可含下划线）")
+    ap.add_argument("--pkg", required=True, help="Go 包名")
+    ap.add_argument("--pascal", required=True, help="导出类型前缀")
+    args = ap.parse_args()
+
+    root = Path(args.root).resolve()
+    name, pkg, pascal = args.name, args.pkg, args.pascal
+
+    results = [
+        wire_store(root, name, pkg, pascal),
+        wire_bootstrap(root, name, pkg, pascal),
+        wire_server(root, name, pkg, pascal),
+        wire_client(root, name),
+    ]
+
+    any_changed = False
+    written: list[Path] = []
+    for path, before, after, changed in results:
+        if not changed:
+            print(f"= 已挂载（跳过）: {path.relative_to(root)}")
+            continue
+        any_changed = True
+        diff = unify_diff(path.relative_to(root), before, after)
+        if args.mode == "dry-run":
+            print(diff or f"(no textual diff?) {path}")
+        else:
+            write(path, after)
+            written.append(path)
+            print(f"+ 已改: {path.relative_to(root)}")
+
+    if args.mode == "apply" and written:
+        gofmt(written)
+        print("gofmt 已格式化挂载文件")
+
+    if not any_changed:
+        print("挂载无变更（可能已存在）")
+        raise SystemExit(0)
+
+
+if __name__ == "__main__":
+    main()

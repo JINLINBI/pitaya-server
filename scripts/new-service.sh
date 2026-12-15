@@ -1,27 +1,72 @@
 #!/usr/bin/env bash
-# 生成业务服务 domain + services 骨架，并打印手工挂载清单。
-# 用法: ./scripts/new-service.sh <name>
-#   或: make new-service NAME=<name>
+# 生成业务服务 domain + services 骨架，并自动挂载 store / bootstrap / cmd。
+# 用法:
+#   ./scripts/new-service.sh <name>
+#   ./scripts/new-service.sh <name> --dry-run     # 只打印挂载 diff，不写盘（仍生成骨架除非配合 --wire-only）
+#   ./scripts/new-service.sh <name> --no-wire     # 只生成骨架，不改挂载文件
+#   ./scripts/new-service.sh <name> --wire-only   # 只挂载（骨架须已存在）
+#   make new-service NAME=<name>
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-NAME="${1:-}"
+WIRE_PY="$ROOT/scripts/lib/wire_service.py"
+
+NAME=""
+DRY_RUN=0
+NO_WIRE=0
+WIRE_ONLY=0
 
 usage() {
   cat >&2 <<'EOF'
-用法: scripts/new-service.sh <name>
+用法: scripts/new-service.sh <name> [--dry-run] [--no-wire] [--wire-only]
   name: 小写蛇形或单词，如 inventory / quest_log（仅 [a-z][a-z0-9_]*）
 
-生成:
+默认生成:
   internal/domain/<name>/{model,repository,service,service_test}.go
   internal/services/<name>/{deps,<name>}.go
+并自动挂载（写入）:
+  internal/store/store.go
+  internal/bootstrap/bootstrap.go
+  cmd/server/main.go（monolith + account）
+  cmd/client/main.go（集群 account 同进程前缀）
 
-不自动改 bootstrap / store.Models / cmd/server；见脚本末尾清单。
+标志:
+  --dry-run    打印挂载 unified diff，不写挂载文件；仍生成骨架（除非 --wire-only）
+  --no-wire    只生成骨架，不挂载
+  --wire-only  只跑挂载（要求 domain/services 目录已存在）
 EOF
 }
 
-if [[ -z "$NAME" || "$NAME" == "-h" || "$NAME" == "--help" ]]; then
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 1 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --no-wire) NO_WIRE=1; shift ;;
+    --wire-only) WIRE_ONLY=1; shift ;;
+    -*)
+      echo "错误: 未知参数 $1" >&2
+      usage
+      exit 1
+      ;;
+    *)
+      if [[ -n "$NAME" ]]; then
+        echo "错误: 多余参数 $1" >&2
+        usage
+        exit 1
+      fi
+      NAME="$1"
+      shift
+      ;;
+  esac
+done
+
+if [[ -z "$NAME" ]]; then
   usage
+  exit 1
+fi
+
+if [[ "$NO_WIRE" -eq 1 && "$WIRE_ONLY" -eq 1 ]]; then
+  echo "错误: --no-wire 与 --wire-only 互斥" >&2
   exit 1
 fi
 
@@ -29,6 +74,14 @@ if [[ ! "$NAME" =~ ^[a-z][a-z0-9_]*$ ]]; then
   echo "错误: name 须匹配 ^[a-z][a-z0-9_]*$ ，收到: $NAME" >&2
   exit 1
 fi
+
+# 保留名：已有进程类型 / 金样，避免误覆盖挂载语义
+case "$NAME" in
+  account|connector|room|mailbox|friends|monolith|standalone)
+    echo "错误: '$NAME' 为保留名（已有服务或 --type），请换名" >&2
+    exit 1
+    ;;
+esac
 
 # Go 包名：去掉下划线（inventory_bag → inventorybag）
 PKG="${NAME//_/}"
@@ -46,14 +99,15 @@ PASCAL="$(to_pascal "$NAME")"
 DOMAIN_DIR="$ROOT/internal/domain/$NAME"
 SVC_DIR="$ROOT/internal/services/$NAME"
 
-if [[ -e "$DOMAIN_DIR" || -e "$SVC_DIR" ]]; then
-  echo "错误: 已存在 $DOMAIN_DIR 或 $SVC_DIR，拒绝覆盖" >&2
-  exit 1
-fi
+generate_stubs() {
+  if [[ -e "$DOMAIN_DIR" || -e "$SVC_DIR" ]]; then
+    echo "错误: 已存在 $DOMAIN_DIR 或 $SVC_DIR，拒绝覆盖" >&2
+    exit 1
+  fi
 
-mkdir -p "$DOMAIN_DIR" "$SVC_DIR"
+  mkdir -p "$DOMAIN_DIR" "$SVC_DIR"
 
-cat >"$DOMAIN_DIR/model.go" <<EOF
+  cat >"$DOMAIN_DIR/model.go" <<EOF
 package $PKG
 
 import "time"
@@ -69,7 +123,7 @@ type Item struct {
 func (Item) TableName() string { return "${NAME}_items" }
 EOF
 
-cat >"$DOMAIN_DIR/repository.go" <<EOF
+  cat >"$DOMAIN_DIR/repository.go" <<EOF
 package $PKG
 
 import (
@@ -108,13 +162,15 @@ func (r *Repository) ListByPlayer(ctx context.Context, playerID string, limit in
 }
 EOF
 
-cat >"$DOMAIN_DIR/service.go" <<EOF
+  cat >"$DOMAIN_DIR/service.go" <<EOF
 package $PKG
 
 import (
 	"context"
 	"errors"
 	"strings"
+
+	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
 )
 
 var (
@@ -124,14 +180,26 @@ var (
 // Service ${PASCAL} 用例（纯领域，不依赖 Pitaya）。
 type Service struct {
 	repo *Repository
+	cfg  func() *gencfg.Tables
 }
 
-// NewService 创建领域服务。
-func NewService(repo *Repository) *Service {
-	return &Service{repo: repo}
+// NewService 创建领域服务；cfg 可为 nil（用内置默认；限额类规则对照 friends/mailbox）。
+func NewService(repo *Repository, cfg func() *gencfg.Tables) *Service {
+	return &Service{repo: repo, cfg: cfg}
 }
 
-// Ping 占位用例：校验 playerID 非空。实现业务时替换。
+func (s *Service) global() *gencfg.GlobalConfig {
+	if s.cfg == nil {
+		return nil
+	}
+	t := s.cfg()
+	if t == nil {
+		return nil
+	}
+	return t.TbGlobalConfig
+}
+
+// Ping 占位用例：校验 playerID 非空。实现业务时替换，并按需读 s.global()。
 func (s *Service) Ping(_ context.Context, playerID string) error {
 	if strings.TrimSpace(playerID) == "" {
 		return ErrEmptyPlayer
@@ -140,7 +208,7 @@ func (s *Service) Ping(_ context.Context, playerID string) error {
 }
 EOF
 
-cat >"$DOMAIN_DIR/service_test.go" <<EOF
+  cat >"$DOMAIN_DIR/service_test.go" <<EOF
 package $PKG
 
 import (
@@ -151,7 +219,7 @@ import (
 
 func TestServicePing(t *testing.T) {
 	t.Parallel()
-	svc := NewService(nil)
+	svc := NewService(nil, nil)
 	if err := svc.Ping(context.Background(), "p1"); err != nil {
 		t.Fatalf("Ping: %v", err)
 	}
@@ -161,7 +229,7 @@ func TestServicePing(t *testing.T) {
 }
 EOF
 
-cat >"$SVC_DIR/deps.go" <<EOF
+  cat >"$SVC_DIR/deps.go" <<EOF
 package $PKG
 
 import domain "github.com/JINLINBI/pitaya-server/internal/domain/$NAME"
@@ -172,7 +240,7 @@ type Deps struct {
 }
 EOF
 
-cat >"$SVC_DIR/${NAME}.go" <<EOF
+  cat >"$SVC_DIR/${NAME}.go" <<EOF
 package $PKG
 
 import (
@@ -218,31 +286,56 @@ func (h *Handler) Ping(ctx context.Context) (*PingResp, error) {
 }
 EOF
 
-echo "已生成:"
-echo "  $DOMAIN_DIR/"
-echo "  $SVC_DIR/"
-echo
-cat <<EOF
-── 手工挂载清单（脚本不改这些文件）────────────────────────
-[ ] 1. internal/store/store.go
-      - Models() 追加 &${PKG}.Item{}（或你的实体）
-      - Store 增加仓储字段并在 fromDB 里 NewRepository
-[ ] 2. internal/bootstrap/bootstrap.go
-      - Platform 增加字段: ${PASCAL} *${PKG}.Service
-      - NeedDB 分支: 用 store 仓储 NewService 赋给 Platform
-[ ] 3. cmd/server/main.go
-      - register${PASCAL}(app, platform)
-      - monolith / account（或新 --type）里调用注册
-      - 示例:
-          h := ${PKG}.New(${PKG}.Deps{${PASCAL}: platform.${PASCAL}})
-          app.Register(h, component.WithName("${NAME}"), component.WithNameFunc(strings.ToLower))
-[ ] 4. 客户端路由
-      - 单体: ${NAME}.ping
-      - 集群: <serverType>.${NAME}.ping（与 mailbox 同进程则为 account.${NAME}.ping）
-[ ] 5. 验收
-      - go test ./internal/domain/${NAME}/ ./internal/services/${NAME}/
-      - go test ./...
-      - 对照 docs/adding-a-service.md、docs/db-load-layer.md 与 mailbox 金样
+  echo "已生成:"
+  echo "  $DOMAIN_DIR/"
+  echo "  $SVC_DIR/"
+}
 
-会话鉴权: handler 内使用 sessionx.RequireUID / RequireSession（已写入 stub）。
+run_wire() {
+  local mode="$1"
+  if [[ ! -f "$WIRE_PY" ]]; then
+    echo "错误: 缺少 $WIRE_PY" >&2
+    exit 1
+  fi
+  python3 "$WIRE_PY" "$mode" --root "$ROOT" --name "$NAME" --pkg "$PKG" --pascal "$PASCAL"
+}
+
+if [[ "$WIRE_ONLY" -eq 1 ]]; then
+  if [[ ! -d "$DOMAIN_DIR" || ! -d "$SVC_DIR" ]]; then
+    echo "错误: --wire-only 需要已存在 $DOMAIN_DIR 与 $SVC_DIR" >&2
+    exit 1
+  fi
+else
+  generate_stubs
+fi
+
+if [[ "$NO_WIRE" -eq 1 ]]; then
+  cat <<EOF
+
+── 未挂载（--no-wire）──────────────────────────────────────
+可稍后: ./scripts/new-service.sh ${NAME} --wire-only
+或对照 docs/adding-a-service.md 手工改 scaffold:* 标记块。
+EOF
+  exit 0
+fi
+
+echo
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  echo "── 挂载 dry-run（不写盘）──────────────────────────────"
+  run_wire dry-run
+else
+  echo "── 自动挂载──────────────────────────────────────────"
+  run_wire apply
+fi
+
+cat <<EOF
+
+── 下一步──────────────────────────────────────────────────
+[ ] 填 domain 业务（限额读 s.global() / TbGlobalConfig，见 friends、mailbox）
+[ ] go test ./internal/domain/${NAME}/ ./internal/services/${NAME}/
+[ ] go test ./...
+[ ] 单体路由: ${NAME}.ping ；集群 CLI: account.${NAME}.ping（已写入 client 前缀表）
+[ ] 对照 docs/adding-a-service.md
+
+会话鉴权: handler 内使用 sessionx.RequireUID（已写入 stub）。
 EOF
