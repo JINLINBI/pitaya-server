@@ -32,7 +32,8 @@ make new-service NAME=inventory
 
 挂载逻辑在 `scripts/lib/wire_service.py`，只改 `// scaffold:...:begin/end` 标记块，可重复执行（幂等）。自测：`./scripts/new-service_test.sh`。
 
-> 优先用单词名（`inventory`）。蛇形名（`quest_log`）会生成包名 `questlog`，能编译但不符合常见 Go 目录=包名习惯。
+> 优先用单词名（`inventory`）。蛇形名（`quest_log`）会生成包名 `questlog`，能编译但不符合常见 Go 目录=包名习惯。  
+> 勿用已有服务 / `--type` / 挂载文件已占用标识（如 `mail`、`acct`、`config`、`db`、`frontend`）；脚本与 `wire_service.py` 会拒绝冲突名。
 
 ## 1. Domain（`internal/domain/<name>/`）
 

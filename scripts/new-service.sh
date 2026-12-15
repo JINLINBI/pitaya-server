@@ -75,14 +75,6 @@ if [[ ! "$NAME" =~ ^[a-z][a-z0-9_]*$ ]]; then
   exit 1
 fi
 
-# 保留名：已有进程类型 / 金样，避免误覆盖挂载语义
-case "$NAME" in
-  account|connector|room|mailbox|friends|monolith|standalone)
-    echo "错误: '$NAME' 为保留名（已有服务或 --type），请换名" >&2
-    exit 1
-    ;;
-esac
-
 # Go 包名：去掉下划线（inventory_bag → inventorybag）
 PKG="${NAME//_/}"
 # 导出类型前缀：蛇形转 Pascal（quest_log → QuestLog）
@@ -95,6 +87,16 @@ to_pascal() {
   printf '%s' "$out"
 }
 PASCAL="$(to_pascal "$NAME")"
+
+# 保留名：已有进程类型 / 金样 / 挂载文件已占用的标识符前缀
+case "$NAME" in
+  account|accounts|acct|connector|conn|room|mailbox|mail|friends|friend|monolith|standalone| \
+  frontend|config|cfg|db|store|bootstrap|health|auth|env|sessionx|serverwire|pitayalog| \
+  component|acceptor|pitaya|gencfg|flag|log|fmt|strings|context|json|os|time)
+    echo "错误: '$NAME' 为保留名（已有服务、--type 或与挂载文件标识冲突），请换名" >&2
+    exit 1
+    ;;
+esac
 
 DOMAIN_DIR="$ROOT/internal/domain/$NAME"
 SVC_DIR="$ROOT/internal/services/$NAME"

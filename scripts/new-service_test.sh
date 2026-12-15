@@ -50,4 +50,15 @@ grep -q "NewService(st.${PASCAL}, cfg.Get)" internal/bootstrap/bootstrap.go
 grep -q "register${PASCAL}" cmd/server/main.go
 grep -q "\"${PROBE}\"" cmd/client/main.go
 
+echo "== 冲突名应被拒绝 =="
+for bad in mail acct config db frontend accounts; do
+  if ./scripts/new-service.sh "$bad" --wire-only --dry-run >/tmp/new-service-reject.txt 2>&1; then
+    echo "错误: 期望拒绝 $bad，却成功了" >&2
+    cat /tmp/new-service-reject.txt >&2
+    exit 1
+  fi
+  grep -Eqi "保留名|标识冲突|冲突" /tmp/new-service-reject.txt
+  echo "  rejected: $bad"
+done
+
 echo "OK: new-service scaffold apply 自测通过"

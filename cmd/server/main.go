@@ -86,7 +86,7 @@ func acctDeps(p *bootstrap.Platform) account.Deps {
 }
 
 // scaffold:deps:begin
-func mailDeps(p *bootstrap.Platform) mailbox.Deps {
+func mailboxDeps(p *bootstrap.Platform) mailbox.Deps {
 	return mailbox.Deps{Mailbox: p.Mailbox}
 }
 
@@ -210,7 +210,7 @@ func registerAccount(app pitaya.Pitaya, platform *bootstrap.Platform) {
 
 // scaffold:register-funcs:begin
 func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
-	h := mailbox.New(mailDeps(platform))
+	h := mailbox.New(mailboxDeps(platform))
 	app.Register(h,
 		component.WithName("mailbox"),
 		component.WithNameFunc(strings.ToLower),

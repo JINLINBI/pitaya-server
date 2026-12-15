@@ -123,6 +123,78 @@ def unify_diff(path: Path, before: str, after: str) -> str:
     )
 
 
+def imported_names(text: str) -> set[str]:
+    """收集 import 块中的本地名（别名或路径最后一段）。"""
+    names: set[str] = set()
+    in_import = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("import ("):
+            in_import = True
+            continue
+        if not in_import:
+            # 单行 import "path" / import alias "path"
+            m = re.match(r'import\s+(?:(\w+)\s+)?"(?:[^"]*/)([^"/]+)"', line)
+            if m:
+                names.add(m.group(1) or m.group(2))
+            continue
+        if line == ")":
+            in_import = False
+            continue
+        if not line or line.startswith("//"):
+            continue
+        m = re.match(r'(?:(\w+)\s+)?"(?:[^"]*/)([^"/]+)"', line)
+        if m:
+            names.add(m.group(1) or m.group(2))
+    return names
+
+
+def already_wired(server_text: str, name: str) -> bool:
+    return f'component.WithName("{name}")' in server_text
+
+
+def check_collisions(root: Path, name: str, pkg: str, pascal: str) -> None:
+    """拒绝与挂载文件已有标识冲突的新服务名（同名重挂载除外）。"""
+    server_path = root / "cmd/server/main.go"
+    store_path = root / "internal/store/store.go"
+    boot_path = root / "internal/bootstrap/bootstrap.go"
+    server = read(server_path)
+    store = read(store_path)
+    boot = read(boot_path)
+
+    if already_wired(server, name):
+        return
+
+    problems: list[str] = []
+    if re.search(rf"\bfunc {re.escape(pkg)}Deps\(", server):
+        problems.append(f"cmd/server 已有 func {pkg}Deps")
+    if re.search(rf"\bfunc register{re.escape(pascal)}\(", server):
+        problems.append(f"cmd/server 已有 func register{pascal}")
+    if re.search(rf"(?m)^\s*{re.escape(pascal)}\s+", store) or re.search(
+        rf"(?m)^\s*{re.escape(pascal)}\s+", boot
+    ):
+        problems.append(f"store/bootstrap 已有字段 {pascal}")
+    if f'internal/domain/{name}"' in store or f'internal/domain/{name}"' in boot:
+        problems.append(f"已 import domain/{name}")
+    if f'internal/services/{name}"' in server:
+        problems.append(f"已 import services/{name}")
+
+    for label, text in (
+        ("cmd/server", server),
+        ("store", store),
+        ("bootstrap", boot),
+    ):
+        if pkg in imported_names(text):
+            problems.append(f"{label} 的 import 本地名已占用 {pkg!r}")
+
+    if problems:
+        fail(
+            "标识冲突，请换服务名：\n  - "
+            + "\n  - ".join(problems)
+            + f"\n（生成标识: pkg={pkg}, pascal={pascal}, deps={pkg}Deps, register=register{pascal}）"
+        )
+
+
 def wire_store(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, str, str, bool]:
     path = root / "internal/store/store.go"
     before = read(path)
@@ -226,6 +298,8 @@ def main() -> None:
 
     root = Path(args.root).resolve()
     name, pkg, pascal = args.name, args.pkg, args.pascal
+
+    check_collisions(root, name, pkg, pascal)
 
     results = [
         wire_store(root, name, pkg, pascal),
