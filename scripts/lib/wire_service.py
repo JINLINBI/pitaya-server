@@ -226,19 +226,37 @@ GO_RESERVED = frozenset(
 )
 
 
-def same_service_progress(server: str, store: str, boot: str, name: str, pkg: str) -> bool:
-    """仅凭 name/pkg 专属痕迹判定同名续挂（不用裸 Pascal 字段，避免异名同 Pascal 误判）。"""
+DOMAIN_IMPORT_RE = re.compile(r'internal/domain/([a-z][a-z0-9_]*)"')
+SERVICE_IMPORT_RE = re.compile(r'internal/services/([a-z][a-z0-9_]*)"')
+
+
+def same_service_progress(server: str, store: str, boot: str, name: str) -> bool:
+    """仅凭目录名 name 专属痕迹判定同名续挂（不用 pkg，避免 quest_log/questlog 互误判）。"""
     if f'component.WithName("{name}")' in server:
         return True
     if f'internal/domain/{name}"' in store or f'internal/domain/{name}"' in boot:
         return True
     if f'internal/services/{name}"' in server:
         return True
-    if f"*{pkg}.Repository" in store or f"{pkg}.NewRepository" in store:
-        return True
-    if f"*{pkg}.Service" in boot or f"{pkg}.NewService" in boot:
-        return True
     return False
+
+
+def underscore_pkg_collisions(texts: list[str], name: str, pkg: str) -> list[str]:
+    """已挂载 domain/services 目录在去掉下划线后与 pkg 相同，但目录名不同。"""
+    found: list[str] = []
+    seen: set[str] = set()
+    for text in texts:
+        for m in DOMAIN_IMPORT_RE.finditer(text):
+            other = m.group(1)
+            if other != name and other.replace("_", "") == pkg and other not in seen:
+                seen.add(other)
+                found.append(f"与已挂载 domain/{other} 包名冲突（均为 {pkg}）")
+        for m in SERVICE_IMPORT_RE.finditer(text):
+            other = m.group(1)
+            if other != name and other.replace("_", "") == pkg and other not in seen:
+                seen.add(other)
+                found.append(f"与已挂载 services/{other} 包名冲突（均为 {pkg}）")
+    return found
 
 
 def check_collisions(root: Path, name: str, pkg: str, pascal: str) -> None:
@@ -256,10 +274,12 @@ def check_collisions(root: Path, name: str, pkg: str, pascal: str) -> None:
     if pkg in MOUNT_LOCAL_SHADOWS or name in MOUNT_LOCAL_SHADOWS:
         fail(f"标识冲突: {pkg!r} 会遮蔽挂载点局部变量/参数（如 app/st/gdb/p/err）")
 
-    if same_service_progress(server, store, boot, name, pkg):
+    if same_service_progress(server, store, boot, name):
         return
 
     problems: list[str] = []
+    problems.extend(underscore_pkg_collisions([server, store, boot], name, pkg))
+
     if re.search(rf"\bfunc {re.escape(pkg)}Deps\(", server):
         problems.append(f"cmd/server 已有 func {pkg}Deps")
     if re.search(rf"\bfunc register{re.escape(pascal)}\(", server):

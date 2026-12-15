@@ -49,6 +49,28 @@ for bad in mail acct config db frontend accounts app st gdb p err main cluster; 
   echo "  rejected: $bad"
 done
 
+echo "== 下划线异名同包应拒绝 =="
+# 注入 domain/quest_log（包名 questlog），再 wire questlog 不得被当成续挂
+python3 - <<'PY'
+from pathlib import Path
+path = Path("internal/store/store.go")
+text = path.read_text(encoding="utf-8")
+inject = '\t"github.com/JINLINBI/pitaya-server/internal/domain/quest_log"\n'
+marker = "\t// scaffold:domain-imports:end"
+if "domain/quest_log" not in text:
+    text = text.replace(marker, inject + marker, 1)
+    path.write_text(text, encoding="utf-8")
+PY
+if python3 scripts/lib/wire_service.py dry-run --root "$ROOT" --name questlog --pkg questlog --pascal Questlog \
+  >/tmp/new-service-questlog.txt 2>&1; then
+  echo "错误: 期望拒绝 questlog（与 quest_log 同包），却成功了" >&2
+  cat /tmp/new-service-questlog.txt >&2
+  exit 1
+fi
+grep -Eqi "冲突|包名" /tmp/new-service-questlog.txt
+cp "$BACKUP/store.go" internal/store/store.go
+echo "  rejected: questlog vs quest_log"
+
 echo "== 半截挂载可 --wire-only 续挂 =="
 # 仅注入 store import，模拟中断后的半截状态；续挂须补全 bootstrap/server/client
 python3 - <<'PY'
