@@ -49,7 +49,7 @@ func (r *Repository) ListByPlayer(ctx context.Context, playerID string) ([]Stack
 }
 
 // AdjustDelta 原子增减堆叠：delta>0 发放（受 maxStack），delta<0 消耗。
-// 用 RETURNING 拿结果数量，避免二次读失败误报；清零删除带 quantity=0 谓词。
+// 发放后显式读回总量（不依赖 RETURNING，兼容 MySQL）；清零删除带 quantity<=0 谓词。
 func (r *Repository) AdjustDelta(ctx context.Context, playerID string, itemID, delta, maxStack int32) (int32, error) {
 	if delta == 0 {
 		return 0, ErrBadQuantity
@@ -68,26 +68,32 @@ func grantAtomic(db *gorm.DB, playerID string, itemID, qty, maxStack int32) (int
 	now := time.Now()
 	row := Stack{PlayerID: playerID, ItemID: itemID, Quantity: qty, CreatedAt: now, UpdatedAt: now}
 	// 表名限定 quantity，避免 Postgres 与 excluded.quantity 歧义。
-	res := db.Clauses(
-		clause.OnConflict{
-			Columns: []clause.Column{{Name: "player_id"}, {Name: "item_id"}},
-			DoUpdates: clause.Assignments(map[string]interface{}{
-				"quantity":   gorm.Expr(stackTable + ".quantity + excluded.quantity"),
-				"updated_at": now,
-			}),
-			Where: clause.Where{Exprs: []clause.Expression{
-				gorm.Expr(stackTable+".quantity + excluded.quantity <= ?", maxStack),
-			}},
-		},
-		clause.Returning{Columns: []clause.Column{{Name: "quantity"}}},
-	).Create(&row)
+	res := db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "player_id"}, {Name: "item_id"}},
+		DoUpdates: clause.Assignments(map[string]interface{}{
+			"quantity":   gorm.Expr(stackTable + ".quantity + excluded.quantity"),
+			"updated_at": now,
+		}),
+		Where: clause.Where{Exprs: []clause.Expression{
+			gorm.Expr(stackTable+".quantity + excluded.quantity <= ?", maxStack),
+		}},
+	}).Create(&row)
 	if res.Error != nil {
 		return 0, res.Error
 	}
 	if res.RowsAffected == 0 {
 		return 0, ErrStackOverflow
 	}
-	return row.Quantity, nil
+	// 不依赖 RETURNING（MySQL 无此能力）；成功写入后再读总量。
+	cur, err := findStack(db, playerID, itemID)
+	if err != nil {
+		return 0, err
+	}
+	if cur == nil {
+		// 并发消耗可能已清空行；发放本身已成功，返回本次增量作观测值。
+		return qty, nil
+	}
+	return cur.Quantity, nil
 }
 
 func consumeAtomic(db *gorm.DB, playerID string, itemID, qty int32) (int32, error) {
