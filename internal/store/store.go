@@ -6,6 +6,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/domain/account"
 	// scaffold:domain-imports:begin
 	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
+	"github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	"github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
 	// scaffold:domain-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
@@ -18,8 +19,9 @@ type Store struct {
 	DB       *gorm.DB
 	Accounts *account.Repository
 	// scaffold:repo-fields:begin
-	Mailbox *mailbox.Repository
-	Friends *friends.Repository
+	Mailbox   *mailbox.Repository
+	Friends   *friends.Repository
+	Inventory *inventory.Repository
 	// scaffold:repo-fields:end
 }
 
@@ -31,6 +33,7 @@ func Models() []any {
 		// scaffold:models:begin
 		&mailbox.Message{},
 		&friends.Friendship{},
+		&inventory.Stack{},
 		// scaffold:models:end
 	}
 }
@@ -61,8 +64,9 @@ func fromDB(gdb *gorm.DB) (*Store, error) {
 		DB:       gdb,
 		Accounts: account.NewRepository(gdb),
 		// scaffold:repos:begin
-		Mailbox: mailbox.NewRepository(gdb),
-		Friends: friends.NewRepository(gdb),
+		Mailbox:   mailbox.NewRepository(gdb),
+		Friends:   friends.NewRepository(gdb),
+		Inventory: inventory.NewRepository(gdb),
 		// scaffold:repos:end
 	}, nil
 }

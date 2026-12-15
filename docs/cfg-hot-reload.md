@@ -4,7 +4,7 @@ Luban JSON 落在 `data/cfg`（`LUBAN_DATA_DIR`），运行时由 `internal/plat
 
 ## 表与限额
 
-当前单例表 `tbglobalconfig`（`TbGlobalConfig`）字段：
+### `tbglobalconfig`（单例 `TbGlobalConfig`）
 
 | 字段 | 用途 |
 |------|------|
@@ -16,7 +16,15 @@ Luban JSON 落在 `data/cfg`（`LUBAN_DATA_DIR`），运行时由 `internal/plat
 | `max_lobby_members` | `room` 大厅人数上限 |
 | `max_chat_message_len` | 大厅聊天内容长度 |
 
-加载时 `GlobalConfig.Validate()`：**任一字段非法则整表拒绝**；`Manager.Reload` 失败时**保留旧表**（fail-closed）。
+### `tbitem`（多行 `TbItem`）
+
+| 字段 | 用途 |
+|------|------|
+| `id` | 道具 id（唯一） |
+| `name` | 展示名 |
+| `max_stack` | `inventory` 发放时堆叠上限 |
+
+加载时各表 `Validate()`：**任一字段非法或整表为空则拒绝**；`Manager.Reload` 失败时**保留旧表**（fail-closed）。`summary` 含 `item_count` 便于核对目录行数。
 
 扩表：改 `data/cfg/*.json` + `gen/cfg`（有 Luban 时跑 `scripts/gen_luban.sh`），并补校验与域读取。
 
@@ -50,6 +58,8 @@ curl -sS -X POST "http://127.0.0.1:8008/admin/cfg/reload" \
 
 ## 域如何读 cfg
 
-对照 `account.NewService(..., cfg.Get)`：构造注入 `func() *gencfg.Tables`，用例内每次调用取快照。`friends` / `mailbox` / `room` 同模式。domain **不** import Pitaya，也**不**直接读环境变量。
+对照 `account.NewService(..., cfg.Get)`：构造注入 `func() *gencfg.Tables`，用例内每次调用取快照。`friends` / `mailbox` / `room` / `inventory`（读 `TbItem`）同模式。domain **不** import Pitaya，也**不**直接读环境变量。
 
-单测：给 `atomic.Pointer[Tables]` 换指针即可模拟热更（见 `cfg_limits_test.go`）。
+单测：给 `atomic.Pointer[Tables]` 换指针即可模拟热更（见 `cfg_limits_test.go`、`inventory` 的 `TestGrantRespectsReloadMaxStack`）。
+
+业务 smoke（单体，已 bind）：`inventory.grant` → `inventory.list` → `inventory.consume`；热更抬高 `max_stack` 后可再 grant。

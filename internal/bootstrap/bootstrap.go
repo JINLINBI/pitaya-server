@@ -7,6 +7,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/domain/account"
 	// scaffold:domain-imports:begin
 	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
+	"github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	"github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
 	// scaffold:domain-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/platform/auth"
@@ -25,8 +26,9 @@ type Platform struct {
 	DB       *gorm.DB
 	Accounts *account.Service
 	// scaffold:services:begin
-	Mailbox *mailbox.Service
-	Friends *friends.Service
+	Mailbox   *mailbox.Service
+	Friends   *friends.Service
+	Inventory *inventory.Service
 	// scaffold:services:end
 }
 
@@ -65,6 +67,7 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		// scaffold:new-service:begin
 		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get)
 		p.Friends = friends.NewService(st.Friends, cfg.Get)
+		p.Inventory = inventory.NewService(st.Inventory, cfg.Get)
 		// scaffold:new-service:end
 	}
 	return p, nil
