@@ -59,19 +59,8 @@ func (s *Service) Grant(ctx context.Context, playerID string, itemID, qty int32)
 	if it == nil {
 		return nil, ErrUnknownItem
 	}
-	cur, err := s.repo.FindStack(ctx, playerID, itemID)
+	next, err := s.repo.AdjustDelta(ctx, playerID, itemID, qty, it.MaxStack)
 	if err != nil {
-		return nil, err
-	}
-	have := int32(0)
-	if cur != nil {
-		have = cur.Quantity
-	}
-	next := have + qty
-	if next > it.MaxStack {
-		return nil, ErrStackOverflow
-	}
-	if err := s.repo.UpsertQuantity(ctx, playerID, itemID, next); err != nil {
 		return nil, err
 	}
 	return &Stack{PlayerID: playerID, ItemID: itemID, Quantity: next}, nil
@@ -95,22 +84,12 @@ func (s *Service) Consume(ctx context.Context, playerID string, itemID, qty int3
 	if qty <= 0 {
 		return nil, ErrBadQuantity
 	}
-	if s.item(itemID) == nil {
+	it := s.item(itemID)
+	if it == nil {
 		return nil, ErrUnknownItem
 	}
-	cur, err := s.repo.FindStack(ctx, playerID, itemID)
+	next, err := s.repo.AdjustDelta(ctx, playerID, itemID, -qty, it.MaxStack)
 	if err != nil {
-		return nil, err
-	}
-	have := int32(0)
-	if cur != nil {
-		have = cur.Quantity
-	}
-	if have < qty {
-		return nil, ErrNotEnough
-	}
-	next := have - qty
-	if err := s.repo.UpsertQuantity(ctx, playerID, itemID, next); err != nil {
 		return nil, err
 	}
 	return &Stack{PlayerID: playerID, ItemID: itemID, Quantity: next}, nil

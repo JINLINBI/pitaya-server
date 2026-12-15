@@ -90,6 +90,26 @@ func TestGrantListConsume(t *testing.T) {
 	}
 }
 
+func TestGrantInt32OverflowRejected(t *testing.T) {
+	dir := writeCfgDir(t, `[{"id": 2001, "name": "health_potion", "max_stack": 99}]`)
+	var ptr atomic.Pointer[gencfg.Tables]
+	ptr.Store(loadTables(t, dir))
+	svc := openSvc(t, ptr.Load)
+	ctx := context.Background()
+
+	if _, err := svc.Grant(ctx, "p1", 2001, 1); err != nil {
+		t.Fatal(err)
+	}
+	// 客户端极大 quantity 不得因 int32 回绕删堆叠。
+	if _, err := svc.Grant(ctx, "p1", 2001, 2147483647); err != ErrStackOverflow {
+		t.Fatalf("want ErrStackOverflow got %v", err)
+	}
+	list, err := svc.List(ctx, "p1")
+	if err != nil || len(list) != 1 || list[0].Quantity != 1 {
+		t.Fatalf("stack must remain: %+v err=%v", list, err)
+	}
+}
+
 func TestGrantRespectsReloadMaxStack(t *testing.T) {
 	dir := writeCfgDir(t, `[
   {"id": 2001, "name": "health_potion", "max_stack": 20}
