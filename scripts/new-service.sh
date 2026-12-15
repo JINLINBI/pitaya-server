@@ -88,12 +88,15 @@ to_pascal() {
 }
 PASCAL="$(to_pascal "$NAME")"
 
-# 保留名：已有进程类型 / 金样 / 挂载文件已占用的标识符前缀
+# 保留名：已有进程类型 / 金样 / import / 挂载局部变量（app/st/gdb/p…）/ 常见 Go 关键字
 case "$NAME" in
   account|accounts|acct|connector|conn|room|mailbox|mail|friends|friend|monolith|standalone| \
   frontend|config|cfg|db|store|bootstrap|health|auth|env|sessionx|serverwire|pitayalog| \
-  component|acceptor|pitaya|gencfg|flag|log|fmt|strings|context|json|os|time)
-    echo "错误: '$NAME' 为保留名（已有服务、--type 或与挂载文件标识冲突），请换名" >&2
+  component|acceptor|pitaya|gencfg|flag|log|fmt|strings|context|json|os|time| \
+  app|builder|cluster|err|gdb|hs|jwt|main|mode|p|platform|port|settings|sid|st|sv|svtype| \
+  any|bool|byte|chan|const|error|false|func|go|import|int|interface|len|make|map|new|nil| \
+  package|range|return|string|struct|true|type|var)
+    echo "错误: '$NAME' 为保留名（已有服务、--type、挂载局部名或 Go 关键字），请换名" >&2
     exit 1
     ;;
 esac

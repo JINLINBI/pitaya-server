@@ -149,12 +149,100 @@ def imported_names(text: str) -> set[str]:
     return names
 
 
-def already_wired(server_text: str, name: str) -> bool:
-    return f'component.WithName("{name}")' in server_text
+# 挂载片段会写入的作用域里已有的短标识（包名若同名会遮蔽局部变量 / 参数）。
+MOUNT_LOCAL_SHADOWS = frozenset(
+    {
+        "app",
+        "builder",
+        "cfg",
+        "cluster",
+        "err",
+        "gdb",
+        "hs",
+        "jwt",
+        "main",
+        "mode",
+        "p",
+        "platform",
+        "port",
+        "settings",
+        "sid",
+        "st",
+        "sv",
+        "svtype",
+    }
+)
+
+# Go 关键字 / 预声明（匹配脚手架 name 正则时仍可能踩中）。
+GO_RESERVED = frozenset(
+    {
+        "any",
+        "bool",
+        "break",
+        "byte",
+        "case",
+        "chan",
+        "const",
+        "continue",
+        "default",
+        "defer",
+        "else",
+        "error",
+        "fallthrough",
+        "false",
+        "float32",
+        "float64",
+        "for",
+        "func",
+        "go",
+        "goto",
+        "if",
+        "import",
+        "int",
+        "int32",
+        "int64",
+        "interface",
+        "iota",
+        "len",
+        "make",
+        "map",
+        "new",
+        "nil",
+        "package",
+        "panic",
+        "range",
+        "recover",
+        "return",
+        "select",
+        "string",
+        "struct",
+        "switch",
+        "true",
+        "type",
+        "uint",
+        "uint64",
+        "var",
+    }
+)
+
+
+def same_service_progress(server: str, store: str, boot: str, name: str, pascal: str) -> bool:
+    """任一挂载点已有本服务痕迹 → 视为同名续挂（允许幂等补全半截挂载）。"""
+    if f'component.WithName("{name}")' in server:
+        return True
+    if f'internal/domain/{name}"' in store or f'internal/domain/{name}"' in boot:
+        return True
+    if f'internal/services/{name}"' in server:
+        return True
+    if re.search(rf"(?m)^\s*{re.escape(pascal)}\s+", store) or re.search(
+        rf"(?m)^\s*{re.escape(pascal)}\s+", boot
+    ):
+        return True
+    return False
 
 
 def check_collisions(root: Path, name: str, pkg: str, pascal: str) -> None:
-    """拒绝与挂载文件已有标识冲突的新服务名（同名重挂载除外）。"""
+    """拒绝与挂载文件已有标识冲突的新服务名（同名续挂除外）。"""
     server_path = root / "cmd/server/main.go"
     store_path = root / "internal/store/store.go"
     boot_path = root / "internal/bootstrap/bootstrap.go"
@@ -162,10 +250,15 @@ def check_collisions(root: Path, name: str, pkg: str, pascal: str) -> None:
     store = read(store_path)
     boot = read(boot_path)
 
-    if already_wired(server, name):
+    if same_service_progress(server, store, boot, name, pascal):
         return
 
     problems: list[str] = []
+    if pkg in GO_RESERVED or name in GO_RESERVED:
+        problems.append(f"{pkg!r} 为 Go 关键字/预声明标识")
+    if pkg in MOUNT_LOCAL_SHADOWS or name in MOUNT_LOCAL_SHADOWS:
+        problems.append(f"{pkg!r} 会遮蔽挂载点局部变量/参数（如 app/st/gdb/p/err）")
+
     if re.search(rf"\bfunc {re.escape(pkg)}Deps\(", server):
         problems.append(f"cmd/server 已有 func {pkg}Deps")
     if re.search(rf"\bfunc register{re.escape(pascal)}\(", server):
