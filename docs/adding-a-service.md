@@ -2,7 +2,7 @@
 
 本仓库分层约定：**domain 无 Pitaya 依赖** → **services 薄适配** → **bootstrap 装配 Deps** → **cmd/server 按 `--type` 注册**。
 
-邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）。新服务优先用脚手架生成骨架，再填业务。
+邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）。新服务优先用脚手架生成骨架并自动挂载，再填业务。
 
 ## 0. 脚手架（推荐）
 
@@ -11,27 +11,42 @@ make new-service NAME=inventory
 # 等价: ./scripts/new-service.sh inventory
 ```
 
-生成：
+生成并**默认自动挂载**：
 
 | 路径 | 内容 |
 |------|------|
-| `internal/domain/<name>/` | `model.go` / `repository.go` / `service.go` / `service_test.go` |
+| `internal/domain/<name>/` | `model.go` / `repository.go` / `service.go` / `service_test.go`（`NewService(repo, cfg)`，与 friends/mailbox 一致） |
 | `internal/services/<name>/` | `deps.go` + `<name>.go`（已接 `sessionx.RequireUID`） |
+| `internal/store/store.go` | `Models` + `Store` 字段 + `fromDB` `NewRepository`（`scaffold:*` 标记块） |
+| `internal/bootstrap/bootstrap.go` | `Platform` 字段 + `NewService(..., cfg.Get)` |
+| `cmd/server/main.go` | `registerX` + monolith / account 调用 |
+| `cmd/client/main.go` | 集群 `accountColocated` 前缀（短路由 → `account.<name>.*`） |
 
-脚本**不会**改 `bootstrap` / `store.Models` / `cmd/server`；终端会打印手工挂载清单。
+常用标志：
+
+```bash
+./scripts/new-service.sh inventory --dry-run    # 打印挂载 diff，不写挂载文件（仍生成骨架）
+./scripts/new-service.sh inventory --no-wire    # 只生成骨架
+./scripts/new-service.sh inventory --wire-only  # 骨架已有时只挂载
+```
+
+挂载逻辑在 `scripts/lib/wire_service.py`，只改 `// scaffold:...:begin/end` 标记块，可重复执行（幂等）。自测：`./scripts/new-service_test.sh`。
+
+> 优先用单词名（`inventory`）。蛇形名（`quest_log`）会生成包名 `questlog`，能编译但不符合常见 Go 目录=包名习惯。  
+> 勿用已有服务 / `--type` / 挂载文件已占用标识（如 `mail`、`acct`、`config`、`db`、`frontend`）；脚本与 `wire_service.py` 会拒绝冲突名。
 
 ## 1. Domain（`internal/domain/<name>/`）
 
 ```text
 model.go       # 实体 / GORM 标签
 repository.go  # 持久化
-service.go     # 用例；只依赖 stdlib + platform/db 相关，禁止 import pitaya
+service.go     # 用例；只依赖 stdlib + cfg 注入，禁止 import pitaya
 service_test.go
 ```
 
 - 错误用包级 `var ErrXxx = errors.New(...)`
-- 不读 `os.Getenv`；配置经构造注入（见 `account` / `friends` / `mailbox` 的 `cfg func() *gencfg.Tables`）
-- 限额类规则读 `TbGlobalConfig` 快照，便于 `POST /admin/cfg/reload` 后立即生效（见 [cfg-hot-reload.md](./cfg-hot-reload.md)）
+- 不读 `os.Getenv`；配置经构造注入：`NewService(repo, cfg func() *gencfg.Tables)`（脚手架已写入；对照 `account` / `friends` / `mailbox`）
+- 限额类规则读 `TbGlobalConfig` 快照（`s.global()`），便于 `POST /admin/cfg/reload` 后立即生效（见 [cfg-hot-reload.md](./cfg-hot-reload.md)）
 
 ## 2. Service handler（`internal/services/<name>/`）
 
@@ -63,42 +78,36 @@ if err != nil {
 需要 session 对象（Push / OnClose / Get）时用 `sessionx.RequireSession(ctx)`。  
 `room`、`mailbox` 与 `friends` 已按此模式接入；不要再手写 `GetSessionFromCtx` + 空 UID 判断。
 
-## 3. Store + Bootstrap
+## 3. Store + Bootstrap（通常已由脚手架挂载）
 
 DB 边界见 [db-load-layer.md](./db-load-layer.md)。
 
-1. `internal/store/store.go`：`Models()` 追加实体；`Store` 增加仓储字段并在 `fromDB` 里 `NewRepository`
-2. `internal/bootstrap/bootstrap.go`：`Platform` 增加字段；`NeedDB` 时用 `store` 仓储构造 `NewService`
+脚手架会改以下标记块；手工改时也只在块内追加：
 
-## 4. 注册（`cmd/server/main.go`）
+1. `internal/store/store.go`：`scaffold:domain-imports` / `repo-fields` / `models` / `repos`
+2. `internal/bootstrap/bootstrap.go`：`scaffold:domain-imports` / `services` / `new-service`（`NewService(..., cfg.Get)`）
+
+## 4. 注册与客户端路由（通常已由脚手架挂载）
 
 | 模式 | 怎么挂 |
 |------|--------|
 | `monolith` / `standalone` | `app.Register`；客户端两段路由 `service.method` |
-| 集群 backend（需 DB，如 account） | 只 `Register` handler；与 account 同进程或新建 `--type` |
+| 集群 backend（需 DB，如 account） | 只 `Register` handler；默认与 account 同进程 |
 | 仅前端（connector） | 一般不挂业务；客户端用三元组 `serverType.service.method` 经 connector 转发 |
 
-集群路由示例：进程 `--type account` 上的 `mailbox.send` → 客户端发 `account.mailbox.send`（CLI：`--cluster`）。
+集群路由示例：进程 `--type account` 上的 `mailbox.send` → 客户端发 `account.mailbox.send`（CLI：`--cluster`）。  
+CLI 前缀来自 `cmd/client` 的 `accountColocated`（`scaffold:account-services`）；新服务名由脚手架追加，无需再改 map。
 
-示例（单体）：
+`cmd/server` 标记块：`scaffold:service-imports` / `deps` / `account-handlers`（monolith 与 account 各一处）/ `register-funcs`。
 
-```go
-func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
-    h := mailbox.New(mailbox.Deps{Mailbox: platform.Mailbox})
-    app.Register(h, component.WithName("mailbox"), component.WithNameFunc(strings.ToLower))
-}
-```
-
-路由名 = 组件名 + 方法名小写，如 `mailbox.send` / `mailbox.list` / `mailbox.markread`，以及 `friends.request` / `friends.accept` / `friends.list` / `friends.remove`。
-
-`friends` 与 `mailbox` 一样挂在带 DB 的 `account` backend（单体同进程注册）；集群客户端短路由经 CLI 前缀映射为 `account.friends.*`。
+路由名 = 组件名 + 方法名小写，如 `mailbox.send` / `friends.request`；占位骨架为 `<name>.ping`。
 
 ## 5. 清单
 
-- [ ] `make new-service NAME=...`（或手写同等目录）
+- [ ] `make new-service NAME=...`（默认已挂载；或 `--no-wire` 后手工改标记块）
 - [ ] domain 单元测试（不启 Pitaya）
 - [ ] handler 使用 `sessionx.RequireUID` / `RequireSession`
-- [ ] store.Models + bootstrap + `cmd/server` 注册
+- [ ] 限额读 `cfg` / `TbGlobalConfig`（需要时）
 - [ ] `go test ./...`
 - [ ] 单体：`AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250`
 - [ ] 集群：业务挂在带 DB 的 backend；`make verify`
@@ -109,3 +118,4 @@ func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
 - domain 引用 `pitaya` / `component`
 - services 直接 import `bootstrap`（用 `Deps` 注入）
 - 各 handler 各自复制「取 session / 判 UID」逻辑（用 `sessionx`）
+- 删掉或绕开 `scaffold:*` 标记后又手改多处（下次脚手架无法幂等挂载）

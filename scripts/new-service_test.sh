@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# 脚手架自测：dry-run + 冲突拒绝 + 半截续挂 + 完整挂载，再还原挂载文件。
+# 用法（仓库根）: ./scripts/new-service_test.sh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+PROBE="xzprobe"
+# 与 new-service.sh to_pascal 一致（单词 → 首字母大写）
+PASCAL="$(tr '[:lower:]' '[:upper:]' <<<"${PROBE:0:1}")${PROBE:1}"
+DOMAIN="internal/domain/${PROBE}"
+SVC="internal/services/${PROBE}"
+BACKUP="$(mktemp -d)"
+
+cp internal/store/store.go "$BACKUP/store.go"
+cp internal/bootstrap/bootstrap.go "$BACKUP/bootstrap.go"
+cp cmd/server/main.go "$BACKUP/server_main.go"
+cp cmd/client/main.go "$BACKUP/client_main.go"
+
+cleanup() {
+  rm -rf "$DOMAIN" "$SVC"
+  cp "$BACKUP/store.go" internal/store/store.go
+  cp "$BACKUP/bootstrap.go" internal/bootstrap/bootstrap.go
+  cp "$BACKUP/server_main.go" cmd/server/main.go
+  cp "$BACKUP/client_main.go" cmd/client/main.go
+  rm -rf "$BACKUP"
+}
+trap cleanup EXIT
+
+chmod +x ./scripts/new-service.sh
+
+echo "== dry-run 挂载 diff（探测名，不写盘）=="
+rm -rf "$DOMAIN" "$SVC"
+./scripts/new-service.sh "$PROBE" --no-wire >/dev/null
+./scripts/new-service.sh "$PROBE" --wire-only --dry-run | tee /tmp/new-service-dry-run.txt
+grep -q "$PASCAL" /tmp/new-service-dry-run.txt
+grep -q "internal/store/store.go" /tmp/new-service-dry-run.txt
+grep -q "cmd/client/main.go" /tmp/new-service-dry-run.txt
+
+echo "== 冲突名应被拒绝 =="
+for bad in mail acct config db frontend accounts app st gdb p err main cluster; do
+  if ./scripts/new-service.sh "$bad" --wire-only --dry-run >/tmp/new-service-reject.txt 2>&1; then
+    echo "错误: 期望拒绝 $bad，却成功了" >&2
+    cat /tmp/new-service-reject.txt >&2
+    exit 1
+  fi
+  grep -Eqi "保留名|标识冲突|冲突|关键字|遮蔽" /tmp/new-service-reject.txt
+  echo "  rejected: $bad"
+done
+
+echo "== 下划线异名同包应拒绝 =="
+# 注入 domain/quest_log（包名 questlog），再 wire questlog 不得被当成续挂
+python3 - <<'PY'
+from pathlib import Path
+path = Path("internal/store/store.go")
+text = path.read_text(encoding="utf-8")
+inject = '\t"github.com/JINLINBI/pitaya-server/internal/domain/quest_log"\n'
+marker = "\t// scaffold:domain-imports:end"
+if "domain/quest_log" not in text:
+    text = text.replace(marker, inject + marker, 1)
+    path.write_text(text, encoding="utf-8")
+PY
+if python3 scripts/lib/wire_service.py dry-run --root "$ROOT" --name questlog --pkg questlog --pascal Questlog \
+  >/tmp/new-service-questlog.txt 2>&1; then
+  echo "错误: 期望拒绝 questlog（与 quest_log 同包），却成功了" >&2
+  cat /tmp/new-service-questlog.txt >&2
+  exit 1
+fi
+grep -Eqi "冲突|包名" /tmp/new-service-questlog.txt
+cp "$BACKUP/store.go" internal/store/store.go
+echo "  rejected: questlog vs quest_log"
+
+echo "== 半截挂载可 --wire-only 续挂 =="
+# 仅注入 store import，模拟中断后的半截状态；续挂须补全 bootstrap/server/client
+python3 - <<'PY'
+from pathlib import Path
+path = Path("internal/store/store.go")
+text = path.read_text(encoding="utf-8")
+inject = '\t"github.com/JINLINBI/pitaya-server/internal/domain/xzprobe"\n'
+marker = "\t// scaffold:domain-imports:end"
+if "domain/xzprobe" not in text:
+    if marker not in text:
+        raise SystemExit("missing scaffold:domain-imports:end")
+    text = text.replace(marker, inject + marker, 1)
+    path.write_text(text, encoding="utf-8")
+PY
+./scripts/new-service.sh "$PROBE" --wire-only >/tmp/new-service-resume.txt
+grep -q "domain/${PROBE}" internal/store/store.go
+grep -q "NewService(st.${PASCAL}, cfg.Get)" internal/bootstrap/bootstrap.go
+grep -q "register${PASCAL}" cmd/server/main.go
+grep -q "\"${PROBE}\"" cmd/client/main.go
+echo "  resume ok"
+
+echo "== go test/build =="
+go test "./internal/domain/${PROBE}/" "./internal/services/${PROBE}/"
+go test ./internal/store/ ./internal/bootstrap/
+go build -o /tmp/pitaya-server-scaffold-probe ./cmd/server
+go build -o /tmp/pitaya-client-scaffold-probe ./cmd/client
+
+echo "OK: new-service scaffold apply 自测通过"
