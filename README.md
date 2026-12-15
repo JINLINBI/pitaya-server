@@ -26,6 +26,7 @@ make verify
 | `make wait-healthy` | 轮询 `18081–18084/healthz` |
 | `make cluster-smoke` | 仅烟雾（假定已 up；含跨 frontend 广播） |
 | `make verify-dual-room` | 双 room 叠加 compose + 跨 frontend 烟雾 |
+| `make verify-instance-room` | 实例房 sticky（双 room + 跨 frontend enter/say） |
 | `make test` | `go test ./...` |
 | `make clean` | down -v + 清理 bin |
 

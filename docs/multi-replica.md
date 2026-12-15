@@ -41,9 +41,9 @@ Pitaya 官方 cluster demo 常用 Memory Groups；**本仓刻意不用**，否�
 
 ### room
 
-- **今日可加第二副本**（etcd Groups + 默认 random 路由）。
-- `room.join` / `room.message` 可能打到不同 room 进程；成员与广播仍一致，因为 Groups 在 etcd。
-- 玩法若变成「房间内权威状态在进程内存」，则需要自定义路由 / 按 roomId sticky，**当前大厅没有这块**。
+- **大厅：** 可加第二副本（etcd Groups + 默认 random 路由）。`room.join` / `room.message` 可能打到不同 room 进程；成员与广播仍一致，因为 Groups 在 etcd。
+- **实例房（sticky）：** `room.create` 在**某一** room 进程创建本地权威房间，返回 `roomId` + `serverId`。后续 `room.enter` / `room.say` / `room.exit` 请求体必须带同一 `serverId`；connector 上 `AddStickyRoute` 按 payload 的 `serverId` 粘到该副本。若打到错误副本 → `404 room not on this server`。`room.say` / `exit` 要求调用者已在 `inst:{roomId}` 成员内；已在其他实例房时 `enter`/`create` → `409`。每进程最多 64 个实例房。断线只退组成员、**不删空房**（create 后客户端退出仍可供他人 enter）；显式 `exit` 空房、或 Create 在**已满容量**时 prune 才 `GroupDelete`（计数出错不删）。成员列表用 etcd Groups 名 `inst:{roomId}` 做广播；断线退组仍走 connector SessionClose 钩子。
+- 大厅 Group 名仍为 `lobby`，与实例房并存。
 - 每副本设不同稳定 ID（见下）。
 
 ### account
@@ -90,9 +90,13 @@ make verify
 # 双 room：叠加 docker-compose.dual-room.yml（room-10 + room-11，健康口 18085）
 make verify-dual-room
 
+# 实例房 sticky：双 room + 跨 frontend enter/say（create → roomId/serverId → enter → say）
+make verify-instance-room
+
 # 仅烟雾（假定已 up）
 make cluster-smoke
 make dual-room-smoke   # 会 up dual-room 并跑跨 frontend 烟雾
+INSTANCE_SMOKE_UP=0 make instance-room-smoke  # 假定 dual-room 已 up
 ```
 
 CLI 辅助：
@@ -105,6 +109,14 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 # 发一条后退出
 go run ./cmd/client --addr 127.0.0.1:38080 --user alice --password secret --register --cluster \
   --send "hello TOKEN"
+
+# 实例房：创建（打印 room_id=/server_id=）
+go run ./cmd/client --addr 127.0.0.1:38080 --user alice --password secret --register --cluster \
+  --create-room
+
+# 实例房：进入并发言
+go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --register --cluster \
+  --enter-room ROOM_ID --room-server SERVER_ID --say "hi"
 ```
 
 健康口：connector `18081`/`18082`，account `18083`，room `18084`，dual-room 第二 room `18085`。

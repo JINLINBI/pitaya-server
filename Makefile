@@ -1,4 +1,4 @@
-.PHONY: build test luban new-service test-new-service up down rebuild logs ps wait-healthy cluster-smoke dual-room-smoke verify verify-dual-room clean
+.PHONY: build test luban new-service test-new-service up down rebuild logs ps wait-healthy cluster-smoke dual-room-smoke instance-room-smoke verify verify-dual-room verify-instance-room clean
 
 build:
 	go build -o bin/server ./cmd/server
@@ -55,11 +55,18 @@ dual-room-smoke:
 	chmod +x ./scripts/dual_room_smoke.sh
 	./scripts/dual_room_smoke.sh
 
+instance-room-smoke:
+	chmod +x ./scripts/instance_room_smoke.sh
+	./scripts/instance_room_smoke.sh
+
 # 默认验收路径：拉起集群 → 等健康 → 跨 frontend 广播烟雾
 verify: up wait-healthy cluster-smoke
 
 # 双 room：etcd Groups 下第二 room 副本 + 跨 frontend 广播
 verify-dual-room: dual-room-smoke
+
+# 实例房：双 room + sticky serverId，跨 frontend enter/say
+verify-instance-room: instance-room-smoke
 
 clean:
 	docker compose $(COMPOSE_DUAL) down -v --remove-orphans 2>/dev/null || docker compose down -v --remove-orphans

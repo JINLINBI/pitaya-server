@@ -157,6 +157,10 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	defer app.Shutdown()
 
 	registerFrontend(app, platform)
+	// 实例房：请求体带 serverId 时粘到指定 room 副本；lobby 仍随机。
+	if err := room.AddStickyRoute(app); err != nil {
+		log.Fatalf("room sticky route: %v", err)
+	}
 
 	hs.SetReady(true)
 	log.Printf("connector listening tcp :%d server_id=%s groups=etcd etcd=%v nats=%s",

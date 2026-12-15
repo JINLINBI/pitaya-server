@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
@@ -39,12 +40,15 @@ type JoinResponse struct {
 	Result string `json:"result"`
 }
 
-// Room 聊天房间组件。
+// Room 聊天房间组件（大厅 lobby + 本进程实例房）。
 type Room struct {
 	component.Base
 	app          pitaya.Pitaya
 	frontendType string // GroupBroadcast 目标前端类型
 	cfg          func() *gencfg.Tables
+	owned        *registry         // 本进程创建的实例房
+	uidRoom      map[string]string // uid → roomID（本进程，受 instMu 保护）
+	instMu       sync.Mutex        // 串行化 create/enter/exit/reclaim
 }
 
 // New 创建 Room；frontendType 为 connector（集群）或本进程 server type（单体）。
@@ -53,7 +57,13 @@ func New(app pitaya.Pitaya, frontendType string, cfg func() *gencfg.Tables) *Roo
 	if frontendType == "" {
 		frontendType = "connector"
 	}
-	return &Room{app: app, frontendType: frontendType, cfg: cfg}
+	return &Room{
+		app:          app,
+		frontendType: frontendType,
+		cfg:          cfg,
+		owned:        newRegistry(),
+		uidRoom:      make(map[string]string),
+	}
 }
 
 func (r *Room) global() *gencfg.GlobalConfig {

@@ -20,16 +20,40 @@ func main() {
 	pass := flag.String("password", "", "login password (required unless demo login)")
 	register := flag.Bool("register", false, "register account before login")
 	cluster := flag.Bool("cluster", false, "use 3-part routes (serverType.service.method) for cluster backends")
-	sendMsg := flag.String("send", "", "send one chat message then exit (non-interactive)")
+	sendMsg := flag.String("send", "", "send one lobby chat message then exit (non-interactive)")
 	expectPush := flag.String("expect-push", "", "wait for onMessage containing this substring then exit")
 	timeoutSec := flag.Int("timeout", 15, "seconds for --expect-push / --send wait")
+	skipLobby := flag.Bool("skip-lobby", false, "do not auto room.join lobby")
+	createRoom := flag.Bool("create-room", false, "create instance room; print room_id=/server_id= then exit (implies --skip-lobby)")
+	enterRoom := flag.String("enter-room", "", "instance roomId to enter (requires --room-server)")
+	roomServer := flag.String("room-server", "", "instance owning serverId (sticky)")
+	sayMsg := flag.String("say", "", "send one instance-room message then exit (needs --enter-room + --room-server)")
 	flag.Parse()
 
 	username := strings.TrimSpace(*user)
 	password := strings.TrimSpace(*pass)
 	if username == "" {
-		fmt.Fprintln(os.Stderr, "usage: client --addr host:port --user name [--password pass] [--register] [--cluster] [--send msg] [--expect-push substr]")
+		fmt.Fprintln(os.Stderr, "usage: client --addr host:port --user name [--password pass] [--register] [--cluster] [--send msg] [--expect-push substr] [--create-room|--enter-room id --room-server sid [--say msg]]")
 		os.Exit(2)
+	}
+
+	wantCreate := *createRoom
+	wantEnter := strings.TrimSpace(*enterRoom)
+	wantServer := strings.TrimSpace(*roomServer)
+	wantSay := strings.TrimSpace(*sayMsg)
+	if wantEnter != "" && wantServer == "" {
+		fmt.Fprintln(os.Stderr, "--enter-room requires --room-server")
+		os.Exit(2)
+	}
+	if wantSay != "" && (wantEnter == "" || wantServer == "") {
+		fmt.Fprintln(os.Stderr, "--say requires --enter-room and --room-server")
+		os.Exit(2)
+	}
+	if wantCreate {
+		*skipLobby = true
+	}
+	if wantEnter != "" {
+		*skipLobby = true
 	}
 
 	rt := newRouter(*cluster)
@@ -69,9 +93,28 @@ func main() {
 		}
 	}
 
-	if err := request(c, rt("room.join"), nil); err != nil {
-		fmt.Fprintf(os.Stderr, "join: %v\n", err)
-		os.Exit(1)
+	if wantCreate {
+		roomID, serverID, err := createInstanceRoom(c, rt)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "create-room: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("logged in as %s via %s (cluster=%v)\n", username, *addr, *cluster)
+		fmt.Printf("room_id=%s\nserver_id=%s\n", roomID, serverID)
+		return
+	}
+
+	if wantEnter != "" {
+		body, _ := json.Marshal(map[string]string{"roomId": wantEnter, "serverId": wantServer})
+		if err := request(c, rt("room.enter"), body); err != nil {
+			fmt.Fprintf(os.Stderr, "enter: %v\n", err)
+			os.Exit(1)
+		}
+	} else if !*skipLobby {
+		if err := request(c, rt("room.join"), nil); err != nil {
+			fmt.Fprintf(os.Stderr, "join: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	fmt.Printf("logged in as %s via %s (cluster=%v)\n", username, *addr, *cluster)
@@ -92,6 +135,21 @@ func main() {
 		return
 	}
 
+	if wantSay != "" {
+		body, _ := json.Marshal(map[string]string{
+			"roomId":   wantEnter,
+			"serverId": wantServer,
+			"content":  wantSay,
+		})
+		if err := c.SendNotify(rt("room.say"), body); err != nil {
+			fmt.Fprintf(os.Stderr, "say: %v\n", err)
+			os.Exit(1)
+		}
+		time.Sleep(500 * time.Millisecond)
+		fmt.Printf("said %q\n", wantSay)
+		return
+	}
+
 	if send != "" {
 		body, _ := json.Marshal(map[string]string{"content": send})
 		if err := c.SendNotify(rt("room.message"), body); err != nil {
@@ -106,7 +164,11 @@ func main() {
 
 	go drainPushes(c)
 
-	fmt.Println("type a message and press Enter; Ctrl+D to quit")
+	if wantEnter != "" {
+		fmt.Println("type a message and press Enter (instance say); Ctrl+D to quit")
+	} else {
+		fmt.Println("type a message and press Enter; Ctrl+D to quit")
+	}
 
 	sc := bufio.NewScanner(os.Stdin)
 	for sc.Scan() {
@@ -114,9 +176,62 @@ func main() {
 		if text == "" {
 			continue
 		}
+		if wantEnter != "" {
+			body, _ := json.Marshal(map[string]string{
+				"roomId":   wantEnter,
+				"serverId": wantServer,
+				"content":  text,
+			})
+			if err := c.SendNotify(rt("room.say"), body); err != nil {
+				fmt.Fprintf(os.Stderr, "say: %v\n", err)
+			}
+			continue
+		}
 		body, _ := json.Marshal(map[string]string{"content": text})
 		if err := c.SendNotify(rt("room.message"), body); err != nil {
 			fmt.Fprintf(os.Stderr, "send: %v\n", err)
+		}
+	}
+}
+
+func createInstanceRoom(c *client.Client, rt func(string) string) (roomID, serverID string, err error) {
+	route := rt("room.create")
+	id, err := c.SendRequest(route, []byte("{}"))
+	if err != nil {
+		return "", "", err
+	}
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case <-deadline:
+			return "", "", fmt.Errorf("timeout waiting for %s", route)
+		case msg := <-c.MsgChannel():
+			if msg == nil {
+				continue
+			}
+			if msg.Type == message.Response && msg.ID == id {
+				if msg.Err {
+					return "", "", fmt.Errorf("%s: %s", route, string(msg.Data))
+				}
+				if err := checkResponseCode(route, msg.Data); err != nil {
+					return "", "", err
+				}
+				var resp struct {
+					Code     int    `json:"code"`
+					Result   string `json:"result"`
+					RoomID   string `json:"roomId"`
+					ServerID string `json:"serverId"`
+				}
+				if err := json.Unmarshal(msg.Data, &resp); err != nil {
+					return "", "", err
+				}
+				fmt.Printf("< %s %s\n", route, string(msg.Data))
+				if resp.RoomID == "" || resp.ServerID == "" {
+					return "", "", fmt.Errorf("%s: missing roomId/serverId", route)
+				}
+				return resp.RoomID, resp.ServerID, nil
+			}
+			printPush(msg)
 		}
 	}
 }
@@ -274,8 +389,9 @@ func drainPushes(c *client.Client) {
 
 func checkResponseCode(route string, data []byte) error {
 	var envelope struct {
-		Code int    `json:"code"`
-		Msg  string `json:"msg"`
+		Code   int    `json:"code"`
+		Msg    string `json:"msg"`
+		Result string `json:"result"`
 	}
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return nil
@@ -283,8 +399,12 @@ func checkResponseCode(route string, data []byte) error {
 	if envelope.Code == 0 || envelope.Code == 200 {
 		return nil
 	}
-	if envelope.Msg != "" {
-		return fmt.Errorf("%s: %s", route, envelope.Msg)
+	detail := envelope.Msg
+	if detail == "" {
+		detail = envelope.Result
+	}
+	if detail != "" {
+		return fmt.Errorf("%s: %s", route, detail)
 	}
 	return fmt.Errorf("%s: code %d", route, envelope.Code)
 }
