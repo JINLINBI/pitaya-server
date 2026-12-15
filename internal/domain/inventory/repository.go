@@ -65,35 +65,39 @@ func grantAtomic(db *gorm.DB, playerID string, itemID, qty, maxStack int32) (int
 	if int64(qty) > int64(maxStack) {
 		return 0, ErrStackOverflow
 	}
-	now := time.Now()
-	row := Stack{PlayerID: playerID, ItemID: itemID, Quantity: qty, CreatedAt: now, UpdatedAt: now}
-	// 表名限定 quantity，避免 Postgres 与 excluded.quantity 歧义。
-	res := db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "player_id"}, {Name: "item_id"}},
-		DoUpdates: clause.Assignments(map[string]interface{}{
-			"quantity":   gorm.Expr(stackTable + ".quantity + excluded.quantity"),
-			"updated_at": now,
-		}),
-		Where: clause.Where{Exprs: []clause.Expression{
-			gorm.Expr(stackTable+".quantity + excluded.quantity <= ?", maxStack),
-		}},
-	}).Create(&row)
-	if res.Error != nil {
-		return 0, res.Error
-	}
-	if res.RowsAffected == 0 {
-		return 0, ErrStackOverflow
-	}
-	// 不依赖 RETURNING（MySQL 无此能力）；成功写入后再读总量。
-	cur, err := findStack(db, playerID, itemID)
-	if err != nil {
-		return 0, err
-	}
-	if cur == nil {
-		// 并发消耗可能已清空行；发放本身已成功，返回本次增量作观测值。
-		return qty, nil
-	}
-	return cur.Quantity, nil
+	var next int32
+	err := db.Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		row := Stack{PlayerID: playerID, ItemID: itemID, Quantity: qty, CreatedAt: now, UpdatedAt: now}
+		// 表名限定 quantity，避免 Postgres 与 excluded.quantity 歧义。
+		res := tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "player_id"}, {Name: "item_id"}},
+			DoUpdates: clause.Assignments(map[string]interface{}{
+				"quantity":   gorm.Expr(stackTable + ".quantity + excluded.quantity"),
+				"updated_at": now,
+			}),
+			Where: clause.Where{Exprs: []clause.Expression{
+				gorm.Expr(stackTable+".quantity + excluded.quantity <= ?", maxStack),
+			}},
+		}).Create(&row)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrStackOverflow
+		}
+		// 同事务内读回总量；读失败则回滚 upsert，避免“已发放却报错”导致重试双发。
+		cur, err := findStack(tx, playerID, itemID)
+		if err != nil {
+			return err
+		}
+		if cur == nil {
+			return ErrStackOverflow
+		}
+		next = cur.Quantity
+		return nil
+	})
+	return next, err
 }
 
 func consumeAtomic(db *gorm.DB, playerID string, itemID, qty int32) (int32, error) {
