@@ -3,6 +3,8 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/JINLINBI/pitaya-server/internal/domain/account"
 	// scaffold:domain-imports:begin
@@ -30,6 +32,7 @@ type Platform struct {
 	Friends   *friends.Service
 	Inventory *inventory.Service
 	// scaffold:services:end
+	cfgSync *cfgmgr.ClusterSync
 }
 
 // Init 按进程类型初始化平台组件。
@@ -44,26 +47,30 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cfg: %w", err)
 	}
+	p := &Platform{
+		Settings: settings,
+		Cfg:      cfg,
+		JWT:      auth.NewJWT(settings.AuthJWTSecret, 0),
+	}
+	if cluster {
+		sync, err := cfgmgr.StartClusterSync(cfg, strings.TrimSpace(os.Getenv("PITAYA_NATS_URL")), cfgmgr.ResolveOrigin(serverType))
+		if err != nil {
+			return nil, fmt.Errorf("cfg cluster sync: %w", err)
+		}
+		p.cfgSync = sync
+	}
 	if settings.CfgWatch {
 		if err := cfg.StartWatch(context.Background()); err != nil {
 			return nil, fmt.Errorf("cfg watch: %w", err)
 		}
 	}
-	jwt := auth.NewJWT(settings.AuthJWTSecret, 0)
-
-	p := &Platform{
-		Settings: settings,
-		Cfg:      cfg,
-		JWT:      jwt,
-	}
-
 	if needDB {
 		st, err := store.Open(db.ConfigFromEnv(settings))
 		if err != nil {
 			return nil, fmt.Errorf("db: %w", err)
 		}
 		p.DB = st.DB
-		p.Accounts = account.NewService(st.Accounts, jwt, cfg.Get)
+		p.Accounts = account.NewService(st.Accounts, p.JWT, cfg.Get)
 		// scaffold:new-service:begin
 		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get)
 		p.Friends = friends.NewService(st.Friends, cfg.Get)
