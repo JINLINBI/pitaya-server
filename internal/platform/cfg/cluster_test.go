@@ -132,6 +132,24 @@ func TestApplyRemoteFailClosed(t *testing.T) {
 	}
 }
 
+func TestApplyRemoteRejectsMissingHash(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := readSnapshotFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := snapshotFromFiles("peer", files)
+	snap.Hash = ""
+	if err := m.ApplyRemote(snap); err == nil {
+		t.Fatal("expected missing hash error")
+	}
+}
+
 func TestApplyRemoteRejectsHashMismatch(t *testing.T) {
 	dir := t.TempDir()
 	writeGoodTables(t, dir)

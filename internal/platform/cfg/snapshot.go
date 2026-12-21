@@ -94,7 +94,7 @@ func filesFromSnapshot(snap Snapshot) (map[string][]byte, error) {
 		files[name] = cp
 	}
 	got := hashFiles(files)
-	if snap.Hash != "" && snap.Hash != got {
+	if snap.Hash == "" || snap.Hash != got {
 		return nil, fmt.Errorf("snapshot hash mismatch")
 	}
 	return files, nil
