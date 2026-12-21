@@ -19,6 +19,11 @@ type Manager struct {
 	dataDir string
 	val     atomic.Pointer[gencfg.Tables]
 
+	mu       sync.Mutex
+	hash     string
+	origin   string
+	notifier Notifier
+
 	watchOnce sync.Once
 	watchStop atomic.Pointer[context.CancelFunc]
 }
@@ -42,6 +47,27 @@ func (m *Manager) DataDir() string {
 	return m.dataDir
 }
 
+// Hash 返回当前快照内容哈希（无表时为空）。
+func (m *Manager) Hash() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.hash
+}
+
+// SetOrigin 设置集群通知来源标识。
+func (m *Manager) SetOrigin(origin string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.origin = origin
+}
+
+// SetNotifier 在本地 Reload 成功后广播快照；nil 表示单体 / 不广播。
+func (m *Manager) SetNotifier(n Notifier) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.notifier = n
+}
+
 // Summary 当前 Tables 摘要（无表时 nil）；含全局限额与 item_count。
 func (m *Manager) Summary() map[string]int32 {
 	t := m.Get()
@@ -52,21 +78,98 @@ func (m *Manager) Summary() map[string]int32 {
 }
 
 // Reload 从磁盘重新加载；解析或校验失败时保留旧表并返回 error。
+// 成功后若已设置 Notifier，则广播同一份快照（广播失败不回滚本机已生效的表）。
 func (m *Manager) Reload(ctx context.Context) error {
-	_ = ctx
-	tables, err := gencfg.NewTables(m.dataDir)
+	return m.reload(ctx, notifyAlways)
+}
+
+func (m *Manager) reloadFromWatch(ctx context.Context) error {
+	return m.reload(ctx, notifyIfChanged)
+}
+
+type notifyMode int
+
+const (
+	notifyAlways notifyMode = iota
+	notifyIfChanged
+)
+
+func (m *Manager) reload(ctx context.Context, mode notifyMode) error {
+	files, err := readSnapshotFiles(m.dataDir)
 	if err != nil {
 		log.Printf("cfg reload failed (keeping previous): %v", err)
 		return fmt.Errorf("cfg reload: %w", err)
 	}
+	tables, err := loadTablesFromFiles(files)
+	if err != nil {
+		log.Printf("cfg reload failed (keeping previous): %v", err)
+		return fmt.Errorf("cfg reload: %w", err)
+	}
+
+	hash := hashFiles(files)
+	m.mu.Lock()
+	prev := m.hash
 	m.val.Store(tables)
+	m.hash = hash
+	notifier := m.notifier
+	origin := m.origin
+	m.mu.Unlock()
+
 	g := tables.TbGlobalConfig
 	nItem := 0
 	if tables.TbItem != nil {
 		nItem = tables.TbItem.Len()
 	}
-	log.Printf("cfg loaded from %s (min_username=%d max_username=%d max_friends=%d max_lobby=%d items=%d)",
-		m.dataDir, g.MinUsernameLen, g.MaxUsernameLen, g.MaxFriends, g.MaxLobbyMembers, nItem)
+	log.Printf("cfg loaded from %s (min_username=%d max_username=%d max_friends=%d max_lobby=%d items=%d hash=%s)",
+		m.dataDir, g.MinUsernameLen, g.MaxUsernameLen, g.MaxFriends, g.MaxLobbyMembers, nItem, shortHash(hash))
+
+	if notifier == nil {
+		return nil
+	}
+	if mode == notifyIfChanged && prev == hash {
+		return nil
+	}
+	snap := snapshotFromFiles(origin, files)
+	if err := notifier.Publish(ctx, snap); err != nil {
+		log.Printf("cfg cluster notify failed (local tables already applied): %v", err)
+		return fmt.Errorf("cfg cluster notify: %w", err)
+	}
+	return nil
+}
+
+// ApplyRemote 应用集群 peer 发来的快照。校验失败保留旧表；不向外再广播。
+func (m *Manager) ApplyRemote(snap Snapshot) error {
+	files, err := filesFromSnapshot(snap)
+	if err != nil {
+		return fmt.Errorf("cfg remote: %w", err)
+	}
+	tables, err := loadTablesFromFiles(files)
+	if err != nil {
+		return fmt.Errorf("cfg remote: %w", err)
+	}
+	hash := hashFiles(files)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.hash == hash {
+		return nil
+	}
+	if err := writeSnapshotFiles(m.dataDir, files); err != nil {
+		log.Printf("cfg remote disk write failed (applying memory snapshot anyway): %v", err)
+	}
+	m.val.Store(tables)
+	m.hash = hash
+	g := tables.TbGlobalConfig
+	nItem := 0
+	if tables.TbItem != nil {
+		nItem = tables.TbItem.Len()
+	}
+	from := snap.Origin
+	if from == "" {
+		from = "peer"
+	}
+	log.Printf("cfg applied cluster snapshot from %s (max_friends=%d max_lobby=%d items=%d hash=%s)",
+		from, g.MaxFriends, g.MaxLobbyMembers, nItem, shortHash(hash))
 	return nil
 }
 
@@ -129,7 +232,7 @@ func (m *Manager) watchLoop(ctx context.Context, watcher *fsnotify.Watcher) {
 			return
 		case <-debounceC:
 			debounceC = nil
-			if err := m.Reload(ctx); err != nil {
+			if err := m.reloadFromWatch(ctx); err != nil {
 				log.Printf("cfg watch reload: %v", err)
 			}
 		case ev, ok := <-watcher.Events:
@@ -146,6 +249,13 @@ func (m *Manager) watchLoop(ctx context.Context, watcher *fsnotify.Watcher) {
 			log.Printf("cfg watch error: %v", err)
 		}
 	}
+}
+
+func shortHash(h string) string {
+	if len(h) <= 12 {
+		return h
+	}
+	return h[:12]
 }
 
 func isJSONWrite(ev fsnotify.Event) bool {

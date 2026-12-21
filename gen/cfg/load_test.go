@@ -1,0 +1,39 @@
+package cfg
+
+import "testing"
+
+func TestNewTablesFromFiles(t *testing.T) {
+	tables, err := NewTablesFromFiles(map[string][]byte{
+		"tbglobalconfig.json": []byte(`[{
+			"min_username_len": 3,
+			"max_username_len": 32,
+			"max_friends": 9,
+			"max_mailbox_title_len": 64,
+			"max_mailbox_body_len": 1024,
+			"max_mailbox_messages": 100,
+			"default_list_limit": 50,
+			"max_lobby_members": 200,
+			"max_chat_message_len": 256
+		}]`),
+		"tbitem.json": []byte(`[{"id": 2001, "name": "health_potion", "max_stack": 3}]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tables.TbGlobalConfig.MaxFriends != 9 {
+		t.Fatalf("max_friends=%d", tables.TbGlobalConfig.MaxFriends)
+	}
+	if tables.TbItem.Get(2001).MaxStack != 3 {
+		t.Fatalf("max_stack=%d", tables.TbItem.Get(2001).MaxStack)
+	}
+}
+
+func TestNewTablesFromFilesFailClosed(t *testing.T) {
+	_, err := NewTablesFromFiles(map[string][]byte{
+		"tbglobalconfig.json": []byte(`[{"min_username_len": 10, "max_username_len": 5}]`),
+		"tbitem.json":         []byte(`[{"id": 2001, "name": "health_potion", "max_stack": 3}]`),
+	})
+	if err == nil {
+		t.Fatal("expected validation error")
+	}
+}

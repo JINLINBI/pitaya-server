@@ -96,7 +96,7 @@ CLI / 容器参数（对齐 BTA workload）：
 - `ADMIN_TOKEN`（配置后启用热更 API；响应带 summary）
 - `ALLOW_DEMO_LOGIN`（默认关）
 
-配置热更约定见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)（校验 fail-closed、集群逐节点 reload）。
+配置热更约定见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)（校验 fail-closed、集群 NATS 广播同一份快照）。
 
 集群启动时 `env.Validate` 会校验 etcd / nats / JWT，失败信息为多行列表。
 

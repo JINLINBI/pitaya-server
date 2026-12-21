@@ -63,7 +63,7 @@ curl -sS -X POST http://127.0.0.1:8008/admin/cfg/reload \
 # 成功返回 summary；坏数据 fail-closed（保留旧表）
 ```
 
-可选 `CFG_WATCH=1` 监听目录自动 Reload。集群需逐节点 reload（或共享目录 + watch）。详见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)。
+可选 `CFG_WATCH=1` 监听目录自动 Reload。集群下任一节点本地 reload 成功后会经 NATS 把同一份快照发给其他进程。详见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)。
 
 表代码：`gen/cfg`；策划源与生成脚本见 `configs/luban`、`scripts/gen_luban.sh`（需 .NET + Luban）。
 
