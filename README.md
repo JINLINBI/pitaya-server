@@ -77,7 +77,7 @@ go run ./cmd/client --addr 127.0.0.1:38080 --user alice --password secret --regi
 go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --register --cluster
 ```
 
-健康口：connector `18081`/`18082`，account `18083`，room `18084`（`verify-dual-room` 时第二 room `18085`）。
+健康口：connector `18081`/`18082`，account `18083`，room `18084`（`verify-dual-room` 时第二 room `18085`）。`/healthz` 为进程存活（BTA / compose 继续用此路径）；依赖就绪见 `/readyz`。详见 [docs/observability.md](./docs/observability.md)。
 
 账户与邮箱数据在 **account** 服务 SQLite 卷；connector / room 不连库。account **勿**水平扩展，除非先换共享 DB。
 
@@ -88,7 +88,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 | `--type` | `monolith` / `connector` / `room` / **`account`** |
 | `--port` | TCP 监听（仅 frontend） |
 | `--node_id` | 节点编号（BTA） |
-| `--health_port` | 默认 `8008`，`/healthz` |
+| `--health_port` | 默认 `8008`，`/healthz`（存活）、`/readyz`（就绪）、`/metrics` |
 
 ## 环境变量
 
@@ -102,7 +102,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 | `DATABASE_DSN` / `DATABASE_DRIVER` | 默认 SQLite 文件 `pitaya.db`；生产可 postgres/mysql DSN |
 | `LUBAN_DATA_DIR` | Luban 导出 JSON 目录 |
 | `CFG_WATCH` | `1` 时监听配置目录 JSON 变更并自动 Reload |
-| `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload`；生产缺省不设更安全 |
+| `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload` 与 `/debug/pprof/`；生产缺省不设更安全 |
 | `ALLOW_DEMO_LOGIN` | `1` 时允许无密码 `connector.login` |
 
 启动失败时 bootstrap 会打印多行 `invalid runtime config:` 说明缺哪项；server ID / Groups 误配也会在启动期 `log.Fatal`。

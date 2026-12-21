@@ -10,6 +10,8 @@ import (
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
 	"github.com/JINLINBI/pitaya-server/internal/bootstrap"
 	"github.com/JINLINBI/pitaya-server/internal/health"
+	"github.com/JINLINBI/pitaya-server/internal/obs"
+	"github.com/JINLINBI/pitaya-server/internal/platform/env"
 	"github.com/JINLINBI/pitaya-server/internal/platform/pitayalog"
 	"github.com/JINLINBI/pitaya-server/internal/serverwire"
 	"github.com/JINLINBI/pitaya-server/internal/services/account"
@@ -45,17 +47,18 @@ func main() {
 	log.Printf("platform ready (%s)", platform.Settings.String())
 
 	hs := health.New()
+	admin := health.AdminHooks{AdminToken: platform.Settings.AdminToken}
 	if platform.Cfg != nil {
-		hs.SetAdmin(health.AdminHooks{
-			AdminToken: platform.Settings.AdminToken,
-			OnCfgReload: func() (map[string]int32, error) {
-				if err := platform.Cfg.Reload(context.Background()); err != nil {
-					return nil, err
-				}
-				return platform.Cfg.Summary(), nil
-			},
-		})
+		admin.OnCfgReload = func() (map[string]int32, error) {
+			if err := platform.Cfg.Reload(context.Background()); err != nil {
+				return nil, err
+			}
+			return platform.Cfg.Summary(), nil
+		}
 	}
+	hs.SetAdmin(admin)
+	hs.SetMetrics(obs.MetricsHandler())
+	hs.SetChecks(health.ChecksFor(cluster, env.NeedDB(mode), platform.DB))
 	go func() {
 		addr := health.AddrFromPort(*healthPort)
 		log.Printf("health listening on %s", addr)
@@ -130,6 +133,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	builder.AddAcceptor(acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port)))
 	attachGroups(builder, false, cfg)
 	sid := applyServerIdentity(builder, "connector", nodeID)
+	obs.Attach(builder, sid)
 
 	var app pitaya.Pitaya
 	room.AttachFrontendLeaveHook(builder.SessionPool, &app)
@@ -158,6 +162,7 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	builder.AddAcceptor(acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port)))
 	attachGroups(builder, true, cfg)
 	sid := applyServerIdentity(builder, "connector", nodeID)
+	obs.Attach(builder, sid)
 
 	var app pitaya.Pitaya
 	// 大厅退组必须在 frontend：backend room.Join 无法注册 session.OnClose。
@@ -184,6 +189,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 	builder := pitaya.NewDefaultBuilder(false, svType, pitaya.Cluster, map[string]string{}, *cfg)
 	attachGroups(builder, true, cfg)
 	sid := applyServerIdentity(builder, svType, nodeID)
+	obs.Attach(builder, sid)
 	app := builder.Build()
 	defer app.Shutdown()
 

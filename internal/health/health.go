@@ -1,12 +1,23 @@
 package health
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/pprof"
 	"strings"
 	"sync/atomic"
+	"time"
 )
+
+const readyTimeout = 5 * time.Second
+
+// Check 就绪探测；失败时 /readyz 返回 503。
+type Check struct {
+	Name string
+	Fn   func(ctx context.Context) error
+}
 
 // AdminHooks 可选管理端点（需 ADMIN_TOKEN）。
 type AdminHooks struct {
@@ -16,8 +27,10 @@ type AdminHooks struct {
 
 // Server 提供 K8s / BTA 健康检查 HTTP。
 type Server struct {
-	ready atomic.Bool
-	admin AdminHooks
+	ready   atomic.Bool
+	admin   AdminHooks
+	checks  []Check
+	metrics http.Handler
 }
 
 // New 创建健康检查服务；初始未就绪。
@@ -25,9 +38,19 @@ func New() *Server {
 	return &Server{}
 }
 
-// SetAdmin 配置管理路由；未设置 token 时不暴露 admin。
+// SetAdmin 配置管理路由；未设置 token 时不暴露 admin / pprof。
 func (s *Server) SetAdmin(h AdminHooks) {
 	s.admin = h
+}
+
+// SetChecks 配置 /readyz 依赖探测（etcd / NATS / DB）。
+func (s *Server) SetChecks(checks []Check) {
+	s.checks = append([]Check(nil), checks...)
+}
+
+// SetMetrics 在 /metrics 暴露 Prometheus 文本；nil 时不注册。
+func (s *Server) SetMetrics(h http.Handler) {
+	s.metrics = h
 }
 
 // SetReady 标记进程已可对外服务。
@@ -35,58 +58,121 @@ func (s *Server) SetReady(v bool) {
 	s.ready.Store(v)
 }
 
-// ListenAndServe 在 addr 上提供 /healthz。
-func (s *Server) ListenAndServe(addr string) error {
+// Handler 构建 HTTP 路由（单测用 httptest）。
+func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		if !s.ready.Load() {
-			http.Error(w, "not ready", http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		if !s.ready.Load() {
-			http.Error(w, "not ready", http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	})
-	if token := strings.TrimSpace(s.admin.AdminToken); token != "" && s.admin.OnCfgReload != nil {
-		mux.HandleFunc("/admin/cfg/reload", func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost {
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-				return
-			}
-			if !s.ready.Load() {
-				http.Error(w, "not ready", http.StatusServiceUnavailable)
-				return
-			}
-			if strings.TrimSpace(r.Header.Get("X-Admin-Token")) != token {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			summary, err := s.admin.OnCfgReload()
-			if err != nil {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"status":  "reloaded",
-				"summary": summary,
-			})
-		})
+	mux.HandleFunc("/healthz", s.handleLive)
+	mux.HandleFunc("/", s.handleLive)
+	mux.HandleFunc("/readyz", s.handleReady)
+	if s.metrics != nil {
+		mux.Handle("/metrics", s.metrics)
 	}
-	return http.ListenAndServe(addr, mux)
+	token := strings.TrimSpace(s.admin.AdminToken)
+	if token != "" && s.admin.OnCfgReload != nil {
+		mux.HandleFunc("/admin/cfg/reload", s.handleCfgReload)
+	}
+	if token != "" {
+		s.mountPprof(mux, token)
+	}
+	return mux
+}
+
+// ListenAndServe 在 addr 上提供 /healthz、/readyz 与可选管理路由。
+func (s *Server) ListenAndServe(addr string) error {
+	return http.ListenAndServe(addr, s.Handler())
 }
 
 // AddrFromPort 拼健康检查监听地址。
 func AddrFromPort(port int) string {
 	return fmt.Sprintf(":%d", port)
+}
+
+func (s *Server) handleLive(w http.ResponseWriter, _ *http.Request) {
+	// 进程存活：启动完成后即 200，不探测 etcd/NATS/DB。BTA / compose 继续用本路径。
+	if !s.ready.Load() {
+		http.Error(w, "not ready", http.StatusServiceUnavailable)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok"))
+}
+
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	if !s.ready.Load() {
+		writeReady(w, http.StatusServiceUnavailable, "not_ready", map[string]string{"process": "not started"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
+	defer cancel()
+
+	failed := make(map[string]string)
+	for _, c := range s.checks {
+		if c.Fn == nil {
+			continue
+		}
+		if err := c.Fn(ctx); err != nil {
+			failed[c.Name] = err.Error()
+		}
+	}
+	if len(failed) > 0 {
+		writeReady(w, http.StatusServiceUnavailable, "not_ready", failed)
+		return
+	}
+	writeReady(w, http.StatusOK, "ready", nil)
+}
+
+func (s *Server) handleCfgReload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.ready.Load() {
+		http.Error(w, "not ready", http.StatusServiceUnavailable)
+		return
+	}
+	token := strings.TrimSpace(s.admin.AdminToken)
+	if strings.TrimSpace(r.Header.Get("X-Admin-Token")) != token {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	summary, err := s.admin.OnCfgReload()
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "reloaded",
+		"summary": summary,
+	})
+}
+
+func (s *Server) mountPprof(mux *http.ServeMux, token string) {
+	wrap := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if strings.TrimSpace(r.Header.Get("X-Admin-Token")) != token {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("/debug/pprof/", wrap(pprof.Index))
+	mux.HandleFunc("/debug/pprof/cmdline", wrap(pprof.Cmdline))
+	mux.HandleFunc("/debug/pprof/profile", wrap(pprof.Profile))
+	mux.HandleFunc("/debug/pprof/symbol", wrap(pprof.Symbol))
+	mux.HandleFunc("/debug/pprof/trace", wrap(pprof.Trace))
+}
+
+func writeReady(w http.ResponseWriter, code int, status string, checks map[string]string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	body := map[string]any{"status": status}
+	if len(checks) > 0 {
+		body["checks"] = checks
+	}
+	_ = json.NewEncoder(w).Encode(body)
 }

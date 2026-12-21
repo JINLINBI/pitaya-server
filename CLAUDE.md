@@ -36,7 +36,7 @@ go run ./cmd/client --addr 127.0.0.1:38080 --user alice --password secret --regi
 make build && make test
 ```
 
-健康检查：单体 `GET http://127.0.0.1:8008/healthz`；compose 下 connector `18081/18082`、account `18083`、room `18084`。
+健康检查：单体 `GET http://127.0.0.1:8008/healthz`（存活；BTA 仍用此路径）；就绪 `GET /readyz`（集群 etcd/NATS，NeedDB 时 DB ping）。compose 下 connector `18081/18082`、account `18083`、room `18084`。详见 [docs/observability.md](./docs/observability.md)。
 
 新增业务：复制 [docs/adding-a-service.md](./docs/adding-a-service.md)（对照 `mailbox`）。
 
@@ -57,12 +57,14 @@ internal/services/friends     friends.request / accept / list / remove
 internal/services/inventory   inventory.grant（非 production）/ list / consume
 internal/services/connector   connector.bind（JWT）；ALLOW_DEMO_LOGIN 时 connector.login
 internal/services/room        大厅聊天
-internal/health               /healthz；ADMIN_TOKEN 时 /admin/cfg/reload
+internal/health               /healthz 存活、/readyz 就绪、/metrics；ADMIN_TOKEN 时 reload 与 pprof
+internal/obs                  请求 JSON 日志与 bind/join/RPC error 计数
 gen/cfg + data/cfg            Luban 生成物与 JSON 数据（全局限额 + 道具目录）
 configs/pitaya.yaml           Pitaya 参考配置
 docs/adding-a-service.md      新服务注册约定
 docs/db-load-layer.md         DB 打开 / 迁移 / 仓储边界
-docs/cfg-hot-reload.md        Luban 热更、校验、集群逐节点 reload
+docs/cfg-hot-reload.md        Luban 热更、校验、集群 NATS 广播快照
+docs/observability.md         /healthz vs /readyz、请求日志、薄计数、pprof
 ```
 
 ### 运行模式
@@ -93,7 +95,7 @@ CLI / 容器参数（对齐 BTA workload）：
 - `PITAYA_ENV`（`development`\|`production`；生产拒绝 demo 登录）
 - `LUBAN_DATA_DIR`（默认 `data/cfg`）
 - `CFG_WATCH`（`1` 时 fsnotify 自动 Reload）
-- `ADMIN_TOKEN`（配置后启用热更 API；响应带 summary）
+- `ADMIN_TOKEN`（配置后启用热更 API 与 pprof；响应带 summary）
 - `ALLOW_DEMO_LOGIN`（默认关）
 
 配置热更约定见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)（校验 fail-closed、集群 NATS 广播同一份快照）。
