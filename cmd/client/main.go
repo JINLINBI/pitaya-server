@@ -25,15 +25,16 @@ func main() {
 	timeoutSec := flag.Int("timeout", 15, "seconds for --expect-push / --send wait")
 	skipLobby := flag.Bool("skip-lobby", false, "do not auto room.join lobby")
 	createRoom := flag.Bool("create-room", false, "create instance room; print room_id=/server_id= then exit (implies --skip-lobby)")
-	enterRoom := flag.String("enter-room", "", "instance roomId to enter (requires --room-server)")
-	roomServer := flag.String("room-server", "", "instance owning serverId (sticky)")
-	sayMsg := flag.String("say", "", "send one instance-room message then exit (needs --enter-room + --room-server)")
+	enterRoom := flag.String("enter-room", "", "instance roomId to enter (--room-server optional; omit to lookup by roomId)")
+	roomServer := flag.String("room-server", "", "instance owning serverId (sticky; optional if only --enter-room)")
+	sayMsg := flag.String("say", "", "send one instance-room message then exit (needs --enter-room)")
+	kickUID := flag.String("kick", "", "room owner kicks this uid then exit (needs --enter-room)")
 	flag.Parse()
 
 	username := strings.TrimSpace(*user)
 	password := strings.TrimSpace(*pass)
 	if username == "" {
-		fmt.Fprintln(os.Stderr, "usage: client --addr host:port --user name [--password pass] [--register] [--cluster] [--send msg] [--expect-push substr] [--create-room|--enter-room id --room-server sid [--say msg]]")
+		fmt.Fprintln(os.Stderr, "usage: client --addr host:port --user name [--password pass] [--register] [--cluster] [--send msg] [--expect-push substr] [--create-room|--enter-room id [--room-server sid] [--say msg] [--kick uid]]")
 		os.Exit(2)
 	}
 
@@ -41,12 +42,13 @@ func main() {
 	wantEnter := strings.TrimSpace(*enterRoom)
 	wantServer := strings.TrimSpace(*roomServer)
 	wantSay := strings.TrimSpace(*sayMsg)
-	if wantEnter != "" && wantServer == "" {
-		fmt.Fprintln(os.Stderr, "--enter-room requires --room-server")
+	wantKick := strings.TrimSpace(*kickUID)
+	if wantSay != "" && wantEnter == "" {
+		fmt.Fprintln(os.Stderr, "--say requires --enter-room")
 		os.Exit(2)
 	}
-	if wantSay != "" && (wantEnter == "" || wantServer == "") {
-		fmt.Fprintln(os.Stderr, "--say requires --enter-room and --room-server")
+	if wantKick != "" && wantEnter == "" {
+		fmt.Fprintln(os.Stderr, "--kick requires --enter-room")
 		os.Exit(2)
 	}
 	if wantCreate {
@@ -105,7 +107,7 @@ func main() {
 	}
 
 	if wantEnter != "" {
-		body, _ := json.Marshal(map[string]string{"roomId": wantEnter, "serverId": wantServer})
+		body, _ := json.Marshal(instancePayload(wantEnter, wantServer, "", ""))
 		if err := request(c, rt("room.enter"), body); err != nil {
 			fmt.Fprintf(os.Stderr, "enter: %v\n", err)
 			os.Exit(1)
@@ -136,17 +138,23 @@ func main() {
 	}
 
 	if wantSay != "" {
-		body, _ := json.Marshal(map[string]string{
-			"roomId":   wantEnter,
-			"serverId": wantServer,
-			"content":  wantSay,
-		})
+		body, _ := json.Marshal(instancePayload(wantEnter, wantServer, wantSay, ""))
 		if err := c.SendNotify(rt("room.say"), body); err != nil {
 			fmt.Fprintf(os.Stderr, "say: %v\n", err)
 			os.Exit(1)
 		}
 		time.Sleep(500 * time.Millisecond)
 		fmt.Printf("said %q\n", wantSay)
+		return
+	}
+
+	if wantKick != "" {
+		body, _ := json.Marshal(instancePayload(wantEnter, wantServer, "", wantKick))
+		if err := request(c, rt("room.kick"), body); err != nil {
+			fmt.Fprintf(os.Stderr, "kick: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("kicked %s\n", wantKick)
 		return
 	}
 
@@ -177,11 +185,7 @@ func main() {
 			continue
 		}
 		if wantEnter != "" {
-			body, _ := json.Marshal(map[string]string{
-				"roomId":   wantEnter,
-				"serverId": wantServer,
-				"content":  text,
-			})
+			body, _ := json.Marshal(instancePayload(wantEnter, wantServer, text, ""))
 			if err := c.SendNotify(rt("room.say"), body); err != nil {
 				fmt.Fprintf(os.Stderr, "say: %v\n", err)
 			}
@@ -192,6 +196,20 @@ func main() {
 			fmt.Fprintf(os.Stderr, "send: %v\n", err)
 		}
 	}
+}
+
+func instancePayload(roomID, serverID, content, kickUID string) map[string]string {
+	body := map[string]string{"roomId": roomID}
+	if serverID != "" {
+		body["serverId"] = serverID
+	}
+	if content != "" {
+		body["content"] = content
+	}
+	if kickUID != "" {
+		body["uid"] = kickUID
+	}
+	return body
 }
 
 func createInstanceRoom(c *client.Client, rt func(string) string) (roomID, serverID string, err error) {
@@ -440,6 +458,8 @@ func printPush(msg *message.Message) {
 		fmt.Printf("* %s\n", m.Content)
 	case "onMembers":
 		fmt.Printf("* members %s\n", string(msg.Data))
+	case "onKicked":
+		fmt.Printf("* kicked %s\n", string(msg.Data))
 	case "onError":
 		fmt.Printf("! error %s\n", string(msg.Data))
 	default:

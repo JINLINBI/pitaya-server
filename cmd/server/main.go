@@ -211,7 +211,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	// scaffold:account-handlers:end
 	// scaffold:monolith-extra-handlers:begin
 	// scaffold:monolith-extra-handlers:end
-	registerRoom(app, "connector", platform)
+	registerRoom(app, "connector", platform, nil)
 
 	hs.SetReady(true)
 	log.Printf("monolith listening tcp :%d server_id=%s groups=memory", port, sid)
@@ -242,8 +242,13 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	attachSessionDump(hs, builder.SessionPool)
 
 	registerFrontend(app, platform)
-	// 实例房：请求体带 serverId 时粘到指定 room 副本；lobby 仍随机。
-	if err := room.AddStickyRoute(app); err != nil {
+	// 实例房：有 serverId 则 sticky；仅 roomId 时查 etcd 目录再粘到 owner；大厅仍随机。
+	roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
+	if err != nil {
+		log.Fatalf("room locator: %v", err)
+	}
+	defer roomLoc.Close()
+	if err := room.AddStickyRoute(app, roomLoc); err != nil {
 		log.Fatalf("room sticky route: %v", err)
 	}
 	// scaffold:frontend-sticky:begin
@@ -282,7 +287,12 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	case "room":
-		registerRoom(app, "connector", platform)
+		roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
+		if err != nil {
+			log.Fatalf("room locator: %v", err)
+		}
+		defer roomLoc.Close()
+		registerRoom(app, "connector", platform, roomLoc)
 		log.Printf("room backend started server_id=%s groups=etcd etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	default:
@@ -355,12 +365,15 @@ func splitCSV(s string) []string {
 	return out
 }
 
-func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Platform) {
+func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Platform, loc room.Locator) {
 	var cfgGet func() *gencfg.Tables
 	if platform != nil && platform.Cfg != nil {
 		cfgGet = platform.Cfg.Get
 	}
 	r := room.New(app, frontendType, cfgGet)
+	if loc != nil {
+		r.SetLocator(loc)
+	}
 	if platform != nil {
 		r.SetChatLimiter(platform.ChatLimit)
 	}

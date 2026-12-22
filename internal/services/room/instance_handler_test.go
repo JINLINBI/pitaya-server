@@ -1,0 +1,288 @@
+package room
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"github.com/topfreegames/pitaya/v3/pkg/constants"
+	"github.com/topfreegames/pitaya/v3/pkg/session"
+)
+
+type fakeApp struct {
+	id         string
+	mu         sync.Mutex
+	groups     map[string]map[string]struct{}
+	broadcasts []fakeBroadcast
+	pushes     []fakePush
+}
+
+type fakeBroadcast struct {
+	group string
+	route string
+}
+
+type fakePush struct {
+	route string
+	uids  []string
+}
+
+func newFakeApp(id string) *fakeApp {
+	return &fakeApp{id: id, groups: make(map[string]map[string]struct{})}
+}
+
+func (f *fakeApp) GetServerID() string { return f.id }
+
+func (f *fakeApp) GroupCreate(_ context.Context, groupName string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.groups[groupName]; !ok {
+		f.groups[groupName] = make(map[string]struct{})
+	}
+	return nil
+}
+
+func (f *fakeApp) GroupDelete(_ context.Context, groupName string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.groups, groupName)
+	return nil
+}
+
+func (f *fakeApp) GroupAddMember(_ context.Context, groupName, uid string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	g, ok := f.groups[groupName]
+	if !ok {
+		g = make(map[string]struct{})
+		f.groups[groupName] = g
+	}
+	g[uid] = struct{}{}
+	return nil
+}
+
+func (f *fakeApp) GroupRemoveMember(_ context.Context, groupName, uid string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if g, ok := f.groups[groupName]; ok {
+		delete(g, uid)
+	}
+	return nil
+}
+
+func (f *fakeApp) GroupMembers(_ context.Context, groupName string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	g := f.groups[groupName]
+	out := make([]string, 0, len(g))
+	for uid := range g {
+		out = append(out, uid)
+	}
+	return out, nil
+}
+
+func (f *fakeApp) GroupContainsMember(_ context.Context, groupName, uid string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	g, ok := f.groups[groupName]
+	if !ok {
+		return false, nil
+	}
+	_, in := g[uid]
+	return in, nil
+}
+
+func (f *fakeApp) GroupCountMembers(_ context.Context, groupName string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.groups[groupName]), nil
+}
+
+func (f *fakeApp) GroupBroadcast(_ context.Context, _, groupName, route string, _ interface{}) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broadcasts = append(f.broadcasts, fakeBroadcast{group: groupName, route: route})
+	return nil
+}
+
+func (f *fakeApp) SendPushToUsers(route string, _ interface{}, uids []string, _ string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := append([]string(nil), uids...)
+	f.pushes = append(f.pushes, fakePush{route: route, uids: cp})
+	return nil, nil
+}
+
+func (f *fakeApp) broadcastCount(route string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, b := range f.broadcasts {
+		if b.route == route {
+			n++
+		}
+	}
+	return n
+}
+
+type stubSession struct {
+	session.Session
+	uid  string
+	data map[string]interface{}
+}
+
+func (s *stubSession) UID() string { return s.uid }
+func (s *stubSession) Set(key string, v interface{}) error {
+	if s.data == nil {
+		s.data = map[string]interface{}{}
+	}
+	s.data[key] = v
+	return nil
+}
+func (s *stubSession) Get(key string) interface{} {
+	if s.data == nil {
+		return nil
+	}
+	return s.data[key]
+}
+func (s *stubSession) Push(string, interface{}) error    { return nil }
+func (s *stubSession) PushToFront(context.Context) error { return nil }
+func (s *stubSession) OnClose(func()) error              { return nil }
+
+func boundStub(uid string) (context.Context, *stubSession) {
+	s := &stubSession{uid: uid, data: map[string]interface{}{}}
+	return context.WithValue(context.Background(), constants.SessionCtxKey, s), s
+}
+
+func TestLookupByRoomIDAndStickyStillWorks(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	ownerCtx, _ := boundStub("alice")
+
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 || created.RoomID == "" {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	guestCtx, _ := boundStub("bob")
+	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: created.RoomID})
+	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
+		t.Fatalf("lookup: %+v err=%v", look, err)
+	}
+
+	// 只带 roomId 即可进入（本进程即 owner）。
+	ent, err := r.Enter(guestCtx, &EnterReq{RoomID: created.RoomID})
+	if err != nil || ent.Code != 200 {
+		t.Fatalf("enter by roomId: %+v err=%v", ent, err)
+	}
+
+	// 带错误 serverId 仍 404，旧 sticky 校验保留。
+	otherCtx, _ := boundStub("carol")
+	miss, err := r.Enter(otherCtx, &EnterReq{RoomID: created.RoomID, ServerID: "room-11"})
+	if err != nil || miss.Code != 404 {
+		t.Fatalf("sticky mismatch: %+v err=%v", miss, err)
+	}
+
+	okSticky, err := r.Enter(otherCtx, &EnterReq{RoomID: created.RoomID, ServerID: "room-10"})
+	if err != nil || okSticky.Code != 200 {
+		t.Fatalf("sticky enter: %+v err=%v", okSticky, err)
+	}
+
+	missing, err := r.Lookup(guestCtx, &LookupReq{RoomID: "no-such"})
+	if err != nil || missing.Code != 404 {
+		t.Fatalf("missing lookup: %+v err=%v", missing, err)
+	}
+
+	unauth, err := r.Lookup(context.Background(), &LookupReq{RoomID: created.RoomID})
+	if err != nil || unauth.Code != 401 {
+		t.Fatalf("unauth lookup: %+v err=%v", unauth, err)
+	}
+}
+
+func TestKickRemovesMemberAndBlocksSay(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	bobCtx, bobSess := boundStub("bob")
+	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
+		t.Fatalf("bob enter: %+v err=%v", ent, err)
+	}
+
+	r.Say(bobCtx, &SayReq{RoomID: created.RoomID, Content: "hello"})
+	if app.broadcastCount("onMessage") != 1 {
+		t.Fatalf("say before kick broadcasts=%d", app.broadcastCount("onMessage"))
+	}
+
+	notOwner, err := r.Kick(bobCtx, &KickReq{RoomID: created.RoomID, UID: "alice"})
+	if err != nil || notOwner.Code != 403 {
+		t.Fatalf("non-owner kick: %+v err=%v", notOwner, err)
+	}
+
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	if err != nil || kicked.Code != 200 {
+		t.Fatalf("owner kick: %+v err=%v", kicked, err)
+	}
+	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	if err != nil || in {
+		t.Fatalf("bob should leave group in=%v err=%v", in, err)
+	}
+
+	r.Say(bobCtx, &SayReq{RoomID: created.RoomID, Content: "after kick"})
+	if app.broadcastCount("onMessage") != 1 {
+		t.Fatalf("kicked say should not broadcast, got %d", app.broadcastCount("onMessage"))
+	}
+
+	// 被踢后可再进其他房：会话陈旧标记应被清掉。
+	carolCtx, _ := boundStub("carol")
+	other, err := r.Create(carolCtx, &CreateReq{})
+	if err != nil || other.Code != 200 {
+		t.Fatalf("carol create: %+v err=%v", other, err)
+	}
+	if err := bobSess.Set(SessionInstRoomID, created.RoomID); err != nil {
+		t.Fatal(err)
+	}
+	reenter, err := r.Enter(bobCtx, &EnterReq{RoomID: other.RoomID})
+	if err != nil || reenter.Code != 200 {
+		t.Fatalf("bob enter other room after kick: %+v err=%v", reenter, err)
+	}
+
+	// 人数上限仍生效。
+	r2 := New(newFakeApp("room-10"), "connector", nil)
+	octx, _ := boundStub("owner")
+	room, err := r2.Create(octx, &CreateReq{})
+	if err != nil || room.Code != 200 {
+		t.Fatalf("cap create: %+v err=%v", room, err)
+	}
+	for i := 0; i < defaultMaxInstanceMembers-1; i++ {
+		ctx, _ := boundStub("p" + string(rune('a'+i)))
+		ent, err := r2.Enter(ctx, &EnterReq{RoomID: room.RoomID})
+		if err != nil || ent.Code != 200 {
+			t.Fatalf("fill %d: %+v err=%v", i, ent, err)
+		}
+	}
+	fullCtx, _ := boundStub("overflow")
+	full, err := r2.Enter(fullCtx, &EnterReq{RoomID: room.RoomID})
+	if err != nil || full.Code != 403 {
+		t.Fatalf("room full: %+v err=%v", full, err)
+	}
+
+	// 空房回收：只剩房主时踢人不会回收；房主 exit 后 lookup 404。
+	left, err := r.Exit(ownerCtx, &ExitReq{RoomID: created.RoomID})
+	if err != nil || left.Code != 200 {
+		t.Fatalf("owner exit: %+v err=%v", left, err)
+	}
+	gone, err := r.Lookup(guestLookupCtx(), &LookupReq{RoomID: created.RoomID})
+	if err != nil || gone.Code != 404 {
+		t.Fatalf("reclaimed lookup: %+v err=%v", gone, err)
+	}
+}
+
+func guestLookupCtx() context.Context {
+	ctx, _ := boundStub("lookup-guest")
+	return ctx
+}

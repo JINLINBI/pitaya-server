@@ -136,6 +136,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 - `account.account.register` / `account.account.login`
 - `connector.bind`（仍在 frontend）
 - `room.room.join` / `room.room.message`
+- 实例房：`room.room.create` / `lookup` / `enter` / `say` / `exit` / `kick`（`enter` 等可只带 `roomId`，也可继续带 `serverId` sticky）
 - `account.mailbox.*` / `account.friends.*`（与 account 同进程）
 
 ## BTA 应用模板

@@ -42,7 +42,7 @@ Pitaya 官方 cluster demo 常用 Memory Groups；**本仓刻意不用**，否�
 ### room
 
 - **大厅：** 可加第二副本（etcd Groups + 默认 random 路由）。`room.join` / `room.message` 可能打到不同 room 进程；成员与广播仍一致，因为 Groups 在 etcd。
-- **实例房（sticky）：** `room.create` 在**某一** room 进程创建本地权威房间，返回 `roomId` + `serverId`。后续 `room.enter` / `room.say` / `room.exit` 请求体必须带同一 `serverId`；connector 上 `AddStickyRoute` 按 payload 的 `serverId` 粘到该副本。若打到错误副本 → `404 room not on this server`。`room.say` / `exit` 要求调用者已在 `inst:{roomId}` 成员内；已在其他实例房时 `enter`/`create` → `409`。每进程最多 64 个实例房。断线只退组成员、**不删空房**（create 后客户端退出仍可供他人 enter）；显式 `exit` 空房、或 Create 在**已满容量**时 prune 才 `GroupDelete`（计数出错不删）。成员列表用 etcd Groups 名 `inst:{roomId}` 做广播；断线退组仍走 connector SessionClose 钩子。
+- **实例房（sticky + 按 roomId 查找）：** `room.create` 在**某一** room 进程创建本地权威房间，返回 `roomId` + `serverId`，并把 `roomId → serverId` 写入 etcd 目录 `pitaya/room/loc/{roomId}`。后续 `room.enter` / `room.say` / `room.exit` / `room.kick` 仍可带同一 `serverId`，connector 上 `AddStickyRoute` 按 payload 的 `serverId` 粘到该副本。客户端也可以**只带 `roomId`**：connector 查目录得到 owner 再粘过去。也可先调 `room.lookup` `{roomId}` 拿到 `serverId`。若打到错误副本 → `404 room not on this server` / `serverId mismatch`。`room.say` / `exit` 要求调用者已在 `inst:{roomId}` 成员内；已在其他实例房时 `enter`/`create` → `409`。房主（创建者）可用 `room.kick` `{roomId, uid}` 把成员移出 Group；被踢者不能再 `say`。每进程最多 64 个实例房，每房人数上限默认 8。断线只退组成员、**不删空房**（create 后客户端退出仍可供他人 enter）；显式 `exit` 空房、或 Create 在**已满容量**时 prune 才 `GroupDelete` 并删目录（计数出错不删）。成员列表用 etcd Groups 名 `inst:{roomId}` 做广播；断线退组仍走 connector SessionClose 钩子。
 - 大厅 Group 名仍为 `lobby`，与实例房并存。
 - 每副本设不同稳定 ID（见下）。
 
@@ -91,6 +91,7 @@ make verify
 make verify-dual-room
 
 # 实例房 sticky：双 room + 跨 frontend enter/say（create → roomId/serverId → enter → say）
+# 也可只带 roomId（服务端 lookup）；带 serverId 的旧路径仍可用
 make verify-instance-room
 
 # 仅烟雾（假定已 up）
@@ -114,9 +115,17 @@ go run ./cmd/client --addr 127.0.0.1:38080 --user alice --password secret --regi
 go run ./cmd/client --addr 127.0.0.1:38080 --user alice --password secret --register --cluster \
   --create-room
 
-# 实例房：进入并发言
+# 实例房：带 serverId 进入并发言（旧 sticky）
 go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --register --cluster \
   --enter-room ROOM_ID --room-server SERVER_ID --say "hi"
+
+# 实例房：只带 roomId（服务端按目录查找 owner）
+go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --register --cluster \
+  --enter-room ROOM_ID --say "hi"
+
+# 房主踢人（须先进入该房）
+go run ./cmd/client --addr 127.0.0.1:38080 --user alice --password secret --cluster \
+  --enter-room ROOM_ID --kick BOB_UID
 ```
 
 健康口：connector `18081`/`18082`，account `18083`，room `18084`，dual-room 第二 room `18085`。
