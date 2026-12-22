@@ -182,6 +182,13 @@ func TestAdminCfgReadAndReloadAuth(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("cfg read without token: %d", rec.Code)
 	}
+	reqWrong := httptest.NewRequest(http.MethodGet, "/admin/cfg", nil)
+	reqWrong.Header.Set("X-Admin-Token", "wrong")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, reqWrong)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("cfg read wrong token: %d", rec.Code)
+	}
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/cfg", nil)
 	req.Header.Set("X-Admin-Token", "secret-token")
@@ -242,6 +249,13 @@ func TestAdminSessionDumpAuthAndRedactedPayload(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("dump without token: %d", rec.Code)
 	}
+	reqWrong := httptest.NewRequest(http.MethodGet, "/admin/sessions", nil)
+	reqWrong.Header.Set("X-Admin-Token", "wrong")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, reqWrong)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("dump wrong token: %d", rec.Code)
+	}
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/sessions", nil)
 	req.Header.Set("X-Admin-Token", "secret-token")
@@ -270,6 +284,11 @@ func TestAdminRoutesHiddenWithoutToken(t *testing.T) {
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/cfg", nil))
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "ok" {
 		t.Fatalf("admin cfg should fall through to liveness without token, got %d %q", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/sessions", nil))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "ok" {
+		t.Fatalf("admin sessions should fall through to liveness without token, got %d %q", rec.Code, rec.Body.String())
 	}
 }
 

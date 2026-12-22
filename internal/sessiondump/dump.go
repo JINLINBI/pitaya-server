@@ -45,7 +45,7 @@ func viewOf(s session.Session) SessionView {
 		ID:       s.ID(),
 		UID:      strings.TrimSpace(s.UID()),
 		Frontend: s.GetIsFrontend(),
-		Data:     redactMap(s.GetData()),
+		Data:     redactMap(copySessionData(s.GetData())),
 	}
 	if addr := s.RemoteAddr(); addr != nil {
 		v.RemoteAddr = addr.String()
@@ -83,6 +83,17 @@ func listSessions(pool session.SessionPool) []session.Session {
 	return out
 }
 
+func copySessionData(in map[string]interface{}) map[string]interface{} {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]interface{}, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
 func redactMap(in map[string]interface{}) map[string]any {
 	if len(in) == 0 {
 		return nil
@@ -102,6 +113,22 @@ func redactValue(v any) any {
 	switch t := v.(type) {
 	case map[string]interface{}:
 		return redactMap(t)
+	case map[string]string:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			if secretKey(k) {
+				out[k] = "[redacted]"
+				continue
+			}
+			out[k] = val
+		}
+		return out
+	case []interface{}:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = redactValue(item)
+		}
+		return out
 	default:
 		return v
 	}

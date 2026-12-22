@@ -7,8 +7,34 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 )
+
+type blockingGetStore struct {
+	MemoryStore
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (s *blockingGetStore) Get(ctx context.Context) (Snapshot, bool, error) {
+	snap, found, err := s.MemoryStore.Get(ctx)
+	first := false
+	s.once.Do(func() {
+		first = true
+		close(s.started)
+	})
+	if first {
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return Snapshot{}, false, ctx.Err()
+		}
+	}
+	return snap, found, err
+}
 
 type failStore struct{}
 
@@ -110,6 +136,71 @@ func TestCatchUpAppliesStoredSnapshot(t *testing.T) {
 	}
 	if !bytes.Contains(raw, []byte(`"max_friends":7`)) && !bytes.Contains(raw, []byte(`"max_friends": 7`)) {
 		t.Fatalf("late disk not updated: %s", raw)
+	}
+}
+
+func TestCatchUpDoesNotClobberNewerRemoteApply(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	oldDir := t.TempDir()
+	writeGoodTables(t, oldDir)
+	oldFiles, err := readSnapshotFiles(oldDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSnap := snapshotFromFiles("old", oldFiles)
+
+	newDir := t.TempDir()
+	writeGoodTables(t, newDir)
+	writeGlobal(t, newDir, tighterCfg)
+	newFiles, err := readSnapshotFiles(newDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSnap := snapshotFromFiles("new", newFiles)
+
+	store := &blockingGetStore{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	if err := store.Put(context.Background(), oldSnap); err != nil {
+		t.Fatal(err)
+	}
+	m.SetStore(store)
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- m.CatchUp(context.Background()) }()
+	select {
+	case <-store.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("catch-up Get did not start")
+	}
+
+	applied := make(chan error, 1)
+	go func() {
+		// 生产路径是先写 etcd 再广播；这里同步更新 store，避免重试拉到过期快照。
+		if err := store.Put(context.Background(), newSnap); err != nil {
+			applied <- err
+			return
+		}
+		applied <- m.ApplyRemote(newSnap)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	close(store.release)
+
+	if err := <-errCh; err != nil {
+		t.Fatalf("catch-up: %v", err)
+	}
+	if err := <-applied; err != nil {
+		t.Fatalf("apply remote: %v", err)
+	}
+	if m.Get().TbGlobalConfig.MaxFriends != 7 {
+		t.Fatalf("newer snapshot lost: max_friends=%d", m.Get().TbGlobalConfig.MaxFriends)
 	}
 }
 

@@ -69,3 +69,25 @@ func TestRedactMapNested(t *testing.T) {
 		t.Fatalf("nested: %v", nested)
 	}
 }
+
+func TestRedactStringMap(t *testing.T) {
+	got := redactValue(map[string]string{"password": "pw", "name": "n"})
+	row, _ := got.(map[string]any)
+	if row["password"] != "[redacted]" || row["name"] != "n" {
+		t.Fatalf("string map: %v", row)
+	}
+}
+
+func TestRedactSliceOfMaps(t *testing.T) {
+	got := redactValue([]interface{}{
+		map[string]interface{}{"password": "pw", "name": "n"},
+	})
+	arr, _ := got.([]any)
+	if len(arr) != 1 {
+		t.Fatalf("slice: %v", got)
+	}
+	row, _ := arr[0].(map[string]any)
+	if row["password"] != "[redacted]" || row["name"] != "n" {
+		t.Fatalf("slice row: %v", row)
+	}
+}
