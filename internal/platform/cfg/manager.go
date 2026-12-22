@@ -22,6 +22,7 @@ type Manager struct {
 	mu       sync.Mutex
 	applyMu  sync.Mutex // 串行化 Reload / CatchUp / ApplyRemote
 	applyGen atomic.Uint64
+	storeRev atomic.Int64
 	hash     string
 	origin   string
 	notifier Notifier
@@ -134,6 +135,7 @@ func (m *Manager) reload(ctx context.Context, mode notifyMode) error {
 			log.Printf("cfg cluster persist failed (keeping previous): %v", err)
 			return fmt.Errorf("cfg cluster persist: %w", err)
 		}
+		m.noteStoreRev(ctx, store)
 	}
 
 	m.mu.Lock()
@@ -168,6 +170,7 @@ func (m *Manager) reload(ctx context.Context, mode notifyMode) error {
 
 // CatchUp 从集群存储拉取当前快照并应用。存储为空则保留本机磁盘表；
 // 拉取或校验失败返回 error（fail-closed）。不写回存储、不向外广播。
+// 仅应用存储中更新的修订，避免把过期 Get 盖到更新的本机表上。
 func (m *Manager) CatchUp(ctx context.Context) error {
 	m.mu.Lock()
 	store := m.store
@@ -190,6 +193,72 @@ func (m *Manager) CatchUp(ctx context.Context) error {
 	return err
 }
 
+// SeedIfEmpty 在集群存储尚无快照时写入本机已校验表。
+// 若写入期间出现更新快照，只应用存储中的当前修订，不把过期种子盖回去。
+// 不向外广播。存储已有快照时改为 CatchUp 应用（不覆盖）。
+func (m *Manager) SeedIfEmpty(ctx context.Context) error {
+	m.mu.Lock()
+	store := m.store
+	origin := m.origin
+	m.mu.Unlock()
+	if store == nil {
+		return nil
+	}
+
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+
+	snap, found, rev, err := getStoreSnapshot(ctx, store)
+	if err != nil {
+		return fmt.Errorf("cfg seed: %w", err)
+	}
+	if found {
+		if err := m.applyStoredLocked(snap, rev); err != nil {
+			return fmt.Errorf("cfg seed: %w", err)
+		}
+		return nil
+	}
+
+	files, err := readSnapshotFiles(m.dataDir)
+	if err != nil {
+		return fmt.Errorf("cfg seed: %w", err)
+	}
+	if _, err := loadTablesFromFiles(files); err != nil {
+		return fmt.Errorf("cfg seed: %w", err)
+	}
+	local := snapshotFromFiles(origin, files)
+
+	written := false
+	if cs, ok := store.(ConditionalStore); ok {
+		written, err = cs.PutIfAbsent(ctx, local)
+		if err != nil {
+			return fmt.Errorf("cfg seed persist: %w", err)
+		}
+	} else {
+		if err := store.Put(ctx, local); err != nil {
+			return fmt.Errorf("cfg seed persist: %w", err)
+		}
+		written = true
+	}
+	if written {
+		m.noteStoreRevLocked(ctx, store)
+		log.Printf("cfg seeded cluster snapshot hash=%s", shortHash(local.Hash))
+		return nil
+	}
+
+	snap, found, rev, err = getStoreSnapshot(ctx, store)
+	if err != nil {
+		return fmt.Errorf("cfg seed: %w", err)
+	}
+	if !found {
+		return fmt.Errorf("cfg seed: snapshot missing after lost race")
+	}
+	if err := m.applyStoredLocked(snap, rev); err != nil {
+		return fmt.Errorf("cfg seed: %w", err)
+	}
+	return nil
+}
+
 // catchUpOnce 拉取并应用。applied=false 表示拉取期间本机表已变化，调用方应重试。
 // holdLock 为 true 时在 Get 期间持有 applyMu。
 func (m *Manager) catchUpOnce(ctx context.Context, store SnapshotStore, holdLock bool) (bool, error) {
@@ -198,7 +267,7 @@ func (m *Manager) catchUpOnce(ctx context.Context, store SnapshotStore, holdLock
 		defer m.applyMu.Unlock()
 	}
 	startGen := m.applyGen.Load()
-	snap, found, err := store.Get(ctx)
+	snap, found, rev, err := getStoreSnapshot(ctx, store)
 	if err != nil {
 		return false, fmt.Errorf("cfg catch-up: %w", err)
 	}
@@ -214,10 +283,53 @@ func (m *Manager) catchUpOnce(ctx context.Context, store SnapshotStore, holdLock
 			return false, nil
 		}
 	}
-	if err := m.applyRemote(snap); err != nil {
+	if err := m.applyStoredLocked(snap, rev); err != nil {
 		return false, fmt.Errorf("cfg catch-up: %w", err)
 	}
 	return true, nil
+}
+
+func (m *Manager) applyStoredLocked(snap Snapshot, rev int64) error {
+	if rev > 0 {
+		last := m.storeRev.Load()
+		if last > 0 && rev < last {
+			log.Printf("cfg skip stale cluster snapshot rev=%d last=%d hash=%s", rev, last, shortHash(snap.Hash))
+			return nil
+		}
+	}
+	if err := m.applyRemote(snap); err != nil {
+		return err
+	}
+	if rev > m.storeRev.Load() {
+		m.storeRev.Store(rev)
+	}
+	return nil
+}
+
+type revisionStore interface {
+	GetWithRevision(ctx context.Context) (Snapshot, bool, int64, error)
+}
+
+func getStoreSnapshot(ctx context.Context, store SnapshotStore) (Snapshot, bool, int64, error) {
+	if rs, ok := store.(revisionStore); ok {
+		return rs.GetWithRevision(ctx)
+	}
+	snap, found, err := store.Get(ctx)
+	return snap, found, 0, err
+}
+
+func (m *Manager) noteStoreRev(ctx context.Context, store SnapshotStore) {
+	m.noteStoreRevLocked(ctx, store)
+}
+
+func (m *Manager) noteStoreRevLocked(ctx context.Context, store SnapshotStore) {
+	_, found, rev, err := getStoreSnapshot(ctx, store)
+	if err != nil || !found || rev <= 0 {
+		return
+	}
+	if rev > m.storeRev.Load() {
+		m.storeRev.Store(rev)
+	}
 }
 
 // ApplyRemote 应用集群 peer 发来的快照。校验失败保留旧表；不向外再广播、不写回存储。

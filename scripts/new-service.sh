@@ -6,8 +6,10 @@
 #   ./scripts/new-service.sh <name> --no-wire     # 只生成骨架，不改挂载文件
 #   ./scripts/new-service.sh <name> --wire-only   # 只挂载（骨架须已存在）
 #   ./scripts/new-service.sh <name> --type quest  # 挂到独立 backend --type（需库）
+#   ./scripts/new-service.sh <name> --kind group  # room 风格 Group / sticky 模板（不连库）
 #   make new-service NAME=<name>
 #   make new-service NAME=<name> TYPE=<backend>
+#   make new-service NAME=<name> KIND=group
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,27 +20,32 @@ DRY_RUN=0
 NO_WIRE=0
 WIRE_ONLY=0
 BACKEND_TYPE="account"
+KIND="db"
 
 usage() {
   cat >&2 <<'EOF'
-用法: scripts/new-service.sh <name> [--type <backend>] [--dry-run] [--no-wire] [--wire-only]
+用法: scripts/new-service.sh <name> [--type <backend>] [--kind db|group] [--dry-run] [--no-wire] [--wire-only]
   name: 小写蛇形或单词，如 inventory / quest_log（仅 [a-z][a-z0-9_]*）
 
-默认生成:
+默认 --kind db 生成:
   internal/domain/<name>/{model,repository,service,service_test}.go
-  internal/services/<name>/{deps,<name>}.go
+  internal/services/<name>/{deps,<name>,<name>_handler_test}.go
 并自动挂载（写入）:
   internal/store/store.go
   internal/bootstrap/bootstrap.go
   cmd/server/main.go（monolith + account；--type 时改挂独立 backend）
   cmd/client/main.go（默认 account 同进程前缀；--type 时写独立前缀）
 
+--kind group 生成无库 Group / sticky 骨架（对照 room），默认独立 --type=<name>，NeedDB=false。
+默认 make new-service 仍把需库业务挂在 account。
+
 标志:
-  --type NAME  挂到独立集群 backend --type（需库；NeedDB 与 /readyz 会包含该 type）
-               省略或 --type account 时仍与 account 同进程
+  --type NAME  挂到独立集群 backend --type（db 默认需库；group 默认 NeedDB=false）
+               db 省略或 --type account 时仍与 account 同进程
+  --kind db|group  默认 db；group 为 room 风格模板
   --dry-run    打印挂载 unified diff，不写挂载文件；仍生成骨架（除非 --wire-only）
   --no-wire    只生成骨架，不挂载
-  --wire-only  只跑挂载（要求 domain/services 目录已存在）
+  --wire-only  只跑挂载（db 要求 domain/services；group 要求 services 目录已存在）
 EOF
 }
 
@@ -55,6 +62,15 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       BACKEND_TYPE="$2"
+      shift 2
+      ;;
+    --kind)
+      if [[ $# -lt 2 ]]; then
+        echo "错误: --kind 需要参数" >&2
+        usage
+        exit 1
+      fi
+      KIND="$(tr '[:upper:]' '[:lower:]' <<<"$2")"
       shift 2
       ;;
     -*)
@@ -94,6 +110,18 @@ if [[ ! "$BACKEND_TYPE" =~ ^[a-z][a-z0-9_]*$ ]]; then
   echo "错误: --type 须匹配 ^[a-z][a-z0-9_]*$ ，收到: $BACKEND_TYPE" >&2
   exit 1
 fi
+case "$KIND" in
+  db|group) ;;
+  *)
+    echo "错误: --kind 须为 db 或 group，收到: $KIND" >&2
+    exit 1
+    ;;
+esac
+
+if [[ "$KIND" == "group" && "$BACKEND_TYPE" == "account" ]]; then
+  BACKEND_TYPE="$NAME"
+fi
+
 case "$BACKEND_TYPE" in
   account) ;;
   connector|room|monolith|standalone|frontend)
@@ -101,6 +129,11 @@ case "$BACKEND_TYPE" in
     exit 1
     ;;
 esac
+
+if [[ "$KIND" == "group" && "$BACKEND_TYPE" == "account" ]]; then
+  echo "错误: --kind group 不能挂到 account，请使用独立 --type" >&2
+  exit 1
+fi
 
 # Go 包名：去掉下划线（inventory_bag → inventorybag）
 PKG="${NAME//_/}"
@@ -272,6 +305,30 @@ type Deps struct {
 }
 EOF
 
+  cat >"$SVC_DIR/${NAME}_handler_test.go" <<EOF
+package $PKG
+
+import (
+	"testing"
+
+	domain "github.com/JINLINBI/pitaya-server/internal/domain/$NAME"
+	"github.com/JINLINBI/pitaya-server/internal/services/handlertest"
+)
+
+// 对照 mailbox_handler_test.go：handler 集成测不启完整 Pitaya，只注入会话 ctx。
+func Test${PASCAL}HandlerPingRequiresBind(t *testing.T) {
+	h := New(Deps{${PASCAL}: domain.NewService(nil, nil)})
+	resp, err := h.Ping(handlertest.Unbound())
+	if err != nil || resp == nil || resp.Code != 401 {
+		t.Fatalf("unbound ping: resp=%+v err=%v", resp, err)
+	}
+	resp, err = h.Ping(handlertest.Bound("player-1"))
+	if err != nil || resp == nil || resp.Code != 200 {
+		t.Fatalf("bound ping: resp=%+v err=%v", resp, err)
+	}
+}
+EOF
+
   cat >"$SVC_DIR/${NAME}.go" <<EOF
 package $PKG
 
@@ -323,22 +380,255 @@ EOF
   echo "  $SVC_DIR/"
 }
 
+generate_group_stubs() {
+  if [[ -e "$DOMAIN_DIR" || -e "$SVC_DIR" ]]; then
+    echo "错误: 已存在 $DOMAIN_DIR 或 $SVC_DIR，拒绝覆盖" >&2
+    exit 1
+  fi
+  mkdir -p "$SVC_DIR"
+
+  cat >"$SVC_DIR/deps.go" <<EOF
+package $PKG
+
+import pitaya "github.com/topfreegames/pitaya/v3/pkg"
+
+// Deps ${PASCAL} Pitaya 组件依赖（不依赖 bootstrap；无库）。
+type Deps struct {
+	App          pitaya.Pitaya
+	FrontendType string
+}
+EOF
+
+  cat >"$SVC_DIR/route.go" <<EOF
+package $PKG
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	pitaya "github.com/topfreegames/pitaya/v3/pkg"
+	"github.com/topfreegames/pitaya/v3/pkg/cluster"
+	"github.com/topfreegames/pitaya/v3/pkg/route"
+)
+
+// SessionGroupID 前端会话上记录成员所在 group（断线退组用）。
+const SessionGroupID = "${NAME}_group_id"
+
+type stickyPayload struct {
+	ServerID string \`json:"serverId"\`
+}
+
+// ExtractServerID 从 JSON payload 取出 serverId。
+func ExtractServerID(payload []byte) string {
+	if len(payload) == 0 {
+		return ""
+	}
+	var p stickyPayload
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return ""
+	}
+	return p.ServerID
+}
+
+// AddStickyRoute 在 frontend 上注册粘性路由：payload 带 serverId 时打到该副本。
+func AddStickyRoute(app pitaya.Pitaya) error {
+	if app == nil {
+		return fmt.Errorf("${NAME}: nil app")
+	}
+	return app.AddRoute("${BACKEND_TYPE}", func(
+		_ context.Context,
+		_ *route.Route,
+		payload []byte,
+		servers map[string]*cluster.Server,
+	) (*cluster.Server, error) {
+		if sid := ExtractServerID(payload); sid != "" {
+			sv, ok := servers[sid]
+			if !ok {
+				return nil, fmt.Errorf("${NAME} server %q not in service discovery", sid)
+			}
+			return sv, nil
+		}
+		for _, sv := range servers {
+			return sv, nil
+		}
+		return nil, fmt.Errorf("no ${NAME} servers available")
+	})
+}
+EOF
+
+  cat >"$SVC_DIR/leave.go" <<EOF
+package $PKG
+
+import (
+	"context"
+
+	pitaya "github.com/topfreegames/pitaya/v3/pkg"
+	"github.com/topfreegames/pitaya/v3/pkg/session"
+)
+
+// AttachFrontendLeaveHook 在 frontend SessionPool 上退组。
+// 集群 backend 不能 session.OnClose，成员清理必须在 connector 完成。
+func AttachFrontendLeaveHook(pool session.SessionPool, appPtr *pitaya.Pitaya) {
+	if pool == nil || appPtr == nil {
+		return
+	}
+	pool.OnSessionClose(func(s session.Session) {
+		if s == nil {
+			return
+		}
+		uid := s.UID()
+		if uid == "" {
+			return
+		}
+		app := *appPtr
+		if app == nil {
+			return
+		}
+		group := GroupName
+		if v := s.Get(SessionGroupID); v != nil {
+			if g, ok := v.(string); ok && g != "" {
+				group = g
+			}
+		}
+		_ = app.GroupRemoveMember(context.Background(), group, uid)
+	})
+}
+EOF
+
+  cat >"$SVC_DIR/${NAME}.go" <<EOF
+package $PKG
+
+import (
+	"context"
+
+	"github.com/JINLINBI/pitaya-server/internal/sessionx"
+	pitaya "github.com/topfreegames/pitaya/v3/pkg"
+	"github.com/topfreegames/pitaya/v3/pkg/component"
+)
+
+// GroupName 本服务默认群组（集群需 etcd Groups）。
+const GroupName = "${NAME}"
+
+// JoinResponse 进组结果。
+type JoinResponse struct {
+	Code     int    \`json:"code"\`
+	Result   string \`json:"result"\`
+	ServerID string \`json:"serverId,omitempty"\`
+}
+
+// Handler ${PASCAL} Pitaya 组件（room 风格 Group / sticky 薄适配）。
+type Handler struct {
+	component.Base
+	app          pitaya.Pitaya
+	frontendType string
+}
+
+// New 创建 Handler。
+func New(d Deps) *Handler {
+	ft := d.FrontendType
+	if ft == "" {
+		ft = "connector"
+	}
+	return &Handler{app: d.App, frontendType: ft}
+}
+
+// Init 创建默认 group。
+func (h *Handler) Init() {
+	if h.app != nil {
+		_ = h.app.GroupCreate(context.Background(), GroupName)
+	}
+}
+
+// Join 加入默认 group；返回本进程 serverId 供后续 sticky 请求。
+func (h *Handler) Join(ctx context.Context) (*JoinResponse, error) {
+	s, err := sessionx.RequireSession(ctx)
+	if err != nil {
+		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
+	}
+	if h.app == nil {
+		return &JoinResponse{Code: 500, Result: "unavailable"}, nil
+	}
+	uid := s.UID()
+	if err := h.app.GroupAddMember(ctx, GroupName, uid); err != nil {
+		return nil, err
+	}
+	_ = s.Set(SessionGroupID, GroupName)
+	if err := s.OnClose(func() {
+		_ = h.app.GroupRemoveMember(context.Background(), GroupName, uid)
+	}); err != nil {
+		_ = err
+	}
+	return &JoinResponse{Code: 200, Result: "success", ServerID: h.app.GetServerID()}, nil
+}
+
+// Leave 离开默认 group。
+func (h *Handler) Leave(ctx context.Context) (*JoinResponse, error) {
+	s, err := sessionx.RequireSession(ctx)
+	if err != nil {
+		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
+	}
+	if h.app != nil {
+		_ = h.app.GroupRemoveMember(ctx, GroupName, s.UID())
+	}
+	_ = s.Remove(SessionGroupID)
+	return &JoinResponse{Code: 200, Result: "success"}, nil
+}
+EOF
+
+  cat >"$SVC_DIR/${NAME}_handler_test.go" <<EOF
+package $PKG
+
+import (
+	"testing"
+
+	"github.com/JINLINBI/pitaya-server/internal/services/handlertest"
+)
+
+func Test${PASCAL}HandlerJoinRequiresBind(t *testing.T) {
+	h := New(Deps{})
+	resp, err := h.Join(handlertest.Unbound())
+	if err != nil || resp == nil || resp.Code != 401 {
+		t.Fatalf("unbound join: resp=%+v err=%v", resp, err)
+	}
+}
+
+func TestExtractServerID(t *testing.T) {
+	if got := ExtractServerID([]byte(\`{"serverId":"arena-1"}\`)); got != "arena-1" {
+		t.Fatalf("ExtractServerID=%q", got)
+	}
+}
+EOF
+
+  echo "已生成:"
+  echo "  $SVC_DIR/"
+}
+
 run_wire() {
   local mode="$1"
   if [[ ! -f "$WIRE_PY" ]]; then
     echo "错误: 缺少 $WIRE_PY" >&2
     exit 1
   fi
-  python3 "$WIRE_PY" "$mode" --root "$ROOT" --name "$NAME" --pkg "$PKG" --pascal "$PASCAL" --backend-type "$BACKEND_TYPE"
+  python3 "$WIRE_PY" "$mode" --root "$ROOT" --name "$NAME" --pkg "$PKG" --pascal "$PASCAL" --backend-type "$BACKEND_TYPE" --kind "$KIND"
 }
 
 if [[ "$WIRE_ONLY" -eq 1 ]]; then
-  if [[ ! -d "$DOMAIN_DIR" || ! -d "$SVC_DIR" ]]; then
+  if [[ "$KIND" == "group" ]]; then
+    if [[ ! -d "$SVC_DIR" ]]; then
+      echo "错误: --wire-only --kind group 需要已存在 $SVC_DIR" >&2
+      exit 1
+    fi
+  elif [[ ! -d "$DOMAIN_DIR" || ! -d "$SVC_DIR" ]]; then
     echo "错误: --wire-only 需要已存在 $DOMAIN_DIR 与 $SVC_DIR" >&2
     exit 1
   fi
 else
-  generate_stubs
+  if [[ "$KIND" == "group" ]]; then
+    generate_group_stubs
+  else
+    generate_stubs
+  fi
 fi
 
 if [[ "$NO_WIRE" -eq 1 ]]; then

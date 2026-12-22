@@ -39,6 +39,20 @@ type Platform struct {
 	cfgSync       *cfgmgr.ClusterSync
 }
 
+// Close 释放集群配置同步（NATS / etcd 快照客户端与 watch）。
+func (p *Platform) Close() {
+	if p == nil {
+		return
+	}
+	if p.Cfg != nil {
+		p.Cfg.StopWatch()
+	}
+	if p.cfgSync != nil {
+		_ = p.cfgSync.Close()
+		p.cfgSync = nil
+	}
+}
+
 // Init 按进程类型初始化平台组件。
 func Init(serverType string, cluster bool) (*Platform, error) {
 	settings := env.Load()

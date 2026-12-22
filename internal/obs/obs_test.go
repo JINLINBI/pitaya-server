@@ -12,8 +12,13 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/topfreegames/pitaya/v3/pkg/cluster"
+	"github.com/topfreegames/pitaya/v3/pkg/conn/message"
 	"github.com/topfreegames/pitaya/v3/pkg/constants"
 	pcontext "github.com/topfreegames/pitaya/v3/pkg/context"
+	piterr "github.com/topfreegames/pitaya/v3/pkg/errors"
+	"github.com/topfreegames/pitaya/v3/pkg/protos"
+	"github.com/topfreegames/pitaya/v3/pkg/route"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
@@ -124,6 +129,55 @@ func TestObserveUsesPropagatedRequestID(t *testing.T) {
 	if line["request_id"] != "req-abc" {
 		t.Fatalf("want propagated request_id, got %v", line)
 	}
+}
+
+func TestRPCTransportErrorIncrementsCounter(t *testing.T) {
+	before := testutil.ToFloat64(rpcErrors)
+	inner := &stubRPC{err: errors.New("nats: timeout")}
+	cli := WrapRPCClient(inner)
+	_, err := cli.Call(context.Background(), 0, nil, nil, nil, nil)
+	if err == nil {
+		t.Fatal("want call error")
+	}
+	if got := testutil.ToFloat64(rpcErrors) - before; got != 1 {
+		t.Fatalf("transport rpc error delta %v", got)
+	}
+
+	before = testutil.ToFloat64(rpcErrors)
+	inner.err = &piterr.Error{Code: "CN-MAILBOX", Message: "mailbox unavailable"}
+	_, err = cli.Call(context.Background(), 0, nil, nil, nil, nil)
+	if err == nil {
+		t.Fatal("want backend error")
+	}
+	if got := testutil.ToFloat64(rpcErrors) - before; got != 0 {
+		t.Fatalf("backend handler error should not double-count on frontend, delta %v", got)
+	}
+
+	before = testutil.ToFloat64(rpcErrors)
+	inner.err = &piterr.Error{Code: "PIT-408", Message: "rpc client: request timeout"}
+	_, err = cli.Call(context.Background(), 0, nil, nil, nil, nil)
+	if err == nil {
+		t.Fatal("want timeout")
+	}
+	if got := testutil.ToFloat64(rpcErrors) - before; got != 1 {
+		t.Fatalf("rpc timeout delta %v", got)
+	}
+}
+
+type stubRPC struct {
+	err error
+}
+
+func (s *stubRPC) Send(string, []byte) error                            { return nil }
+func (s *stubRPC) SendPush(string, *cluster.Server, *protos.Push) error { return nil }
+func (s *stubRPC) SendKick(string, string, *protos.KickMsg) error       { return nil }
+func (s *stubRPC) BroadcastSessionBind(string) error                    { return nil }
+func (s *stubRPC) Init() error                                          { return nil }
+func (s *stubRPC) AfterInit()                                           {}
+func (s *stubRPC) BeforeShutdown()                                      {}
+func (s *stubRPC) Shutdown() error                                      { return nil }
+func (s *stubRPC) Call(context.Context, protos.RPCType, *route.Route, session.Session, *message.Message, *cluster.Server) (*protos.Response, error) {
+	return nil, s.err
 }
 
 func TestMetricsHandlerExposesCounters(t *testing.T) {

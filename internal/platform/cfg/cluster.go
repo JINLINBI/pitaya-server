@@ -23,11 +23,15 @@ type Notifier interface {
 	Publish(ctx context.Context, snap Snapshot) error
 }
 
+const catchUpInterval = 15 * time.Second
+
 // ClusterSync 集群订阅句柄。
 type ClusterSync struct {
-	nc    *nats.Conn
-	sub   *nats.Subscription
-	store *EtcdStore
+	nc          *nats.Conn
+	sub         *nats.Subscription
+	store       *EtcdStore
+	watchCancel context.CancelFunc
+	watchWG     sync.WaitGroup
 }
 
 // ResolveOrigin 集群通知里的来源标识（稳定 ID 优先）。
@@ -97,14 +101,71 @@ func StartClusterSync(m *Manager, natsURL, origin string, etcdEndpoints []string
 		_ = cs.Close()
 		return nil, err
 	}
+	if err := m.SeedIfEmpty(context.Background()); err != nil {
+		m.SetNotifier(nil)
+		m.SetStore(nil)
+		_ = cs.Close()
+		return nil, err
+	}
+	if err := cs.startRuntimeCatchUp(m); err != nil {
+		m.SetNotifier(nil)
+		m.SetStore(nil)
+		_ = cs.Close()
+		return nil, err
+	}
 	log.Printf("cfg cluster sync enabled subject=%s origin=%s store=%s", ClusterSubject, origin, EtcdSnapshotKey)
 	return cs, nil
+}
+
+func (cs *ClusterSync) startRuntimeCatchUp(m *Manager) error {
+	if cs == nil || m == nil || cs.store == nil {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cs.watchCancel = cancel
+	watchCh, err := cs.store.Watch(ctx)
+	if err != nil {
+		cancel()
+		cs.watchCancel = nil
+		return fmt.Errorf("cfg cluster watch: %w", err)
+	}
+	cs.watchWG.Add(1)
+	go func() {
+		defer cs.watchWG.Done()
+		ticker := time.NewTicker(catchUpInterval)
+		defer ticker.Stop()
+		runCatchUp := func(reason string) {
+			if err := m.CatchUp(context.Background()); err != nil {
+				log.Printf("cfg runtime catch-up (%s) failed (keeping previous): %v", reason, err)
+			}
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case _, ok := <-watchCh:
+				if !ok {
+					runCatchUp("watch-closed")
+					return
+				}
+				runCatchUp("etcd-watch")
+			case <-ticker.C:
+				runCatchUp("periodic")
+			}
+		}
+	}()
+	return nil
 }
 
 // Close 取消订阅并关闭本组件的 NATS 连接。
 func (cs *ClusterSync) Close() error {
 	if cs == nil {
 		return nil
+	}
+	if cs.watchCancel != nil {
+		cs.watchCancel()
+		cs.watchCancel = nil
+		cs.watchWG.Wait()
 	}
 	if cs.sub != nil {
 		_ = cs.sub.Unsubscribe()

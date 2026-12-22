@@ -316,7 +316,31 @@ func TestAdminRoutesHiddenWithoutToken(t *testing.T) {
 	}
 }
 
-func TestMetricsMounted(t *testing.T) {
+func TestMetricsRequiresAdminToken(t *testing.T) {
+	s := New()
+	s.SetReady(true)
+	s.SetAdmin(AdminHooks{AdminToken: "secret-token"})
+	s.SetMetrics(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "pitaya_bind_total 1\n")
+	}))
+	h := s.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("metrics without token: %d", rec.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("X-Admin-Token", "secret-token")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "pitaya_bind_total") {
+		t.Fatalf("metrics: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMetricsHiddenWithoutAdminToken(t *testing.T) {
 	s := New()
 	s.SetReady(true)
 	s.SetMetrics(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -324,7 +348,29 @@ func TestMetricsMounted(t *testing.T) {
 	}))
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "pitaya_bind_total") {
-		t.Fatalf("metrics: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "ok" {
+		t.Fatalf("metrics should fall through to liveness without token, got %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestClusterProbesReuseAndClose(t *testing.T) {
+	p := OpenClusterProbes([]string{"127.0.0.1:1"}, "nats://127.0.0.1:1")
+	checks := p.Checks(false, nil)
+	if len(checks) != 2 {
+		t.Fatalf("checks=%d", len(checks))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	if err := p.PingEtcd(ctx); err == nil {
+		t.Fatal("etcd should fail on closed port")
+	}
+	if err := p.PingNATS(ctx); err == nil {
+		t.Fatal("nats should fail on closed port")
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if err := p.PingEtcd(context.Background()); err == nil {
+		t.Fatal("closed probes should fail")
 	}
 }

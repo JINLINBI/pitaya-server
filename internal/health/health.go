@@ -75,10 +75,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/healthz", s.handleLive)
 	mux.HandleFunc("/", s.handleLive)
 	mux.HandleFunc("/readyz", s.handleReady)
-	if s.metrics != nil {
-		mux.Handle("/metrics", s.metrics)
-	}
 	token := strings.TrimSpace(s.admin.AdminToken)
+	if s.metrics != nil && token != "" {
+		mux.Handle("/metrics", s.adminOnly(s.metrics))
+	}
 	if token != "" && s.admin.OnCfgReload != nil {
 		mux.HandleFunc("/admin/cfg/reload", s.handleCfgReload)
 	}
@@ -208,6 +208,15 @@ func (s *Server) handleSessionDump(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (s *Server) adminOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.authorizeAdmin(w, r) {
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) authorizeAdmin(w http.ResponseWriter, r *http.Request) bool {
