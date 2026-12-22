@@ -34,6 +34,12 @@ func (g *GlobalConfig) Validate() error {
 	if g.MaxChatMessageLen <= 0 {
 		return fmt.Errorf("max_chat_message_len must be > 0")
 	}
+	if g.MaxInstanceMembers <= 0 {
+		return fmt.Errorf("max_instance_members must be > 0")
+	}
+	if g.MaxRoomsPerProcess <= 0 {
+		return fmt.Errorf("max_rooms_per_process must be > 0")
+	}
 	return nil
 }
 
@@ -52,6 +58,8 @@ func (g *GlobalConfig) Summary() map[string]int32 {
 		"default_list_limit":    g.DefaultListLimit,
 		"max_lobby_members":     g.MaxLobbyMembers,
 		"max_chat_message_len":  g.MaxChatMessageLen,
+		"max_instance_members":  g.MaxInstanceMembers,
+		"max_rooms_per_process": g.MaxRoomsPerProcess,
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -22,15 +23,18 @@ type Check struct {
 // AdminHooks 可选管理端点（需 ADMIN_TOKEN）。
 type AdminHooks struct {
 	AdminToken  string
-	OnCfgReload func() (summary map[string]int32, err error)
+	OnCfgReload func() (hash string, summary map[string]int32, err error)
+	OnCfgRead   func() (hash string, summary map[string]int32, err error)
 }
 
 // Server 提供 K8s / BTA 健康检查 HTTP。
 type Server struct {
-	ready   atomic.Bool
-	admin   AdminHooks
-	checks  []Check
-	metrics http.Handler
+	ready       atomic.Bool
+	admin       AdminHooks
+	checks      []Check
+	metrics     http.Handler
+	dumpMu      sync.RWMutex
+	sessionDump func() (any, error)
 }
 
 // New 创建健康检查服务；初始未就绪。
@@ -58,6 +62,13 @@ func (s *Server) SetReady(v bool) {
 	s.ready.Store(v)
 }
 
+// SetSessionDump 设置会话 dump 回调；须在请求到达前配置，可在 Listen 之后调用。
+func (s *Server) SetSessionDump(fn func() (any, error)) {
+	s.dumpMu.Lock()
+	defer s.dumpMu.Unlock()
+	s.sessionDump = fn
+}
+
 // Handler 构建 HTTP 路由（单测用 httptest）。
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -71,7 +82,11 @@ func (s *Server) Handler() http.Handler {
 	if token != "" && s.admin.OnCfgReload != nil {
 		mux.HandleFunc("/admin/cfg/reload", s.handleCfgReload)
 	}
+	if token != "" && s.admin.OnCfgRead != nil {
+		mux.HandleFunc("/admin/cfg", s.handleCfgRead)
+	}
 	if token != "" {
+		mux.HandleFunc("/admin/sessions", s.handleSessionDump)
 		s.mountPprof(mux, token)
 	}
 	return mux
@@ -126,16 +141,10 @@ func (s *Server) handleCfgReload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !s.ready.Load() {
-		http.Error(w, "not ready", http.StatusServiceUnavailable)
+	if !s.authorizeAdmin(w, r) {
 		return
 	}
-	token := strings.TrimSpace(s.admin.AdminToken)
-	if strings.TrimSpace(r.Header.Get("X-Admin-Token")) != token {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	summary, err := s.admin.OnCfgReload()
+	hash, summary, err := s.admin.OnCfgReload()
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -146,8 +155,72 @@ func (s *Server) handleCfgReload(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"status":  "reloaded",
+		"hash":    hash,
 		"summary": summary,
 	})
+}
+
+func (s *Server) handleCfgRead(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.authorizeAdmin(w, r) {
+		return
+	}
+	hash, summary, err := s.admin.OnCfgRead()
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"hash":    hash,
+		"summary": summary,
+	})
+}
+
+func (s *Server) handleSessionDump(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.authorizeAdmin(w, r) {
+		return
+	}
+	s.dumpMu.RLock()
+	fn := s.sessionDump
+	s.dumpMu.RUnlock()
+	if fn == nil {
+		http.Error(w, "sessions unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	payload, err := fn()
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (s *Server) authorizeAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if !s.ready.Load() {
+		http.Error(w, "not ready", http.StatusServiceUnavailable)
+		return false
+	}
+	token := strings.TrimSpace(s.admin.AdminToken)
+	if strings.TrimSpace(r.Header.Get("X-Admin-Token")) != token {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	}
+	return true
 }
 
 func (s *Server) mountPprof(mux *http.ServeMux, token string) {

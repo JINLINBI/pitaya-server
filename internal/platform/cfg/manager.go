@@ -23,6 +23,7 @@ type Manager struct {
 	hash     string
 	origin   string
 	notifier Notifier
+	store    SnapshotStore
 
 	watchOnce sync.Once
 	watchStop atomic.Pointer[context.CancelFunc]
@@ -68,6 +69,13 @@ func (m *Manager) SetNotifier(n Notifier) {
 	m.notifier = n
 }
 
+// SetStore 在本地 Reload 成功后写入集群快照；nil 表示单体 / 不持久化。
+func (m *Manager) SetStore(s SnapshotStore) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.store = s
+}
+
 // Summary 当前 Tables 摘要（无表时 nil）；含全局限额与 item_count。
 func (m *Manager) Summary() map[string]int32 {
 	t := m.Get()
@@ -109,10 +117,23 @@ func (m *Manager) reload(ctx context.Context, mode notifyMode) error {
 	hash := hashFiles(files)
 	m.mu.Lock()
 	prev := m.hash
+	store := m.store
+	origin := m.origin
+	m.mu.Unlock()
+
+	skipNotify := mode == notifyIfChanged && prev == hash
+	if store != nil && !skipNotify {
+		snap := snapshotFromFiles(origin, files)
+		if err := store.Put(ctx, snap); err != nil {
+			log.Printf("cfg cluster persist failed (keeping previous): %v", err)
+			return fmt.Errorf("cfg cluster persist: %w", err)
+		}
+	}
+
+	m.mu.Lock()
 	m.val.Store(tables)
 	m.hash = hash
 	notifier := m.notifier
-	origin := m.origin
 	m.mu.Unlock()
 
 	g := tables.TbGlobalConfig
@@ -126,7 +147,7 @@ func (m *Manager) reload(ctx context.Context, mode notifyMode) error {
 	if notifier == nil {
 		return nil
 	}
-	if mode == notifyIfChanged && prev == hash {
+	if skipNotify {
 		return nil
 	}
 	snap := snapshotFromFiles(origin, files)
@@ -137,7 +158,30 @@ func (m *Manager) reload(ctx context.Context, mode notifyMode) error {
 	return nil
 }
 
-// ApplyRemote 应用集群 peer 发来的快照。校验失败保留旧表；不向外再广播。
+// CatchUp 从集群存储拉取当前快照并应用。存储为空则保留本机磁盘表；
+// 拉取或校验失败返回 error（fail-closed）。不写回存储、不向外广播。
+func (m *Manager) CatchUp(ctx context.Context) error {
+	m.mu.Lock()
+	store := m.store
+	m.mu.Unlock()
+	if store == nil {
+		return nil
+	}
+	snap, found, err := store.Get(ctx)
+	if err != nil {
+		return fmt.Errorf("cfg catch-up: %w", err)
+	}
+	if !found {
+		log.Printf("cfg catch-up: no cluster snapshot, keeping local tables hash=%s", shortHash(m.Hash()))
+		return nil
+	}
+	if err := m.ApplyRemote(snap); err != nil {
+		return fmt.Errorf("cfg catch-up: %w", err)
+	}
+	return nil
+}
+
+// ApplyRemote 应用集群 peer 发来的快照。校验失败保留旧表；不向外再广播、不写回存储。
 func (m *Manager) ApplyRemote(snap Snapshot) error {
 	files, err := filesFromSnapshot(snap)
 	if err != nil {

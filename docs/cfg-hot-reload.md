@@ -14,7 +14,9 @@ Luban JSON 落在 `data/cfg`（`LUBAN_DATA_DIR`），运行时由 `internal/plat
 | `max_mailbox_messages` | 每玩家邮件条数上限 |
 | `default_list_limit` | friends / mailbox 列表默认 limit |
 | `max_lobby_members` | `room` 大厅人数上限 |
-| `max_chat_message_len` | 大厅聊天内容长度 |
+| `max_chat_message_len` | 大厅 / 实例房聊天内容长度 |
+| `max_instance_members` | 实例房人数上限（默认 8） |
+| `max_rooms_per_process` | 单进程实例房数量上限（默认 64） |
 
 ### `tbitem`（多行 `TbItem`）
 
@@ -24,7 +26,7 @@ Luban JSON 落在 `data/cfg`（`LUBAN_DATA_DIR`），运行时由 `internal/plat
 | `name` | 展示名 |
 | `max_stack` | `inventory` 发放时堆叠上限 |
 
-加载时各表 `Validate()`：**任一字段非法或整表为空则拒绝**；`Manager.Reload` 失败时**保留旧表**（fail-closed）。`summary` 含 `item_count` 便于核对目录行数。
+加载时各表 `Validate()`：**任一字段非法或整表为空则拒绝**；`Manager.Reload` 失败时**保留旧表**（fail-closed）。`summary` 含 `item_count` 与实例房上限，便于核对目录行数。
 
 扩表：改 `data/cfg/*.json` + `gen/cfg`（有 Luban 时跑 `scripts/gen_luban.sh`），并补校验与域读取。
 
@@ -35,10 +37,15 @@ export ADMIN_TOKEN=dev-admin
 # 改 data/cfg/tbglobalconfig.json 后：
 curl -sS -X POST "http://127.0.0.1:8008/admin/cfg/reload" \
   -H "X-Admin-Token: $ADMIN_TOKEN"
-# → {"status":"reloaded","summary":{"max_friends":50,...}}
+# → {"status":"reloaded","hash":"...","summary":{"max_friends":50,...}}
+
+# 只读当前哈希与摘要（核对各节点是否同一份）：
+curl -sS "http://127.0.0.1:8008/admin/cfg" \
+  -H "X-Admin-Token: $ADMIN_TOKEN"
+# → {"hash":"...","summary":{"max_friends":50,...}}
 ```
 
-未设 `ADMIN_TOKEN` 时不暴露该路由。坏 JSON / 校验失败返回 500，进程继续用上一份配置。单体不连 NATS，行为与从前相同。
+未设 `ADMIN_TOKEN` 时不暴露上述路由。reload 仍只接受 POST，鉴权与从前相同（`X-Admin-Token`）。坏 JSON / 校验失败返回 500，进程继续用上一份配置。单体不连 NATS / etcd 快照，行为与从前相同。
 
 ## 可选文件监听
 
@@ -48,29 +55,34 @@ curl -sS -X POST "http://127.0.0.1:8008/admin/cfg/reload" \
 
 每个进程各自持有内存表。compose / 镜像默认把 `data/cfg` 打进各容器，**没有**共享配置卷，所以只通知「请再读本地盘」不够：peer 必须拿到**同一份已校验快照**。
 
-集群进程启动时（`connector` / `room` / `account`）会连 `PITAYA_NATS_URL`，订阅 `pitaya.cfg.snapshot`。任一节点在 **admin reload 或 CFG_WATCH** 本地加载成功后：
+集群进程启动时（`connector` / `room` / `account`）会：
 
-1. 本机原子切换到新表（坏数据到不了这一步）。
-2. 把当前目录下 `*.json` 与内容哈希发到 NATS。
-3. 其他节点校验哈希与表；通过则切换内存表，并写回本机 `LUBAN_DATA_DIR`（便于该进程随后重启仍读到同一份）。校验失败 **fail-closed**：保留旧表，不写盘。
-4. 应用远端快照时**不再向外广播**；本机 watch 若因写盘再次 Reload，哈希未变则不再发通知，避免回环。
+1. 连 `PITAYA_NATS_URL`，订阅 `pitaya.cfg.snapshot`。
+2. 连 `PITAYA_ETCD_ENDPOINTS`，读取 `pitaya/cfg/snapshot`。若已有快照则校验后应用到内存（并写回本机 `LUBAN_DATA_DIR`）；校验或拉取失败 **fail-closed**，进程启动失败，避免后加入节点停在镜像内旧表。etcd 尚无快照时保留本机磁盘表。
+3. 应用远端 / 拉取到的快照时**不再向外广播**，也**不写回 etcd**。
+
+任一节点在 **admin reload 或 CFG_WATCH** 本地加载成功后：
+
+1. 校验通过后把当前目录下 `*.json` 与内容哈希写入 etcd（持久化失败则**不切换**本机表）。
+2. 本机原子切换到新表。
+3. 把同一份快照发到 NATS。
+4. 其他节点校验哈希与表；通过则切换内存表，并写回本机磁盘。校验失败 **fail-closed**：保留旧表，不写盘。
+5. 本机 watch 若因写盘再次 Reload，哈希未变则不再持久化、不再发通知，避免回环。
 
 因此热更步骤收成：
 
 1. 把新 JSON 放到**任意一台**的 `LUBAN_DATA_DIR`（或只改那一台的文件）。
 2. 对该节点 `POST /admin/cfg/reload`，或依赖该节点的 `CFG_WATCH=1`。
-3. 用各节点响应 / 日志里的限额与哈希核对；也可用 friends/mailbox 限额或大厅人数做 smoke。
+3. 用各节点 `GET /admin/cfg` 的 `hash` / `summary` 核对；也可用 friends/mailbox 限额或大厅人数做 smoke。
 
-仍可逐节点 reload，但不再是集群一致性的前提。广播失败时本机表已经生效，admin 返回错误，可对同一节点再 POST 一次（未改文件也会重发快照）。
+仍可逐节点 reload，但集群一致性靠「etcd 当前快照 + NATS 广播」。广播失败时本机表已经生效且 etcd 已写入，admin 返回错误，可对同一节点再 POST 一次（未改文件也会重发快照）。后加入或重启的节点启动时从 etcd 拉取，不再依赖自己镜像里的旧 `data/cfg`。
 
-尚未做：etcd 持久化快照（后加入或广播窗口内宕机的节点仍读自己磁盘；重启前若已成功应用过，磁盘已写回）。需要时再加，保持本层「本地原子 Reload」契约不变。
-
-单体 / standalone **不**订阅、不广播。
+单体 / standalone **不**订阅、不广播、不读写 etcd 快照。
 
 ## 域如何读 cfg
 
 对照 `account.NewService(..., cfg.Get)`：构造注入 `func() *gencfg.Tables`，用例内每次调用取快照。`friends` / `mailbox` / `room` / `inventory`（读 `TbItem`）同模式。domain **不** import Pitaya，也**不**直接读环境变量。
 
-单测：给 `atomic.Pointer[Tables]` 换指针即可模拟热更（见 `cfg_limits_test.go`、`inventory` 的 `TestGrantRespectsReloadMaxStack`）。集群通知的单元证明见 `internal/platform/cfg` 的 `TestClusterNotifyAppliesSameSnapshot`（内存总线，不依赖真 NATS）。
+单测：给 `atomic.Pointer[Tables]` 换指针即可模拟热更（见 `cfg_limits_test.go`、`inventory` 的 `TestGrantRespectsReloadMaxStack`）。集群通知的单元证明见 `internal/platform/cfg` 的 `TestClusterNotifyAppliesSameSnapshot`；后加入节点拉取见 `TestCatchUpAppliesStoredSnapshot`（内存存储，不依赖真 NATS / etcd）。
 
 业务 smoke（单体，已 bind，非 `PITAYA_ENV=production`）：`inventory.grant` → `inventory.list` → `inventory.consume`；热更抬高 `max_stack` 后可再 grant。生产环境客户端 `grant` 返回 403，正式奖励应服务端调 `domain/inventory.Grant`。

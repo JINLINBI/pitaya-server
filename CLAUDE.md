@@ -57,10 +57,10 @@ internal/services/friends     friends.request / accept / list / remove
 internal/services/inventory   inventory.grant（非 production）/ list / consume
 internal/services/connector   connector.bind（JWT）；ALLOW_DEMO_LOGIN 时 connector.login
 internal/services/room        大厅聊天
-internal/health               /healthz 存活、/readyz 就绪、/metrics；ADMIN_TOKEN 时 reload 与 pprof
+internal/health               /healthz 存活、/readyz 就绪、/metrics；ADMIN_TOKEN 时 cfg 读写、session dump 与 pprof
 internal/obs                  请求 JSON 日志与 bind/join/RPC error 计数
 gen/cfg + data/cfg            Luban 生成物与 JSON 数据（全局限额 + 道具目录）
-configs/pitaya.yaml           Pitaya 参考配置
+configs/pitaya.yaml           Pitaya 运行时默认（环境变量与 flags 可覆盖）
 docs/adding-a-service.md      新服务注册约定
 docs/db-load-layer.md         DB 打开 / 迁移 / 仓储边界
 docs/cfg-hot-reload.md        Luban 热更、校验、集群 NATS 广播快照
@@ -95,10 +95,11 @@ CLI / 容器参数（对齐 BTA workload）：
 - `PITAYA_ENV`（`development`\|`production`；生产拒绝 demo 登录）
 - `LUBAN_DATA_DIR`（默认 `data/cfg`）
 - `CFG_WATCH`（`1` 时 fsnotify 自动 Reload）
-- `ADMIN_TOKEN`（配置后启用热更 API 与 pprof；响应带 summary）
+- `ADMIN_TOKEN`（配置后启用热更 API、`GET /admin/cfg`、session dump 与 pprof；reload 响应带 hash 与 summary）
+- `PITAYA_CONFIG` / `--config`（Pitaya YAML；缺省 `configs/pitaya.yaml`）
 - `ALLOW_DEMO_LOGIN`（默认关）
 
-配置热更约定见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)（校验 fail-closed、集群 NATS 广播同一份快照）。
+配置热更约定见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)（校验 fail-closed、集群 etcd 持久化 + NATS 广播同一份快照）。
 
 集群启动时 `env.Validate` 会校验 etcd / nats / JWT，失败信息为多行列表。
 

@@ -28,6 +28,7 @@ make verify
 | `make verify-dual-room` | 双 room 叠加 compose + 跨 frontend 烟雾 |
 | `make verify-instance-room` | 实例房 sticky（双 room + 跨 frontend enter/say） |
 | `make test` | `go test ./...` |
+| `make obs-check` | 本机检查 `/readyz` 与 `/metrics`（compose 仍探 `/healthz`） |
 | `make clean` | down -v + 清理 bin |
 
 可选：复制 `.env.example` 为 `.env`，统一改 `AUTH_JWT_SECRET`（所有服务必须一致）。
@@ -60,10 +61,12 @@ go run ./cmd/client --addr 127.0.0.1:3250 --user alice
 ```bash
 curl -sS -X POST http://127.0.0.1:8008/admin/cfg/reload \
   -H "X-Admin-Token: $ADMIN_TOKEN"
-# 成功返回 summary；坏数据 fail-closed（保留旧表）
+# 成功返回 hash + summary；坏数据 fail-closed（保留旧表）
+curl -sS http://127.0.0.1:8008/admin/cfg \
+  -H "X-Admin-Token: $ADMIN_TOKEN"
 ```
 
-可选 `CFG_WATCH=1` 监听目录自动 Reload。集群下任一节点本地 reload 成功后会经 NATS 把同一份快照发给其他进程。详见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)。
+可选 `CFG_WATCH=1` 监听目录自动 Reload。集群下任一节点本地 reload 成功后会写入 etcd 并经 NATS 广播同一份快照；后加入节点启动时拉取当前快照。详见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)。
 
 表代码：`gen/cfg`；策划源与生成脚本见 `configs/luban`、`scripts/gen_luban.sh`（需 .NET + Luban）。
 
@@ -89,6 +92,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 | `--port` | TCP 监听（仅 frontend） |
 | `--node_id` | 节点编号（BTA） |
 | `--health_port` | 默认 `8008`，`/healthz`（存活）、`/readyz`（就绪）、`/metrics` |
+| `--config` | Pitaya YAML 路径（默认 `PITAYA_CONFIG` 或 `configs/pitaya.yaml`） |
 
 ## 环境变量
 
@@ -102,7 +106,8 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 | `DATABASE_DSN` / `DATABASE_DRIVER` | 默认 SQLite 文件 `pitaya.db`；生产可 postgres/mysql DSN |
 | `LUBAN_DATA_DIR` | Luban 导出 JSON 目录 |
 | `CFG_WATCH` | `1` 时监听配置目录 JSON 变更并自动 Reload |
-| `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload` 与 `/debug/pprof/`；生产缺省不设更安全 |
+| `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload`、`GET /admin/cfg`、`GET /admin/sessions` 与 `/debug/pprof/`；生产缺省不设更安全 |
+| `PITAYA_CONFIG` | Pitaya YAML 路径；文件内默认值可被 `PITAYA_ETCD_ENDPOINTS` / `PITAYA_NATS_URL` 与启动参数覆盖 |
 | `ALLOW_DEMO_LOGIN` | `1` 时允许无密码 `connector.login` |
 
 启动失败时 bootstrap 会打印多行 `invalid runtime config:` 说明缺哪项；server ID / Groups 误配也会在启动期 `log.Fatal`。

@@ -32,7 +32,9 @@ const goodCfg = `[
     "max_mailbox_messages": 100,
     "default_list_limit": 50,
     "max_lobby_members": 200,
-    "max_chat_message_len": 256
+    "max_chat_message_len": 256,
+    "max_instance_members": 8,
+    "max_rooms_per_process": 64
   }
 ]`
 
@@ -69,7 +71,9 @@ func TestManagerReloadChangesBehavior(t *testing.T) {
     "max_mailbox_messages": 3,
     "default_list_limit": 5,
     "max_lobby_members": 8,
-    "max_chat_message_len": 12
+    "max_chat_message_len": 12,
+    "max_instance_members": 4,
+    "max_rooms_per_process": 16
   }
 ]`
 	writeGlobal(t, dir, tight)
@@ -140,7 +144,9 @@ func TestManagerWatchReloads(t *testing.T) {
     "max_mailbox_messages": 100,
     "default_list_limit": 50,
     "max_lobby_members": 200,
-    "max_chat_message_len": 256
+    "max_chat_message_len": 256,
+    "max_instance_members": 8,
+    "max_rooms_per_process": 64
   }
 ]`
 	writeGlobal(t, dir, tight)

@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
@@ -22,10 +23,12 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/services/mailbox"
 	// scaffold:service-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/services/room"
+	"github.com/JINLINBI/pitaya-server/internal/sessiondump"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/acceptor"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
 	"github.com/topfreegames/pitaya/v3/pkg/config"
+	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
 func main() {
@@ -33,6 +36,7 @@ func main() {
 	port := flag.Int("port", 3250, "TCP acceptor port (frontend only)")
 	nodeID := flag.Int("node_id", 0, "node id；未设 PITAYA_SERVER_ID/SERIAL 时推导稳定 server.ID（{type}-{node_id}）")
 	healthPort := flag.Int("health_port", 8008, "HTTP health check port")
+	configPath := flag.String("config", "", "Pitaya YAML 配置路径（默认 PITAYA_CONFIG 或 configs/pitaya.yaml）")
 	flag.Parse()
 
 	mode := strings.ToLower(strings.TrimSpace(*svType))
@@ -49,11 +53,14 @@ func main() {
 	hs := health.New()
 	admin := health.AdminHooks{AdminToken: platform.Settings.AdminToken}
 	if platform.Cfg != nil {
-		admin.OnCfgReload = func() (map[string]int32, error) {
+		admin.OnCfgReload = func() (hash string, summary map[string]int32, err error) {
 			if err := platform.Cfg.Reload(context.Background()); err != nil {
-				return nil, err
+				return "", nil, err
 			}
-			return platform.Cfg.Summary(), nil
+			return platform.Cfg.Hash(), platform.Cfg.Summary(), nil
+		}
+		admin.OnCfgRead = func() (hash string, summary map[string]int32, err error) {
+			return platform.Cfg.Hash(), platform.Cfg.Summary(), nil
 		}
 	}
 	hs.SetAdmin(admin)
@@ -67,15 +74,26 @@ func main() {
 		}
 	}()
 
+	cfgPath := serverwire.ResolvePitayaConfigPath(*configPath)
+	pitayaCfg, err := serverwire.LoadPitayaConfig(cfgPath)
+	if err != nil {
+		log.Fatalf("pitaya config: %v", err)
+	}
+	if _, statErr := os.Stat(cfgPath); statErr == nil {
+		log.Printf("pitaya config loaded from %s", cfgPath)
+	} else {
+		log.Printf("pitaya config %s not found, using built-in defaults", cfgPath)
+	}
+
 	switch mode {
 	case "monolith", "standalone":
-		runMonolith(*port, *nodeID, hs, platform)
+		runMonolith(*port, *nodeID, hs, platform, pitayaCfg)
 	case "connector":
-		runClusterFrontend(*port, *nodeID, hs, platform)
+		runClusterFrontend(*port, *nodeID, hs, platform, pitayaCfg)
 	case "room":
-		runClusterBackend("room", *nodeID, hs, platform, false)
+		runClusterBackend("room", *nodeID, hs, platform, pitayaCfg, false)
 	case "account":
-		runClusterBackend("account", *nodeID, hs, platform, true)
+		runClusterBackend("account", *nodeID, hs, platform, pitayaCfg, true)
 	default:
 		log.Fatalf("unknown --type %q (want connector|room|account|monolith)", *svType)
 	}
@@ -107,6 +125,15 @@ func inventoryDeps(p *bootstrap.Platform) inventory.Deps {
 
 // scaffold:deps:end
 
+func attachSessionDump(hs *health.Server, pool session.SessionPool) {
+	if hs == nil {
+		return
+	}
+	hs.SetSessionDump(func() (any, error) {
+		return sessiondump.FromPool(pool), nil
+	})
+}
+
 func attachGroups(builder *pitaya.Builder, cluster bool, cfg *config.PitayaConfig) {
 	gs, err := serverwire.NewGroupService(cluster, cfg)
 	if err != nil {
@@ -127,8 +154,7 @@ func applyServerIdentity(builder *pitaya.Builder, svType string, nodeID int) str
 	return builder.Server.ID
 }
 
-func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platform) {
-	cfg := config.NewDefaultPitayaConfig()
+func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platform, cfg *config.PitayaConfig) {
 	builder := pitaya.NewDefaultBuilder(true, "connector", pitaya.Standalone, map[string]string{}, *cfg)
 	builder.AddAcceptor(acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port)))
 	attachGroups(builder, false, cfg)
@@ -139,6 +165,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	room.AttachFrontendLeaveHook(builder.SessionPool, &app)
 	app = builder.Build()
 	defer app.Shutdown()
+	attachSessionDump(hs, builder.SessionPool)
 
 	registerFrontend(app, platform)
 	registerAccount(app, platform)
@@ -154,8 +181,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	app.Start()
 }
 
-func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap.Platform) {
-	cfg := config.NewDefaultPitayaConfig()
+func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap.Platform, cfg *config.PitayaConfig) {
 	serverwire.ApplyClusterEnv(cfg)
 
 	builder := pitaya.NewDefaultBuilder(true, "connector", pitaya.Cluster, map[string]string{}, *cfg)
@@ -169,6 +195,7 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	room.AttachFrontendLeaveHook(builder.SessionPool, &app)
 	app = builder.Build()
 	defer app.Shutdown()
+	attachSessionDump(hs, builder.SessionPool)
 
 	registerFrontend(app, platform)
 	// 实例房：请求体带 serverId 时粘到指定 room 副本；lobby 仍随机。
@@ -182,8 +209,7 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	app.Start()
 }
 
-func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *bootstrap.Platform, withAccount bool) {
-	cfg := config.NewDefaultPitayaConfig()
+func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *bootstrap.Platform, cfg *config.PitayaConfig, withAccount bool) {
 	serverwire.ApplyClusterEnv(cfg)
 
 	builder := pitaya.NewDefaultBuilder(false, svType, pitaya.Cluster, map[string]string{}, *cfg)
@@ -192,6 +218,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 	obs.Attach(builder, sid)
 	app := builder.Build()
 	defer app.Shutdown()
+	attachSessionDump(hs, builder.SessionPool)
 
 	if withAccount {
 		// 仅 Register handler：客户端经 connector 用三元组路由转发（account.account.*）。

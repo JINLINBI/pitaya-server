@@ -163,6 +163,116 @@ func names(checks []Check) []string {
 	return out
 }
 
+func TestAdminCfgReadAndReloadAuth(t *testing.T) {
+	s := New()
+	s.SetReady(true)
+	s.SetAdmin(AdminHooks{
+		AdminToken: "secret-token",
+		OnCfgReload: func() (string, map[string]int32, error) {
+			return "hash-reload", map[string]int32{"max_friends": 7}, nil
+		},
+		OnCfgRead: func() (string, map[string]int32, error) {
+			return "hash-now", map[string]int32{"max_friends": 50, "item_count": 2}, nil
+		},
+	})
+	h := s.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/cfg", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("cfg read without token: %d", rec.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/admin/cfg", nil)
+	req.Header.Set("X-Admin-Token", "secret-token")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("cfg read: %d %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["hash"] != "hash-now" {
+		t.Fatalf("cfg read body: %v", body)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/admin/cfg/reload", nil)
+	req.Header.Set("X-Admin-Token", "secret-token")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reload: %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["status"] != "reloaded" || body["hash"] != "hash-reload" {
+		t.Fatalf("reload body: %v", body)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/admin/cfg/reload", nil)
+	req.Header.Set("X-Admin-Token", "secret-token")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("reload GET should stay 405, got %d", rec.Code)
+	}
+}
+
+func TestAdminSessionDumpAuthAndRedactedPayload(t *testing.T) {
+	s := New()
+	s.SetReady(true)
+	s.SetAdmin(AdminHooks{AdminToken: "secret-token"})
+	s.SetSessionDump(func() (any, error) {
+		return map[string]any{
+			"count": 1,
+			"sessions": []map[string]any{{
+				"id":   1,
+				"uid":  "p1",
+				"data": map[string]any{"username": "alice", "jwt_token": "[redacted]"},
+			}},
+		}, nil
+	})
+	h := s.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/sessions", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("dump without token: %d", rec.Code)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/admin/sessions", nil)
+	req.Header.Set("X-Admin-Token", "secret-token")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dump: %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "super-secret") {
+		t.Fatal("session dump leaked secret")
+	}
+	if !strings.Contains(rec.Body.String(), "[redacted]") {
+		t.Fatalf("dump body: %s", rec.Body.String())
+	}
+}
+
+func TestAdminRoutesHiddenWithoutToken(t *testing.T) {
+	s := New()
+	s.SetReady(true)
+	s.SetAdmin(AdminHooks{
+		OnCfgRead: func() (string, map[string]int32, error) {
+			return "h", nil, nil
+		},
+	})
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/cfg", nil))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "ok" {
+		t.Fatalf("admin cfg should fall through to liveness without token, got %d %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestMetricsMounted(t *testing.T) {
 	s := New()
 	s.SetReady(true)

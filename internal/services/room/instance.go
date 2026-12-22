@@ -11,9 +11,23 @@ import (
 )
 
 const (
-	maxInstanceMembers = 8
-	maxRoomsPerProcess = 64
+	defaultMaxInstanceMembers = 8
+	defaultMaxRoomsPerProcess = 64
 )
+
+func (r *Room) maxInstanceMembers() int {
+	if g := r.global(); g != nil && g.MaxInstanceMembers > 0 {
+		return int(g.MaxInstanceMembers)
+	}
+	return defaultMaxInstanceMembers
+}
+
+func (r *Room) maxRoomsPerProcess() int {
+	if g := r.global(); g != nil && g.MaxRoomsPerProcess > 0 {
+		return int(g.MaxRoomsPerProcess)
+	}
+	return defaultMaxRoomsPerProcess
+}
 
 // CreateReq 创建实例房（可空）。
 type CreateReq struct{}
@@ -111,7 +125,7 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 		return &CreateResponse{Code: 409, Result: "already in a room"}, nil
 	}
 
-	if r.owned.len() >= maxRoomsPerProcess {
+	if r.owned.len() >= r.maxRoomsPerProcess() {
 		r.reclaimEmptyOwned(ctx)
 	}
 
@@ -121,7 +135,7 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	if err := r.app.GroupCreate(ctx, group); err != nil {
 		return nil, err
 	}
-	if !r.owned.tryPut(roomID, maxRoomsPerProcess) {
+	if !r.owned.tryPut(roomID, r.maxRoomsPerProcess()) {
 		_ = r.app.GroupDelete(ctx, group)
 		return &CreateResponse{Code: 503, Result: "room capacity reached"}, nil
 	}
@@ -195,7 +209,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 			break
 		}
 	}
-	if !already && len(members) >= maxInstanceMembers {
+	if !already && len(members) >= r.maxInstanceMembers() {
 		return &JoinResponse{Code: 403, Result: "room full"}, nil
 	}
 	if err := r.app.GroupAddMember(ctx, group, uid); err != nil {
