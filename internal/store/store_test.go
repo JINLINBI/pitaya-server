@@ -71,6 +71,34 @@ func TestOpenSQLiteFile(t *testing.T) {
 	}
 }
 
+func TestLegacyAutoMigrateSQLiteStillOpens(t *testing.T) {
+	path := t.TempDir() + "/legacy.db"
+	gdb, err := db.Open(db.Config{Driver: "sqlite", DSN: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(gdb, Models()...); err != nil {
+		t.Fatalf("legacy automigrate: %v", err)
+	}
+	if err := gdb.Exec(`INSERT INTO accounts (username, password_hash, status) VALUES ('carol', 'hash', 1)`).Error; err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sqlDB.Close()
+
+	s, err := Open(db.Config{Driver: "sqlite", DSN: path})
+	if err != nil {
+		t.Fatalf("open after legacy: %v", err)
+	}
+	got, err := s.Accounts.FindByUsername(context.Background(), "carol")
+	if err != nil || got == nil {
+		t.Fatalf("legacy row: %+v err=%v", got, err)
+	}
+}
+
 func TestModelsIncludesAccountMailboxFriends(t *testing.T) {
 	models := Models()
 	if len(models) < 3 {

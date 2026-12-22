@@ -1,4 +1,4 @@
-.PHONY: build test luban new-service test-new-service up down rebuild logs ps wait-healthy cluster-smoke dual-room-smoke instance-room-smoke obs-check verify verify-dual-room verify-instance-room clean
+.PHONY: build test luban new-service test-new-service up up-postgres up-mysql down rebuild logs ps wait-healthy cluster-smoke dual-room-smoke instance-room-smoke obs-check verify verify-dual-room verify-instance-room migrate-up migrate-down migrate-status sqlite-backup sqlite-restore clean
 
 build:
 	go build -o bin/server ./cmd/server
@@ -27,6 +27,14 @@ COMPOSE_DUAL := -f docker-compose.yml -f docker-compose.dual-room.yml
 
 up:
 	docker compose up -d --build
+
+# account 改连 Postgres；默认 make up 仍是 SQLite
+up-postgres:
+	docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
+
+# account 改连 MySQL；默认 make up 仍是 SQLite
+up-mysql:
+	docker compose -f docker-compose.yml -f docker-compose.mysql.yml up -d --build
 
 up-dual-room:
 	docker compose $(COMPOSE_DUAL) up -d --build
@@ -73,6 +81,25 @@ verify-dual-room: dual-room-smoke
 # 实例房：双 room + sticky serverId，跨 frontend enter/say
 verify-instance-room: instance-room-smoke
 
+migrate-up:
+	go run ./cmd/migrate up
+
+migrate-down:
+	go run ./cmd/migrate down
+
+migrate-status:
+	go run ./cmd/migrate status
+
+sqlite-backup:
+	chmod +x ./scripts/sqlite_backup.sh
+	./scripts/sqlite_backup.sh $(SRC) $(DST)
+
+sqlite-restore:
+	chmod +x ./scripts/sqlite_restore.sh
+	./scripts/sqlite_restore.sh $(SRC) $(DST)
+
 clean:
 	docker compose $(COMPOSE_DUAL) down -v --remove-orphans 2>/dev/null || docker compose down -v --remove-orphans
+	docker compose -f docker-compose.yml -f docker-compose.postgres.yml down -v --remove-orphans 2>/dev/null || true
+	docker compose -f docker-compose.yml -f docker-compose.mysql.yml down -v --remove-orphans 2>/dev/null || true
 	rm -f bin/server bin/client

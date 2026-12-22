@@ -84,6 +84,36 @@ func TestValidateProductionAllowsEmptyAdminToken(t *testing.T) {
 	}
 }
 
+func TestLoadRateLimitAndDrainDefaults(t *testing.T) {
+	t.Setenv("RATE_LIMIT_REGISTER", "")
+	t.Setenv("RATE_LIMIT_LOGIN", "")
+	t.Setenv("RATE_LIMIT_CHAT", "")
+	t.Setenv("RATE_LIMIT_WINDOW", "")
+	t.Setenv("RATE_LIMIT_DISABLED", "")
+	t.Setenv("DRAIN_TIMEOUT", "")
+	s := Load()
+	if s.RateLimitRegister != 10 || s.RateLimitLogin != 20 || s.RateLimitChat != 60 {
+		t.Fatalf("defaults: %+v", s)
+	}
+	if s.RateLimitWindow.String() != "1m0s" {
+		t.Fatalf("window=%s", s.RateLimitWindow)
+	}
+	if s.DrainTimeout.String() != "15s" {
+		t.Fatalf("drain=%s", s.DrainTimeout)
+	}
+
+	t.Setenv("RATE_LIMIT_REGISTER", "3")
+	t.Setenv("RATE_LIMIT_DISABLED", "1")
+	t.Setenv("DRAIN_TIMEOUT", "8s")
+	s = Load()
+	if !s.RateLimitDisabled || s.RateLimitRegister != 0 || s.RateLimitLogin != 0 {
+		t.Fatalf("disabled: %+v", s)
+	}
+	if s.DrainTimeout.String() != "8s" {
+		t.Fatalf("drain override=%s", s.DrainTimeout)
+	}
+}
+
 func TestValidateShortJWTSecret(t *testing.T) {
 	t.Setenv("PITAYA_ETCD_ENDPOINTS", "etcd:2379")
 	t.Setenv("PITAYA_NATS_URL", "nats://nats:4222")

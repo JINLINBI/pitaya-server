@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // DevJWTSecret 未配置 AUTH_JWT_SECRET 时的本地默认值（集群 / 生产禁止）。
@@ -26,6 +27,14 @@ type Settings struct {
 	CfgWatch bool
 	// EnvName 运行环境名：development（默认）| production。
 	EnvName string
+	// RateLimitRegister / Login / Chat：窗口内允许次数；0 表示关闭该项。
+	RateLimitRegister int
+	RateLimitLogin    int
+	RateLimitChat     int
+	RateLimitWindow   time.Duration
+	RateLimitDisabled bool
+	// DrainTimeout SIGTERM 排空等待上限。
+	DrainTimeout time.Duration
 }
 
 // Load 读取环境变量；未设置项使用开发默认值。
@@ -59,7 +68,40 @@ func Load() Settings {
 	}
 	s.AllowDemoLogin = truthy(os.Getenv("ALLOW_DEMO_LOGIN"))
 	s.CfgWatch = truthy(os.Getenv("CFG_WATCH"))
+	s.RateLimitDisabled = truthy(os.Getenv("RATE_LIMIT_DISABLED"))
+	s.RateLimitRegister = intFromEnv("RATE_LIMIT_REGISTER", 10)
+	s.RateLimitLogin = intFromEnv("RATE_LIMIT_LOGIN", 20)
+	s.RateLimitChat = intFromEnv("RATE_LIMIT_CHAT", 60)
+	s.RateLimitWindow = durationFromEnv("RATE_LIMIT_WINDOW", time.Minute)
+	if s.RateLimitDisabled {
+		s.RateLimitRegister, s.RateLimitLogin, s.RateLimitChat = 0, 0, 0
+	}
+	s.DrainTimeout = durationFromEnv("DRAIN_TIMEOUT", 15*time.Second)
 	return s
+}
+
+func intFromEnv(key string, def int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+func durationFromEnv(key string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return def
+	}
+	return d
 }
 
 // IsProduction 是否生产环境。
@@ -142,8 +184,9 @@ func NeedDB(serverType string) bool {
 
 // String 脱敏摘要（日志用）。
 func (s Settings) String() string {
-	return fmt.Sprintf("env=%s db_driver=%s luban_dir=%s demo_login=%v cfg_watch=%v",
-		s.EnvName, s.DatabaseDriver, s.LubanDataDir, s.AllowDemoLogin, s.CfgWatch)
+	return fmt.Sprintf("env=%s db_driver=%s luban_dir=%s demo_login=%v cfg_watch=%v rate_limit=%d/%d/%d drain=%s",
+		s.EnvName, s.DatabaseDriver, s.LubanDataDir, s.AllowDemoLogin, s.CfgWatch,
+		s.RateLimitRegister, s.RateLimitLogin, s.RateLimitChat, s.DrainTimeout)
 }
 
 // ParseBoolEnv 解析布尔环境变量（测试用导出）。

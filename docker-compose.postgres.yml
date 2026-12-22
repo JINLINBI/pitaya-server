@@ -1,0 +1,33 @@
+# Postgres 覆盖层：account 改连共享库。默认 compose 仍是 SQLite。
+# 用法:
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
+#   make up-postgres
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pitaya
+      POSTGRES_PASSWORD: pitaya
+      POSTGRES_DB: pitaya
+    ports:
+      - "5432:5432"
+    volumes:
+      - pitaya-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pitaya -d pitaya"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  account:
+    environment:
+      DATABASE_DRIVER: postgres
+      DATABASE_DSN: host=postgres user=pitaya password=pitaya dbname=pitaya port=5432 sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pitaya-pg:

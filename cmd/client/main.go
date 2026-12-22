@@ -427,6 +427,8 @@ func printPush(msg *message.Message) {
 		fmt.Printf("* %s\n", m.Content)
 	case "onMembers":
 		fmt.Printf("* members %s\n", string(msg.Data))
+	case "onError":
+		fmt.Printf("! error %s\n", string(msg.Data))
 	default:
 		if msg.Type == message.Push || msg.Type == message.Notify {
 			fmt.Printf("< push %s %s\n", msg.Route, string(msg.Data))

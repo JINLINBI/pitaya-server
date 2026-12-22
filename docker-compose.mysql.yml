@@ -1,0 +1,34 @@
+# MySQL 覆盖层：account 改连共享库。默认 compose 仍是 SQLite。
+# 用法:
+#   docker compose -f docker-compose.yml -f docker-compose.mysql.yml up -d --build
+#   make up-mysql
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: pitaya-root
+      MYSQL_DATABASE: pitaya
+      MYSQL_USER: pitaya
+      MYSQL_PASSWORD: pitaya
+    ports:
+      - "3306:3306"
+    volumes:
+      - pitaya-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-upitaya", "-ppitaya"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  account:
+    environment:
+      DATABASE_DRIVER: mysql
+      DATABASE_DSN: pitaya:pitaya@tcp(mysql:3306)/pitaya?charset=utf8mb4&parseTime=True&loc=Local
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  pitaya-mysql:

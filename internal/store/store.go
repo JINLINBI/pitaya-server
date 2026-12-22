@@ -10,6 +10,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
 	// scaffold:domain-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
+	"github.com/JINLINBI/pitaya-server/internal/store/migrate"
 	"gorm.io/gorm"
 )
 
@@ -25,7 +26,8 @@ type Store struct {
 	// scaffold:repo-fields:end
 }
 
-// Models 本应用 AutoMigrate 实体清单。新表在此追加，勿在 platform/db 硬编码。
+// Models 本应用实体清单（对照迁移 SQL；启动不再 AutoMigrate）。
+// 新表须同时追加 Models 与 internal/store/migrate/sql/* 迁移文件。
 // 脚手架会改 scaffold:* 标记块；也可用 make new-service NAME=... 自动挂载。
 func Models() []any {
 	return []any{
@@ -38,13 +40,13 @@ func Models() []any {
 	}
 }
 
-// Open 打开连接、迁移 Models，并构造仓储。
+// Open 打开连接、应用版本化迁移，并构造仓储。
 func Open(cfg db.Config) (*Store, error) {
 	gdb, err := db.Open(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return fromDB(gdb)
+	return fromDB(gdb, cfg.Driver)
 }
 
 // OpenMemory 打开独立内存 SQLite 并完成迁移（单测 / 轻量冒烟）。
@@ -53,11 +55,11 @@ func OpenMemory() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fromDB(gdb)
+	return fromDB(gdb, "sqlite")
 }
 
-func fromDB(gdb *gorm.DB) (*Store, error) {
-	if err := db.Migrate(gdb, Models()...); err != nil {
+func fromDB(gdb *gorm.DB, driver string) (*Store, error) {
+	if err := migrate.Up(gdb, driver); err != nil {
 		return nil, fmt.Errorf("store migrate: %w", err)
 	}
 	return &Store{

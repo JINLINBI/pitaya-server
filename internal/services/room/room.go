@@ -8,9 +8,11 @@ import (
 	"unicode/utf8"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"github.com/JINLINBI/pitaya-server/internal/platform/ratelimit"
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
+	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
 // LobbyGroup 大厅群组名（集群需 etcd Groups；单体用 Memory）。
@@ -49,6 +51,14 @@ type Room struct {
 	owned        *registry         // 本进程创建的实例房
 	uidRoom      map[string]string // uid → roomID（本进程，受 instMu 保护）
 	instMu       sync.Mutex        // 串行化 create/enter/exit/reclaim
+	chatLimit    *ratelimit.Limiter
+}
+
+// RateLimitedPush 聊天被限流时推给发送方的错误。
+type RateLimitedPush struct {
+	Code  int    `json:"code"`
+	Msg   string `json:"msg"`
+	Route string `json:"route"`
 }
 
 // New 创建 Room；frontendType 为 connector（集群）或本进程 server type（单体）。
@@ -64,6 +74,21 @@ func New(app pitaya.Pitaya, frontendType string, cfg func() *gencfg.Tables) *Roo
 		owned:        newRegistry(),
 		uidRoom:      make(map[string]string),
 	}
+}
+
+// SetChatLimiter 设置大厅/实例房发言限流；nil 表示不限制。
+func (r *Room) SetChatLimiter(l *ratelimit.Limiter) {
+	if r != nil {
+		r.chatLimit = l
+	}
+}
+
+func (r *Room) allowChat(s session.Session, route string) bool {
+	if r.chatLimit.Allow(s.UID()) {
+		return true
+	}
+	_ = s.Push("onError", &RateLimitedPush{Code: 429, Msg: "rate limited", Route: route})
+	return false
 }
 
 func (r *Room) global() *gencfg.GlobalConfig {
@@ -145,6 +170,9 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 func (r *Room) Message(ctx context.Context, msg *UserMessage) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
+		return
+	}
+	if !r.allowChat(s, "room.message") {
 		return
 	}
 	name := s.UID()

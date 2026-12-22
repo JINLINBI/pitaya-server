@@ -80,7 +80,7 @@ if err != nil {
 
 ## 3. Store + Bootstrap（通常已由脚手架挂载）
 
-DB 边界见 [db-load-layer.md](./db-load-layer.md)。
+DB 边界见 [db-load-layer.md](./db-load-layer.md)。启动走版本化迁移，**新表必须补** `internal/store/migrate/sql/{sqlite,postgres,mysql}` 的 up/down SQL；脚手架目前只改 Models / 挂载，不生成迁移文件。
 
 脚手架会改以下标记块；手工改时也只在块内追加：
 
@@ -106,6 +106,7 @@ CLI 前缀来自 `cmd/client` 的 `accountColocated`（`scaffold:account-service
 
 - [ ] `make new-service NAME=...`（默认已挂载；或 `--no-wire` 后手工改标记块）
 - [ ] domain 单元测试（不启 Pitaya）
+- [ ] 新表已写入三套 driver 的版本化迁移（勿只靠 AutoMigrate）
 - [ ] handler 使用 `sessionx.RequireUID` / `RequireSession`
 - [ ] 限额读 `cfg` / `TbGlobalConfig`（需要时）
 - [ ] `go test ./...`

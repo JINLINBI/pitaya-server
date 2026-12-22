@@ -11,6 +11,7 @@
 # 详见 docs/multi-replica.md。
 #
 # 未打包本文件时（例如当前镜像）回退 Pitaya 内置默认，再由环境变量覆盖。
+# SIGTERM 排空由进程启动时强制打开（DRAIN_TIMEOUT，默认 15s），见 docs/drain-and-limits.md。
 
 pitaya:
   cluster:

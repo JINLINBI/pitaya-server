@@ -54,6 +54,7 @@ func OpenMemory() (*gorm.DB, error) {
 }
 
 // Migrate 对给定模型执行 AutoMigrate；models 为空时为 no-op。
+// 仅供领域单测给单表建结构。进程启动请走 store 的版本化迁移。
 func Migrate(gdb *gorm.DB, models ...any) error {
 	if gdb == nil {
 		return fmt.Errorf("migrate: nil db")

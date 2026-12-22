@@ -16,6 +16,7 @@ import (
 	cfgmgr "github.com/JINLINBI/pitaya-server/internal/platform/cfg"
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
 	"github.com/JINLINBI/pitaya-server/internal/platform/env"
+	"github.com/JINLINBI/pitaya-server/internal/platform/ratelimit"
 	"github.com/JINLINBI/pitaya-server/internal/store"
 	"gorm.io/gorm"
 )
@@ -32,7 +33,10 @@ type Platform struct {
 	Friends   *friends.Service
 	Inventory *inventory.Service
 	// scaffold:services:end
-	cfgSync *cfgmgr.ClusterSync
+	RegisterLimit *ratelimit.Limiter
+	LoginLimit    *ratelimit.Limiter
+	ChatLimit     *ratelimit.Limiter
+	cfgSync       *cfgmgr.ClusterSync
 }
 
 // Init 按进程类型初始化平台组件。
@@ -48,9 +52,12 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		return nil, fmt.Errorf("cfg: %w", err)
 	}
 	p := &Platform{
-		Settings: settings,
-		Cfg:      cfg,
-		JWT:      auth.NewJWT(settings.AuthJWTSecret, 0),
+		Settings:      settings,
+		Cfg:           cfg,
+		JWT:           auth.NewJWT(settings.AuthJWTSecret, 0),
+		RegisterLimit: ratelimit.New(settings.RateLimitRegister, settings.RateLimitWindow),
+		LoginLimit:    ratelimit.New(settings.RateLimitLogin, settings.RateLimitWindow),
+		ChatLimit:     ratelimit.New(settings.RateLimitChat, settings.RateLimitWindow),
 	}
 	if cluster {
 		sync, err := cfgmgr.StartClusterSync(
