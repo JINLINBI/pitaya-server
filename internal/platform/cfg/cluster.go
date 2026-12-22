@@ -132,29 +132,73 @@ func (cs *ClusterSync) startRuntimeCatchUp(m *Manager) error {
 	cs.watchWG.Add(1)
 	go func() {
 		defer cs.watchWG.Done()
-		ticker := time.NewTicker(catchUpInterval)
-		defer ticker.Stop()
-		runCatchUp := func(reason string) {
-			if err := m.CatchUp(context.Background()); err != nil {
-				log.Printf("cfg runtime catch-up (%s) failed (keeping previous): %v", reason, err)
-			}
-		}
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case _, ok := <-watchCh:
-				if !ok {
-					runCatchUp("watch-closed")
-					return
-				}
-				runCatchUp("etcd-watch")
-			case <-ticker.C:
-				runCatchUp("periodic")
-			}
-		}
+		runRuntimeCatchUp(ctx, m, cs.store, watchCh, catchUpInterval)
 	}()
 	return nil
+}
+
+// runRuntimeCatchUp 在进程仍运行时持续追上错过的快照。
+// watch 通道关闭时 CatchUp 一次并重开 watch；重开失败则靠周期 CatchUp，直到 ctx 取消。
+func runRuntimeCatchUp(ctx context.Context, m *Manager, watcher SnapshotWatcher, watchCh <-chan struct{}, interval time.Duration) {
+	if interval <= 0 {
+		interval = catchUpInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	backoff := time.Second
+	if interval < backoff {
+		backoff = interval
+	}
+
+	runCatchUp := func(reason string) {
+		if err := m.CatchUp(context.Background()); err != nil {
+			log.Printf("cfg runtime catch-up (%s) failed (keeping previous): %v", reason, err)
+		}
+	}
+
+	var retry <-chan time.Time
+	reopenWatch := func() {
+		if watcher == nil || ctx.Err() != nil {
+			return
+		}
+		ch, err := watcher.Watch(ctx)
+		if err != nil {
+			log.Printf("cfg cluster watch restart failed: %v", err)
+			retry = time.After(backoff)
+			return
+		}
+		watchCh = ch
+		retry = nil
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-retry:
+			retry = nil
+			if watchCh == nil {
+				reopenWatch()
+			}
+		case _, ok := <-watchCh:
+			if !ok {
+				watchCh = nil
+				if ctx.Err() != nil {
+					return
+				}
+				runCatchUp("watch-closed")
+				retry = time.After(backoff)
+				continue
+			}
+			runCatchUp("etcd-watch")
+		case <-ticker.C:
+			runCatchUp("periodic")
+			if watchCh == nil && retry == nil {
+				reopenWatch()
+			}
+		}
+	}
 }
 
 // Close 取消订阅并关闭本组件的 NATS 连接。

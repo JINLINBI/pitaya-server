@@ -60,7 +60,7 @@ curl -sS "http://127.0.0.1:8008/admin/cfg" \
 1. 连 `PITAYA_NATS_URL`，订阅 `pitaya.cfg.snapshot`。
 2. 连 `PITAYA_ETCD_ENDPOINTS`，读取 `pitaya/cfg/snapshot`。若已有快照则校验后应用到内存（并写回本机 `LUBAN_DATA_DIR`）；校验或拉取失败 **fail-closed**，进程启动失败，避免后加入节点停在镜像内旧表。etcd 尚无快照时，把本机已校验磁盘表用 **PutIfAbsent** 写成集群快照；若并发节点已写入，则改为应用 etcd 里的当前修订，不会用过期种子盖掉更新快照。
 3. 应用远端 / 拉取到的快照时**不再向外广播**，也**不写回 etcd**。
-4. 运行中 watch `pitaya/cfg/snapshot`，并以约 15s 周期再 CatchUp：只应用校验通过且修订号不旧于本机已应用修订的快照。错过 NATS 广播时不必等重启或下一次广播。运行中拉取/校验失败保留旧表并打日志，不把进程拉死。
+4. 运行中 watch `pitaya/cfg/snapshot`，并以约 15s 周期再 CatchUp：只应用校验通过且修订号不旧于本机已应用修订的快照。错过 NATS 广播时不必等重启或下一次广播。watch 通道关闭后会再 CatchUp 并重开 watch；重开失败时周期 CatchUp 仍继续，直到进程关闭。运行中拉取/校验失败保留旧表并打日志，不把进程拉死。
 
 任一节点在 **admin reload 或 CFG_WATCH** 本地加载成功后：
 
@@ -86,6 +86,6 @@ curl -sS "http://127.0.0.1:8008/admin/cfg" \
 
 对照 `account.NewService(..., cfg.Get)`：构造注入 `func() *gencfg.Tables`，用例内每次调用取快照。`friends` / `mailbox` / `room` / `inventory`（读 `TbItem`）同模式。domain **不** import Pitaya，也**不**直接读环境变量。
 
-单测：给 `atomic.Pointer[Tables]` 换指针即可模拟热更（见 `cfg_limits_test.go`、`inventory` 的 `TestGrantRespectsReloadMaxStack`）。集群通知的单元证明见 `internal/platform/cfg` 的 `TestClusterNotifyAppliesSameSnapshot`；后加入节点拉取见 `TestCatchUpAppliesStoredSnapshot`；空存储首启种子见 `TestSeedIfEmptyPublishesLocalSnapshot`；运行中追上更新快照见 `TestRuntimeWatchCatchUpAppliesNewerSnapshot`（内存存储，不依赖真 NATS / etcd）。
+单测：给 `atomic.Pointer[Tables]` 换指针即可模拟热更（见 `cfg_limits_test.go`、`inventory` 的 `TestGrantRespectsReloadMaxStack`）。集群通知的单元证明见 `internal/platform/cfg` 的 `TestClusterNotifyAppliesSameSnapshot`；后加入节点拉取见 `TestCatchUpAppliesStoredSnapshot`；空存储首启种子见 `TestSeedIfEmptyPublishesLocalSnapshot`；运行中追上更新快照见 `TestRuntimeWatchCatchUpAppliesNewerSnapshot`；watch 关闭后仍追上见 `TestRuntimeCatchUpContinuesAfterWatchClosed`（内存存储，不依赖真 NATS / etcd）。
 
 业务 smoke（单体，已 bind，非 `PITAYA_ENV=production`）：`inventory.grant` → `inventory.list` → `inventory.consume`；热更抬高 `max_stack` 后可再 grant。生产环境客户端 `grant` 返回 403，正式奖励应服务端调 `domain/inventory.Grant`。

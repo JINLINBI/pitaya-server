@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -434,6 +435,73 @@ func TestRuntimeWatchCatchUpAppliesNewerSnapshot(t *testing.T) {
 	t.Fatalf("watch catch-up did not apply newer snapshot, max_friends=%d", m.Get().TbGlobalConfig.MaxFriends)
 }
 
+func TestRuntimeCatchUpContinuesAfterWatchClosed(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &dropWatchStore{MemoryStore: &MemoryStore{}, first: make(chan struct{})}
+	m.SetOrigin("room-10")
+	m.SetStore(store)
+	if err := m.SeedIfEmpty(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	getsAfterSeed := store.Gets()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watchCh, err := store.Watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runRuntimeCatchUp(ctx, m, store, watchCh, 30*time.Millisecond)
+	}()
+
+	close(store.first)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if store.Gets() > getsAfterSeed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if store.Gets() <= getsAfterSeed {
+		t.Fatal("watch close did not trigger catch-up")
+	}
+
+	peerDir := t.TempDir()
+	writeGoodTables(t, peerDir)
+	writeGlobal(t, peerDir, tighterCfg)
+	files, err := readSnapshotFiles(peerDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(context.Background(), snapshotFromFiles("peer", files)); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if m.Get().TbGlobalConfig.MaxFriends == 7 {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("catch-up loop did not stop after cancel")
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("closed watch stopped later catch-up, max_friends=%d", m.Get().TbGlobalConfig.MaxFriends)
+}
+
 // raceSeedStore 模拟首启 PutIfAbsent 输掉：Get 先看到空，写入时已被别人占住。
 type raceSeedStore struct {
 	MemoryStore
@@ -481,6 +549,35 @@ func (s *staleRevisionStore) Get(context.Context) (Snapshot, bool, error) {
 
 func (s *staleRevisionStore) GetWithRevision(context.Context) (Snapshot, bool, int64, error) {
 	return s.snap, true, s.rev, nil
+}
+
+// dropWatchStore 第一次 Watch 可由测试关闭；之后 Watch 失败，用来证明周期 CatchUp 仍继续。
+type dropWatchStore struct {
+	*MemoryStore
+	first   chan struct{}
+	watches atomic.Int32
+	gets    atomic.Int64
+}
+
+func (s *dropWatchStore) Watch(context.Context) (<-chan struct{}, error) {
+	if s.watches.Add(1) == 1 {
+		return s.first, nil
+	}
+	return nil, errors.New("watch unavailable")
+}
+
+func (s *dropWatchStore) Gets() int64 {
+	return s.gets.Load()
+}
+
+func (s *dropWatchStore) Get(ctx context.Context) (Snapshot, bool, error) {
+	s.gets.Add(1)
+	return s.MemoryStore.Get(ctx)
+}
+
+func (s *dropWatchStore) GetWithRevision(ctx context.Context) (Snapshot, bool, int64, error) {
+	s.gets.Add(1)
+	return s.MemoryStore.GetWithRevision(ctx)
 }
 
 func TestCatchUpFailClosedOnBadSnapshot(t *testing.T) {
