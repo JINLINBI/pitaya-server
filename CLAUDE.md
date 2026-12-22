@@ -114,7 +114,7 @@ CLI / 容器参数（对齐 BTA workload）：
 
 集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`、`account.friends.*`、`account.inventory.*`；独立 `--type` 为 `<type>.<service>.*`；`connector.bind` 仍两段。
 
-Push：`onMessage` / `onNewUser` / `onMembers`。大厅 group：`lobby`；实例房 group：`inst:{roomId}`（`room.create` / `enter` / `say` / `exit`，粘 `serverId`）。`GroupBroadcast` frontend 类型固定 `connector`。
+Push：`onMessage` / `onNewUser` / `onMembers` / `onKicked`。大厅 group：`lobby`；实例房 group：`inst:{roomId}`（`room.create` / `lookup` / `enter` / `say` / `exit` / `kick`）。`enter`/`say`/`exit`/`kick` 可带 `serverId` 粘到 owner，也可只带 `roomId` 由服务端查 etcd 目录；`room.lookup` 按 `roomId` 返回 `serverId`。房主可 `kick` 成员。`GroupBroadcast` frontend 类型固定 `connector`。
 
 多副本运营（Memory vs etcd Groups、frontend sticky、实例房 serverId sticky、扩容、双 room、`PITAYA_SERVER_ID`）：见 [docs/multi-replica.md](./docs/multi-replica.md)。
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	"github.com/google/uuid"
+	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
 const (
@@ -32,7 +33,7 @@ func (r *Room) maxRoomsPerProcess() int {
 // CreateReq 创建实例房（可空）。
 type CreateReq struct{}
 
-// CreateResponse 创建结果；serverId 供后续 enter/say/exit 粘性路由。
+// CreateResponse 创建结果；serverId 仍返回，供客户端可选 sticky。
 type CreateResponse struct {
 	Code     int    `json:"code"`
 	Result   string `json:"result"`
@@ -40,23 +41,49 @@ type CreateResponse struct {
 	ServerID string `json:"serverId"`
 }
 
-// EnterReq 加入实例房（须带创建时返回的 serverId）。
+// EnterReq 加入实例房。serverId 可选：有则 sticky；无则服务端按 roomId 查找 owner。
 type EnterReq struct {
 	RoomID   string `json:"roomId"`
 	ServerID string `json:"serverId"`
 }
 
-// ExitReq 离开实例房。
+// ExitReq 离开实例房。serverId 可选，语义同 EnterReq。
 type ExitReq struct {
 	RoomID   string `json:"roomId"`
 	ServerID string `json:"serverId"`
 }
 
-// SayReq 实例房内发言。
+// SayReq 实例房内发言。serverId 可选，语义同 EnterReq。
 type SayReq struct {
 	RoomID   string `json:"roomId"`
 	ServerID string `json:"serverId"`
 	Content  string `json:"content"`
+}
+
+// LookupReq 按 roomId 查 owner serverId。
+type LookupReq struct {
+	RoomID string `json:"roomId"`
+}
+
+// LookupResponse 查房结果。
+type LookupResponse struct {
+	Code     int    `json:"code"`
+	Result   string `json:"result"`
+	RoomID   string `json:"roomId"`
+	ServerID string `json:"serverId"`
+}
+
+// KickReq 房主踢人。uid 为被踢玩家；serverId 可选。
+type KickReq struct {
+	RoomID   string `json:"roomId"`
+	ServerID string `json:"serverId"`
+	UID      string `json:"uid"`
+}
+
+// KickedPush 被踢玩家收到的通知。
+type KickedPush struct {
+	RoomID string `json:"roomId"`
+	UID    string `json:"uid"`
 }
 
 func sessionInstRoomID(s interface{ Get(string) interface{} }) string {
@@ -68,7 +95,12 @@ func sessionInstRoomID(s interface{ Get(string) interface{} }) string {
 	return ""
 }
 
-// reclaimIfEmpty 在 instMu 下调用：仅当成员计数明确为 0 时删 Group 并丢掉 registry。
+func (r *Room) serverMismatch(want string) bool {
+	want = strings.TrimSpace(want)
+	return want != "" && want != r.app.GetServerID()
+}
+
+// reclaimIfEmpty 在 instMu 下调用：仅当成员计数明确为 0 时删 Group、丢掉 registry 与目录。
 // GroupCountMembers 出错时不删（避免瞬时 etcd 故障误杀有人房间）。
 func (r *Room) reclaimIfEmpty(ctx context.Context, roomID string) {
 	if roomID == "" || !r.owned.has(roomID) {
@@ -81,6 +113,9 @@ func (r *Room) reclaimIfEmpty(ctx context.Context, roomID string) {
 	}
 	_ = r.app.GroupDelete(ctx, group)
 	r.owned.remove(roomID)
+	if r.loc != nil {
+		_ = r.loc.Delete(ctx, roomID)
+	}
 }
 
 func (r *Room) reclaimEmptyOwned(ctx context.Context) {
@@ -89,7 +124,7 @@ func (r *Room) reclaimEmptyOwned(ctx context.Context) {
 	}
 }
 
-// clearStaleUID 若 uidRoom 指向的房已明确不含该 uid，清掉陈旧映射（断线退组后）。
+// clearStaleUID 若 uidRoom 指向的房已明确不含该 uid，清掉陈旧映射（断线退组或被踢后）。
 // GroupContainsMember 出错时保留映射（避免瞬时故障误放行二次进房）。
 func (r *Room) clearStaleUID(ctx context.Context, uid string) {
 	rid, ok := r.uidRoom[uid]
@@ -105,7 +140,36 @@ func (r *Room) clearStaleUID(ctx context.Context, uid string) {
 	}
 }
 
-// Create 在本进程创建实例房，创建者自动入房。集群下须经 sticky 路由带回的 serverId 访问。
+// forgetIfLeft 若会话仍记着某实例房但已不在组内（被踢 / 断线），清掉标记以免永久 409。
+func (r *Room) forgetIfLeft(ctx context.Context, s session.Session) {
+	cur := sessionInstRoomID(s)
+	if cur == "" {
+		return
+	}
+	in, err := r.app.GroupContainsMember(ctx, InstanceGroup(cur), s.UID())
+	if err != nil || in {
+		return
+	}
+	if r.uidRoom[s.UID()] == cur {
+		delete(r.uidRoom, s.UID())
+	}
+	_ = s.Set(SessionInstRoomID, "")
+	_ = s.Set(SessionInstServerID, "")
+	_ = s.PushToFront(ctx)
+}
+
+func (r *Room) lookupServerID(ctx context.Context, roomID string) (string, bool, error) {
+	if r.owned.has(roomID) {
+		return r.app.GetServerID(), true, nil
+	}
+	if r.loc == nil {
+		return "", false, nil
+	}
+	return r.loc.Lookup(ctx, roomID)
+}
+
+// Create 在本进程创建实例房，创建者自动入房并成为房主。
+// 创建成功后写入 roomId → serverId 目录，供按 roomId 查找。
 // 创建者随后断开只会退组成员，不会删空房（供他人 enter）。
 func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
@@ -117,6 +181,7 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	defer r.instMu.Unlock()
 
 	uid := s.UID()
+	r.forgetIfLeft(ctx, s)
 	r.clearStaleUID(ctx, uid)
 	if cur := sessionInstRoomID(s); cur != "" {
 		return &CreateResponse{Code: 409, Result: "already in a room"}, nil
@@ -135,17 +200,27 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	if err := r.app.GroupCreate(ctx, group); err != nil {
 		return nil, err
 	}
-	if !r.owned.tryPut(roomID, r.maxRoomsPerProcess()) {
+	if !r.owned.tryPut(roomID, uid, r.maxRoomsPerProcess()) {
 		_ = r.app.GroupDelete(ctx, group)
 		return &CreateResponse{Code: 503, Result: "room capacity reached"}, nil
 	}
+	serverID := r.app.GetServerID()
+	if r.loc != nil {
+		if err := r.loc.Put(ctx, roomID, serverID); err != nil {
+			r.owned.remove(roomID)
+			_ = r.app.GroupDelete(ctx, group)
+			return nil, err
+		}
+	}
 	if err := r.app.GroupAddMember(ctx, group, uid); err != nil {
 		r.owned.remove(roomID)
+		if r.loc != nil {
+			_ = r.loc.Delete(ctx, roomID)
+		}
 		_ = r.app.GroupDelete(ctx, group)
 		return nil, err
 	}
 	r.uidRoom[uid] = roomID
-	serverID := r.app.GetServerID()
 	_ = s.Set(SessionInstRoomID, roomID)
 	_ = s.Set(SessionInstServerID, serverID)
 	_ = s.PushToFront(ctx)
@@ -168,7 +243,35 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	}, nil
 }
 
-// Enter 加入已有实例房；仅 owner 进程持有该 roomId，否则 404（证明 sticky）。
+// Lookup 按 roomId 返回 owner serverId。本进程持有该房，或目录能解析到 owner 时成功。
+// 客户端可只拿 roomId 进房；仍可用返回的 serverId 走旧 sticky 路径。
+func (r *Room) Lookup(ctx context.Context, req *LookupReq) (*LookupResponse, error) {
+	if _, err := sessionx.RequireSession(ctx); err != nil {
+		return &LookupResponse{Code: 401, Result: "not logged in"}, nil
+	}
+	roomID := ""
+	if req != nil {
+		roomID = strings.TrimSpace(req.RoomID)
+	}
+	if roomID == "" {
+		return &LookupResponse{Code: 400, Result: "roomId required"}, nil
+	}
+	sid, found, err := r.lookupServerID(ctx, roomID)
+	if err != nil {
+		return nil, err
+	}
+	if !found || sid == "" {
+		return &LookupResponse{Code: 404, Result: "room not found"}, nil
+	}
+	return &LookupResponse{
+		Code:     200,
+		Result:   "success",
+		RoomID:   roomID,
+		ServerID: sid,
+	}, nil
+}
+
+// Enter 加入已有实例房。带 serverId 且与本进程不符时 404；不带 serverId 时本进程须持有该 roomId。
 func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -178,7 +281,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	if roomID == "" {
 		return &JoinResponse{Code: 400, Result: "roomId required"}, nil
 	}
-	if want := strings.TrimSpace(req.ServerID); want != "" && want != r.app.GetServerID() {
+	if r.serverMismatch(req.ServerID) {
 		return &JoinResponse{Code: 404, Result: "serverId mismatch"}, nil
 	}
 
@@ -186,6 +289,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	defer r.instMu.Unlock()
 
 	uid := s.UID()
+	r.forgetIfLeft(ctx, s)
 	r.clearStaleUID(ctx, uid)
 	if cur := sessionInstRoomID(s); cur != "" && cur != roomID {
 		return &JoinResponse{Code: 409, Result: "already in a room"}, nil
@@ -239,11 +343,14 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 }
 
 // Exit 离开实例房；须是该房成员；仅当退出的是会话当前房时清 session。
-// 显式 exit 且空房时才回收 Group / registry。
+// 显式 exit 且空房时才回收 Group / registry / 目录。
 func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
 		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
+	}
+	if r.serverMismatch(req.ServerID) {
+		return &JoinResponse{Code: 404, Result: "serverId mismatch"}, nil
 	}
 	cur := sessionInstRoomID(s)
 	roomID := strings.TrimSpace(req.RoomID)
@@ -292,13 +399,85 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	return &JoinResponse{Code: 200, Result: "success"}, nil
 }
 
-// Say 实例房聊天（仅 owner 进程，且调用者须在房内）。
+// Kick 房主将成员移出实例房。被踢者离开 Group，之后 say 不会再广播。
+// 空房回收与人数上限不变：踢人后若仍有成员则保留房间。
+func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
+	s, err := sessionx.RequireSession(ctx)
+	if err != nil {
+		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
+	}
+	if req == nil {
+		return &JoinResponse{Code: 400, Result: "roomId required"}, nil
+	}
+	if r.serverMismatch(req.ServerID) {
+		return &JoinResponse{Code: 404, Result: "serverId mismatch"}, nil
+	}
+	roomID := strings.TrimSpace(req.RoomID)
+	if roomID == "" {
+		roomID = sessionInstRoomID(s)
+	}
+	target := strings.TrimSpace(req.UID)
+	if roomID == "" {
+		return &JoinResponse{Code: 400, Result: "roomId required"}, nil
+	}
+	if target == "" {
+		return &JoinResponse{Code: 400, Result: "uid required"}, nil
+	}
+
+	r.instMu.Lock()
+	defer r.instMu.Unlock()
+
+	if !r.owned.has(roomID) {
+		return &JoinResponse{Code: 404, Result: "room not on this server"}, nil
+	}
+	caller := s.UID()
+	if r.owned.owner(roomID) != caller {
+		return &JoinResponse{Code: 403, Result: "not room owner"}, nil
+	}
+	if target == caller {
+		return &JoinResponse{Code: 400, Result: "cannot kick self"}, nil
+	}
+
+	group := InstanceGroup(roomID)
+	inRoom, err := r.app.GroupContainsMember(ctx, group, caller)
+	if err != nil {
+		return nil, err
+	}
+	if !inRoom {
+		return &JoinResponse{Code: 403, Result: "not in room"}, nil
+	}
+	inTarget, err := r.app.GroupContainsMember(ctx, group, target)
+	if err != nil {
+		return nil, err
+	}
+	if !inTarget {
+		return &JoinResponse{Code: 404, Result: "member not in room"}, nil
+	}
+
+	_ = r.app.GroupRemoveMember(ctx, group, target)
+	if r.uidRoom[target] == roomID {
+		delete(r.uidRoom, target)
+	}
+	_, _ = r.app.SendPushToUsers("onKicked", &KickedPush{RoomID: roomID, UID: target}, []string{target}, r.frontendType)
+	members, err := r.app.GroupMembers(ctx, group)
+	if err != nil {
+		return nil, err
+	}
+	_ = r.app.GroupBroadcast(ctx, r.frontendType, group, "onMembers", &AllMembers{Members: members})
+	_ = r.app.GroupBroadcast(ctx, r.frontendType, group, "onKicked", &KickedPush{RoomID: roomID, UID: target})
+	return &JoinResponse{Code: 200, Result: "success"}, nil
+}
+
+// Say 实例房聊天（仅 owner 进程，且调用者须在房内）。被踢后 Group 不含该 uid，发言被丢弃。
 func (r *Room) Say(ctx context.Context, req *SayReq) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
 		return
 	}
 	if !r.allowChat(s, "room.say") {
+		return
+	}
+	if r.serverMismatch(req.ServerID) {
 		return
 	}
 	roomID := strings.TrimSpace(req.RoomID)

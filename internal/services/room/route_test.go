@@ -1,6 +1,11 @@
 package room
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"github.com/topfreegames/pitaya/v3/pkg/cluster"
+)
 
 func TestExtractServerID(t *testing.T) {
 	t.Parallel()
@@ -25,6 +30,16 @@ func TestExtractServerID(t *testing.T) {
 	}
 }
 
+func TestExtractRoomID(t *testing.T) {
+	t.Parallel()
+	if got := ExtractRoomID([]byte(`{"roomId":"r1"}`)); got != "r1" {
+		t.Fatalf("got %q", got)
+	}
+	if got := ExtractRoomID([]byte(`{"serverId":"room-10"}`)); got != "" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestInstanceGroup(t *testing.T) {
 	t.Parallel()
 	if g := InstanceGroup("abc"); g != "inst:abc" {
@@ -38,9 +53,12 @@ func TestRegistryOwns(t *testing.T) {
 	if r.has("x") {
 		t.Fatal("empty registry should not own x")
 	}
-	r.put("x")
+	r.put("x", "owner-1")
 	if !r.has("x") {
 		t.Fatal("expected own x")
+	}
+	if r.owner("x") != "owner-1" {
+		t.Fatalf("owner=%q", r.owner("x"))
 	}
 	if r.len() != 1 {
 		t.Fatalf("len=%d", r.len())
@@ -58,13 +76,46 @@ func TestRegistryOwns(t *testing.T) {
 func TestRegistryTryPutCap(t *testing.T) {
 	t.Parallel()
 	r := newRegistry()
-	if !r.tryPut("a", 1) {
+	if !r.tryPut("a", "o", 1) {
 		t.Fatal("first put should succeed")
 	}
-	if r.tryPut("b", 1) {
+	if r.tryPut("b", "o", 1) {
 		t.Fatal("second put should fail at cap 1")
 	}
 	if r.len() != 1 {
 		t.Fatalf("len=%d", r.len())
+	}
+}
+
+func TestSelectRoomServerStickyAndLookup(t *testing.T) {
+	t.Parallel()
+	servers := map[string]*cluster.Server{
+		"room-10": {ID: "room-10"},
+		"room-11": {ID: "room-11"},
+	}
+	loc := NewMemoryLocator()
+	if err := loc.Put(context.Background(), "rid-1", "room-11"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 带 serverId：走旧 sticky，即使目录指向另一台。
+	sv, err := SelectRoomServer(context.Background(), []byte(`{"roomId":"rid-1","serverId":"room-10"}`), servers, loc.Lookup)
+	if err != nil || sv.ID != "room-10" {
+		t.Fatalf("sticky serverId: sv=%v err=%v", sv, err)
+	}
+
+	// 只带 roomId：按目录查找。
+	sv, err = SelectRoomServer(context.Background(), []byte(`{"roomId":"rid-1"}`), servers, loc.Lookup)
+	if err != nil || sv.ID != "room-11" {
+		t.Fatalf("lookup by roomId: sv=%v err=%v", sv, err)
+	}
+
+	if _, err := SelectRoomServer(context.Background(), []byte(`{"roomId":"missing"}`), servers, loc.Lookup); err == nil {
+		t.Fatal("missing room should fail lookup route")
+	}
+
+	sv, err = SelectRoomServer(context.Background(), []byte(`{}`), servers, loc.Lookup)
+	if err != nil || sv == nil {
+		t.Fatalf("lobby random: sv=%v err=%v", sv, err)
 	}
 }

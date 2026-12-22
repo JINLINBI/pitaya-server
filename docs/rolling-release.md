@@ -21,7 +21,7 @@
 1. **account**（或其它需库 backend）  
    先保证共享库可连。SQLite 单卷不要水平扩。停旧副本前确认没有进行中的迁移。
 2. **room**（及 `--kind group` 的独立 backend）  
-   大厅成员在 etcd Groups，可逐台替换。实例房权威在 owner 进程内存：重启该 `serverId` 后旧 `roomId` 会 404，先让玩家离开或接受房间丢失。sticky 请求必须带创建时返回的 `serverId`。
+   大厅成员在 etcd Groups，可逐台替换。实例房权威在 owner 进程内存：重启该 `serverId` 后旧 `roomId` 会 404，先让玩家离开或接受房间丢失。后续请求可带创建时返回的 `serverId`，也可只带 `roomId` 由服务端查目录。
 3. **connector**  
    客户端 sticky 到某一 frontend。先起新 connector，再对旧副本发 **SIGTERM**（不要用 SIGINT 当滚动信号）。
 
@@ -57,7 +57,7 @@ kill -TERM <pid>
 - [ ] `GET /healthz` 全副本 `ok`。
 - [ ] 抽查 `/readyz`；刮 `/metrics` 时带 `X-Admin-Token`。
 - [ ] 跨 frontend 走一遍登录、bind、大厅发言（本地可用 `make cluster-smoke`，假定集群已 up）。
-- [ ] 若滚动了 room：抽查实例房 create → 带 `serverId` 的 enter/say。
+- [ ] 若滚动了 room：抽查实例房 create → enter/say（带 `serverId` 或只带 `roomId`）。
 - [ ] 配置 hash 一致；无限流误关。
 
 ## 明确不做（本清单范围外）

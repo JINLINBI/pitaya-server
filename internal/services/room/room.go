@@ -10,10 +10,23 @@ import (
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
 	"github.com/JINLINBI/pitaya-server/internal/platform/ratelimit"
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
-	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
+
+// app 是 Room 用到的运行时子集（Groups / 推送 / serverId），便于单测注入假实现。
+type app interface {
+	GetServerID() string
+	GroupCreate(ctx context.Context, groupName string) error
+	GroupDelete(ctx context.Context, groupName string) error
+	GroupAddMember(ctx context.Context, groupName, uid string) error
+	GroupRemoveMember(ctx context.Context, groupName, uid string) error
+	GroupMembers(ctx context.Context, groupName string) ([]string, error)
+	GroupContainsMember(ctx context.Context, groupName, uid string) (bool, error)
+	GroupCountMembers(ctx context.Context, groupName string) (int, error)
+	GroupBroadcast(ctx context.Context, frontendType, groupName, route string, v interface{}) error
+	SendPushToUsers(route string, v interface{}, uids []string, frontendType string) ([]string, error)
+}
 
 // LobbyGroup 大厅群组名（集群需 etcd Groups；单体用 Memory）。
 const LobbyGroup = "lobby"
@@ -45,13 +58,14 @@ type JoinResponse struct {
 // Room 聊天房间组件（大厅 lobby + 本进程实例房）。
 type Room struct {
 	component.Base
-	app          pitaya.Pitaya
+	app          app
 	frontendType string // GroupBroadcast 目标前端类型
 	cfg          func() *gencfg.Tables
 	owned        *registry         // 本进程创建的实例房
 	uidRoom      map[string]string // uid → roomID（本进程，受 instMu 保护）
-	instMu       sync.Mutex        // 串行化 create/enter/exit/reclaim
+	instMu       sync.Mutex        // 串行化 create/enter/exit/kick/reclaim
 	chatLimit    *ratelimit.Limiter
+	loc          Locator // roomId → serverId；默认内存，集群由 SetLocator 换成 etcd
 }
 
 // RateLimitedPush 聊天被限流时推给发送方的错误。
@@ -62,17 +76,25 @@ type RateLimitedPush struct {
 }
 
 // New 创建 Room；frontendType 为 connector（集群）或本进程 server type（单体）。
-// cfg 可为 nil（用内置默认限额）。
-func New(app pitaya.Pitaya, frontendType string, cfg func() *gencfg.Tables) *Room {
+// cfg 可为 nil（用内置默认限额）。loc 默认内存目录；集群应 SetLocator 为 etcd。
+func New(runtime app, frontendType string, cfg func() *gencfg.Tables) *Room {
 	if frontendType == "" {
 		frontendType = "connector"
 	}
 	return &Room{
-		app:          app,
+		app:          runtime,
 		frontendType: frontendType,
 		cfg:          cfg,
 		owned:        newRegistry(),
 		uidRoom:      make(map[string]string),
+		loc:          NewMemoryLocator(),
+	}
+}
+
+// SetLocator 设置跨进程 roomId 目录；nil 忽略。
+func (r *Room) SetLocator(loc Locator) {
+	if r != nil && loc != nil {
+		r.loc = loc
 	}
 }
 
