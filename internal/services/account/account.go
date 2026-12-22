@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/account"
+	"github.com/JINLINBI/pitaya-server/internal/platform/ratelimit"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
 )
@@ -41,18 +43,26 @@ type LoginResp struct {
 // Handler 账户 Pitaya 组件。
 type Handler struct {
 	component.Base
-	accounts *domain.Service
+	accounts      *domain.Service
+	registerLimit *ratelimit.Limiter
+	loginLimit    *ratelimit.Limiter
 }
 
 // New 创建 Handler。
 func New(d Deps) *Handler {
-	return &Handler{accounts: d.Accounts}
+	return &Handler{accounts: d.Accounts, registerLimit: d.RegisterLimit, loginLimit: d.LoginLimit}
 }
 
 // Register 注册账号。
 func (h *Handler) Register(ctx context.Context, req *RegisterReq) (*RegisterResp, error) {
 	if h.accounts == nil {
 		return nil, pitaya.Error(errors.New("account service unavailable"), "CN-ACCOUNT", nil)
+	}
+	if req == nil {
+		return &RegisterResp{Code: 400, Msg: "username required"}, nil
+	}
+	if !h.registerLimit.Allow(limitKey(req.Username)) {
+		return &RegisterResp{Code: 429, Msg: "rate limited"}, nil
 	}
 	res, err := h.accounts.Register(ctx, req.Username, req.Password)
 	if err != nil {
@@ -65,6 +75,12 @@ func (h *Handler) Register(ctx context.Context, req *RegisterReq) (*RegisterResp
 func (h *Handler) Login(ctx context.Context, req *LoginReq) (*LoginResp, error) {
 	if h.accounts == nil {
 		return nil, pitaya.Error(errors.New("account service unavailable"), "CN-ACCOUNT", nil)
+	}
+	if req == nil {
+		return &LoginResp{Code: 400, Msg: "username required"}, nil
+	}
+	if !h.loginLimit.Allow(limitKey(req.Username)) {
+		return &LoginResp{Code: 429, Msg: "rate limited"}, nil
 	}
 	res, err := h.accounts.Login(ctx, req.Username, req.Password)
 	if err != nil {
@@ -97,6 +113,10 @@ func mapLoginErr(err error) *LoginResp {
 	default:
 		return &LoginResp{Code: 400, Msg: err.Error()}
 	}
+}
+
+func limitKey(username string) string {
+	return strings.ToLower(strings.TrimSpace(username))
 }
 
 // Name 调试用。

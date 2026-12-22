@@ -29,6 +29,9 @@ make verify
 | `make verify-instance-room` | 实例房 sticky（双 room + 跨 frontend enter/say） |
 | `make test` | `go test ./...` |
 | `make obs-check` | 本机检查 `/readyz` 与 `/metrics`（compose 仍探 `/healthz`） |
+| `make up-postgres` / `make up-mysql` | 默认 SQLite 集群之上叠加 Postgres 或 MySQL（account 改连共享库） |
+| `make migrate-up` / `migrate-down` / `migrate-status` | 版本化迁移 |
+| `make sqlite-backup` / `sqlite-restore` | SQLite 备份 / 恢复 |
 | `make clean` | down -v + 清理 bin |
 
 可选：复制 `.env.example` 为 `.env`，统一改 `AUTH_JWT_SECRET`（所有服务必须一致）。
@@ -82,7 +85,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 
 健康口：connector `18081`/`18082`，account `18083`，room `18084`（`verify-dual-room` 时第二 room `18085`）。`/healthz` 为进程存活（BTA / compose 继续用此路径）；依赖就绪见 `/readyz`。详见 [docs/observability.md](./docs/observability.md)。
 
-账户与邮箱数据在 **account** 服务 SQLite 卷；connector / room 不连库。account **勿**水平扩展，除非先换共享 DB。
+账户与邮箱数据默认在 **account** 服务 SQLite 卷；connector / room 不连库。account **勿**水平扩展，除非先换共享 DB。Postgres / MySQL 见 [docs/db-load-layer.md](./docs/db-load-layer.md)（`make up-postgres` / `make up-mysql`）。库表由版本化迁移维护，不再依赖启动时 AutoMigrate。SQLite 备份见 [docs/sqlite-backup.md](./docs/sqlite-backup.md)。SIGTERM 排空与注册/登录/聊天限流见 [docs/drain-and-limits.md](./docs/drain-and-limits.md)。
 
 ## 启动参数
 
@@ -104,6 +107,10 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 | `AUTH_JWT_SECRET` | JWT 密钥（connector + account 需一致）；集群 / `PITAYA_ENV=production` 禁止默认 `dev-change-me`，且至少 16 字符 |
 | `PITAYA_ENV` | `development`（默认）\| `production`；生产拒绝 `ALLOW_DEMO_LOGIN` |
 | `DATABASE_DSN` / `DATABASE_DRIVER` | 默认 SQLite 文件 `pitaya.db`；生产可 postgres/mysql DSN |
+| `RATE_LIMIT_REGISTER` / `RATE_LIMIT_LOGIN` / `RATE_LIMIT_CHAT` | 窗口内次数，默认 10 / 20 / 60；`0` 关闭该项 |
+| `RATE_LIMIT_WINDOW` | 限流窗口，默认 `1m` |
+| `RATE_LIMIT_DISABLED` | `1` 时关闭注册/登录/聊天限流 |
+| `DRAIN_TIMEOUT` | SIGTERM 排空等待上限，默认 `15s` |
 | `LUBAN_DATA_DIR` | Luban 导出 JSON 目录 |
 | `CFG_WATCH` | `1` 时监听配置目录 JSON 变更并自动 Reload |
 | `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload`、`GET /admin/cfg`、`GET /admin/sessions` 与 `/debug/pprof/`；生产缺省不设更安全 |

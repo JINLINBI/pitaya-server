@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 个人 **Pitaya 游戏服务器框架**起步仓库。当前阶段提供：
 
-- GORM 账户（注册/登录 JWT）+ connector 绑会话 + 大厅聊天
+- GORM 账户（注册/登录 JWT）+ connector 绑会话 + 大厅聊天；库表走版本化迁移（默认仍 SQLite）
 - Luban 服务端配置（`gen/cfg` + `data/cfg`）与 HTTP 热重载
 - TCP connector（可多实例）+ room 后端
 - CLI 客户端，可指定不同 `--addr` 验证多容器 hostPort 暴露
@@ -45,8 +45,8 @@ make build && make test
 ```
 cmd/server                    monolith | connector | account | room
 internal/bootstrap            装配 store / JWT / cfg.Manager / domain services
-internal/platform             db（仅连接）, auth, cfg 热更, env（集群校验 JWT/etcd/nats）
-internal/store                Models + AutoMigrate + Repository 构造
+internal/platform             db（仅连接）, auth, cfg 热更, env（集群校验 JWT/etcd/nats）, ratelimit, drain, sqlitebak
+internal/store                Models + 版本化迁移 + Repository 构造
 internal/domain/account       账户用例（无 Pitaya 依赖）
 internal/domain/mailbox       邮箱示例领域（无 Pitaya 依赖）
 internal/domain/friends       好友示例领域（申请/接受，无 Pitaya 依赖）
@@ -62,7 +62,9 @@ internal/obs                  请求 JSON 日志与 bind/join/RPC error 计数
 gen/cfg + data/cfg            Luban 生成物与 JSON 数据（全局限额 + 道具目录）
 configs/pitaya.yaml           Pitaya 运行时默认（环境变量与 flags 可覆盖）
 docs/adding-a-service.md      新服务注册约定
-docs/db-load-layer.md         DB 打开 / 迁移 / 仓储边界
+docs/db-load-layer.md         DB 打开 / 版本化迁移 / 仓储边界 / Postgres·MySQL overlay
+docs/sqlite-backup.md         SQLite 备份与恢复
+docs/drain-and-limits.md      SIGTERM 排空与敏感路由限流
 docs/cfg-hot-reload.md        Luban 热更、校验、集群 NATS 广播快照
 docs/observability.md         /healthz vs /readyz、请求日志、薄计数、pprof
 ```
@@ -90,7 +92,8 @@ CLI / 容器参数（对齐 BTA workload）：
 
 环境变量（平台）：
 
-- `DATABASE_DSN` / `DATABASE_DRIVER`（默认 SQLite `pitaya.db`）
+- `DATABASE_DSN` / `DATABASE_DRIVER`（默认 SQLite `pitaya.db`；Postgres/MySQL 见 db-load-layer）
+- `RATE_LIMIT_*` / `DRAIN_TIMEOUT`（注册登录聊天限流与 SIGTERM 排空）
 - `AUTH_JWT_SECRET`（集群 / production 禁止默认 `dev-change-me`，≥16 字符）
 - `PITAYA_ENV`（`development`\|`production`；生产拒绝 demo 登录）
 - `LUBAN_DATA_DIR`（默认 `data/cfg`）

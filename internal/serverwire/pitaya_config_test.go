@@ -113,6 +113,23 @@ pitaya:
 	}
 }
 
+func TestApplyDrainEnablesAndSetsTimeout(t *testing.T) {
+	cfg := config.NewDefaultPitayaConfig()
+	if cfg.Session.Drain.Enabled {
+		t.Fatal("default drain should be off")
+	}
+	ApplyDrain(cfg, 8*time.Second)
+	if !cfg.Session.Drain.Enabled {
+		t.Fatal("drain should be enabled")
+	}
+	if cfg.Session.Drain.Timeout != 8*time.Second {
+		t.Fatalf("timeout=%s", cfg.Session.Drain.Timeout)
+	}
+	if cfg.Session.Drain.Period != 200*time.Millisecond {
+		t.Fatalf("period=%s", cfg.Session.Drain.Period)
+	}
+}
+
 func TestResolvePitayaConfigPath(t *testing.T) {
 	t.Setenv("PITAYA_CONFIG", "")
 	if got := ResolvePitayaConfigPath(""); got != DefaultPitayaConfigPath {

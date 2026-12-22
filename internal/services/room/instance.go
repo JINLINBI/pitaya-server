@@ -298,6 +298,9 @@ func (r *Room) Say(ctx context.Context, req *SayReq) {
 	if err != nil {
 		return
 	}
+	if !r.allowChat(s, "room.say") {
+		return
+	}
 	roomID := strings.TrimSpace(req.RoomID)
 	if roomID == "" || !r.owned.has(roomID) {
 		return

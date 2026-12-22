@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 	"github.com/topfreegames/pitaya/v3/pkg/config"
@@ -49,6 +50,22 @@ func LoadPitayaConfig(path string) (*config.PitayaConfig, error) {
 	}
 	syncGroupsEtcdFromSD(cfg)
 	return cfg, nil
+}
+
+// ApplyDrain 打开 Pitaya SIGTERM session drain，超时与 DRAIN_TIMEOUT 对齐。
+// 镜像未打包 YAML 时也必须开启，否则 SIGTERM 会立刻退出。
+func ApplyDrain(cfg *config.PitayaConfig, timeout time.Duration) {
+	if cfg == nil {
+		return
+	}
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	cfg.Session.Drain.Enabled = true
+	cfg.Session.Drain.Timeout = timeout
+	if cfg.Session.Drain.Period <= 0 || cfg.Session.Drain.Period > time.Second {
+		cfg.Session.Drain.Period = 200 * time.Millisecond
+	}
 }
 
 // syncGroupsEtcdFromSD 让 Groups 与 SD 使用同一组 etcd endpoints（YAML 只写了 cluster.sd 时）。

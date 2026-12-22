@@ -1,0 +1,83 @@
+package drain
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestGateRejectsAfterBegin(t *testing.T) {
+	g := New(time.Second)
+	before, after := hooks(g)
+	ctx := context.Background()
+	ctx, _, err := before(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Inflight() != 1 {
+		t.Fatalf("inflight=%d", g.Inflight())
+	}
+	if _, err := after(ctx, "ok", nil); err != nil {
+		t.Fatal(err)
+	}
+	if g.Inflight() != 0 {
+		t.Fatalf("after inflight=%d", g.Inflight())
+	}
+
+	g.Begin()
+	_, _, err = before(context.Background(), nil)
+	if err == nil {
+		t.Fatal("want draining error")
+	}
+	if !errors.Is(err, ErrDraining) && err.Error() != ErrDraining.Error() {
+		// pitaya.Error 包装后 Error() 仍是原文
+		if err.Error() != "server draining" {
+			t.Fatalf("got %v", err)
+		}
+	}
+}
+
+func TestWaitReturnsWhenIdle(t *testing.T) {
+	g := New(time.Second)
+	g.inflight.Store(1)
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		g.inflight.Store(0)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := g.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWaitTimeout(t *testing.T) {
+	g := New(time.Second)
+	g.inflight.Store(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	if err := g.Wait(ctx); err == nil {
+		t.Fatal("want timeout")
+	}
+}
+
+func TestHoldSessionCount(t *testing.T) {
+	g := New(time.Second)
+	h := NewHold(g, nil, nil)
+	if h.SessionCount() != 0 {
+		t.Fatal("idle hold should report 0")
+	}
+	h.StartSessionDraining()
+	if !g.Draining() {
+		t.Fatal("should be draining")
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if h.SessionCount() == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("hold did not finish")
+}

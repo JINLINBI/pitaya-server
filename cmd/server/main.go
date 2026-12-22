@@ -12,6 +12,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/bootstrap"
 	"github.com/JINLINBI/pitaya-server/internal/health"
 	"github.com/JINLINBI/pitaya-server/internal/obs"
+	"github.com/JINLINBI/pitaya-server/internal/platform/drain"
 	"github.com/JINLINBI/pitaya-server/internal/platform/env"
 	"github.com/JINLINBI/pitaya-server/internal/platform/pitayalog"
 	"github.com/JINLINBI/pitaya-server/internal/serverwire"
@@ -84,6 +85,8 @@ func main() {
 	} else {
 		log.Printf("pitaya config %s not found, using built-in defaults", cfgPath)
 	}
+	serverwire.ApplyDrain(pitayaCfg, platform.Settings.DrainTimeout)
+	log.Printf("graceful drain enabled timeout=%s (SIGTERM)", platform.Settings.DrainTimeout)
 
 	switch mode {
 	case "monolith", "standalone":
@@ -104,7 +107,17 @@ func connDeps(p *bootstrap.Platform) connector.Deps {
 }
 
 func acctDeps(p *bootstrap.Platform) account.Deps {
-	return account.Deps{Accounts: p.Accounts}
+	return account.Deps{Accounts: p.Accounts, RegisterLimit: p.RegisterLimit, LoginLimit: p.LoginLimit}
+}
+
+func newDrainGate(p *bootstrap.Platform) *drain.Gate {
+	return drain.New(p.Settings.DrainTimeout)
+}
+
+func registerDrain(app pitaya.Pitaya, gate *drain.Gate, acc acceptor.Acceptor, pool session.SessionPool) {
+	if err := app.RegisterModule(drain.NewHold(gate, acc, pool), "drain"); err != nil {
+		log.Fatalf("drain module: %v", err)
+	}
 }
 
 // scaffold:deps:begin
@@ -156,15 +169,19 @@ func applyServerIdentity(builder *pitaya.Builder, svType string, nodeID int) str
 
 func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platform, cfg *config.PitayaConfig) {
 	builder := pitaya.NewDefaultBuilder(true, "connector", pitaya.Standalone, map[string]string{}, *cfg)
-	builder.AddAcceptor(acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port)))
+	acc := acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port))
+	builder.AddAcceptor(acc)
 	attachGroups(builder, false, cfg)
 	sid := applyServerIdentity(builder, "connector", nodeID)
 	obs.Attach(builder, sid)
+	gate := newDrainGate(platform)
+	drain.Attach(builder, gate)
 
 	var app pitaya.Pitaya
 	room.AttachFrontendLeaveHook(builder.SessionPool, &app)
 	app = builder.Build()
 	defer app.Shutdown()
+	registerDrain(app, gate, acc, builder.SessionPool)
 	attachSessionDump(hs, builder.SessionPool)
 
 	registerFrontend(app, platform)
@@ -185,16 +202,20 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	serverwire.ApplyClusterEnv(cfg)
 
 	builder := pitaya.NewDefaultBuilder(true, "connector", pitaya.Cluster, map[string]string{}, *cfg)
-	builder.AddAcceptor(acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port)))
+	acc := acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port))
+	builder.AddAcceptor(acc)
 	attachGroups(builder, true, cfg)
 	sid := applyServerIdentity(builder, "connector", nodeID)
 	obs.Attach(builder, sid)
+	gate := newDrainGate(platform)
+	drain.Attach(builder, gate)
 
 	var app pitaya.Pitaya
 	// 大厅退组必须在 frontend：backend room.Join 无法注册 session.OnClose。
 	room.AttachFrontendLeaveHook(builder.SessionPool, &app)
 	app = builder.Build()
 	defer app.Shutdown()
+	registerDrain(app, gate, acc, builder.SessionPool)
 	attachSessionDump(hs, builder.SessionPool)
 
 	registerFrontend(app, platform)
@@ -216,8 +237,11 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 	attachGroups(builder, true, cfg)
 	sid := applyServerIdentity(builder, svType, nodeID)
 	obs.Attach(builder, sid)
+	gate := newDrainGate(platform)
+	drain.Attach(builder, gate)
 	app := builder.Build()
 	defer app.Shutdown()
+	registerDrain(app, gate, nil, builder.SessionPool)
 	attachSessionDump(hs, builder.SessionPool)
 
 	if withAccount {
@@ -288,6 +312,9 @@ func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Pl
 		cfgGet = platform.Cfg.Get
 	}
 	r := room.New(app, frontendType, cfgGet)
+	if platform != nil {
+		r.SetChatLimiter(platform.ChatLimit)
+	}
 	app.Register(r,
 		component.WithName("room"),
 		component.WithNameFunc(strings.ToLower),
