@@ -11,6 +11,8 @@ make new-service NAME=inventory
 # 等价: ./scripts/new-service.sh inventory
 ```
 
+**默认**把需库业务挂在 `account` 同进程，集群短路由前缀为 `account.<name>.*`。只有显式指定独立 backend 时才会登记新的 `--type`。
+
 生成并**默认自动挂载**：
 
 | 路径 | 内容 |
@@ -19,8 +21,8 @@ make new-service NAME=inventory
 | `internal/services/<name>/` | `deps.go` + `<name>.go`（已接 `sessionx.RequireUID`） |
 | `internal/store/store.go` | `Models` + `Store` 字段 + `fromDB` `NewRepository`（`scaffold:*` 标记块） |
 | `internal/bootstrap/bootstrap.go` | `Platform` 字段 + `NewService(..., cfg.Get)` |
-| `cmd/server/main.go` | `registerX` + monolith / account 调用 |
-| `cmd/client/main.go` | 集群 `accountColocated` 前缀（短路由 → `account.<name>.*`） |
+| `cmd/server/main.go` | `registerX` + monolith；默认再挂 `account` |
+| `cmd/client/main.go` | 默认集群 `accountColocated` 前缀（短路由 → `account.<name>.*`） |
 
 常用标志：
 
@@ -28,12 +30,56 @@ make new-service NAME=inventory
 ./scripts/new-service.sh inventory --dry-run    # 打印挂载 diff，不写挂载文件（仍生成骨架）
 ./scripts/new-service.sh inventory --no-wire    # 只生成骨架
 ./scripts/new-service.sh inventory --wire-only  # 骨架已有时只挂载
+./scripts/new-service.sh quest --type quest     # 挂到独立需库 backend --type quest
+make new-service NAME=quest TYPE=quest
 ```
 
 挂载逻辑在 `scripts/lib/wire_service.py`，只改 `// scaffold:...:begin/end` 标记块，可重复执行（幂等）。自测：`./scripts/new-service_test.sh`。
 
 > 优先用单词名（`inventory`）。蛇形名（`quest_log`）会生成包名 `questlog`，能编译但不符合常见 Go 目录=包名习惯。  
 > 勿用已有服务 / `--type` / 挂载文件已占用标识（如 `mail`、`acct`、`config`、`db`、`frontend`）；脚本与 `wire_service.py` 会拒绝冲突名。
+
+### 独立 `--type`（需库 backend）
+
+未知 `--type` 启动即失败。内置角色仍是 `connector` / `room` / `account` / `monolith`。
+
+要把持久化服务拆出 `account`，显式传入 `--type`（可与服务名相同，也可多个服务共用一个新 type）：
+
+```bash
+# 登记 --type quest，进程需库；/readyz 会 ping DB
+./scripts/new-service.sh quest --type quest
+# 第二个服务挂到同一独立 backend
+./scripts/new-service.sh guild --type quest --wire-only   # 须先有骨架；或直接 quest 生成后再做 guild
+```
+
+脚手架会额外改：
+
+| 路径 | 内容 |
+|------|------|
+| `internal/servertypes/types.go` | `scaffold:backend-types` 追加 `{Name, NeedDB: true}` |
+| `cmd/server/main.go` | `scaffold:typed-handlers` 按 `svType` 注册；`scaffold:monolith-extra-handlers` 让单体仍挂该服务 |
+| `cmd/client/main.go` | `scaffold:independent-services`：短路由 `<name>.*` → `<type>.<name>.*` |
+
+集群启动示例（需 etcd / NATS / JWT，与 account 相同）：
+
+```bash
+AUTH_JWT_SECRET=compose-dev-secret \
+PITAYA_ETCD_ENDPOINTS=127.0.0.1:2379 \
+PITAYA_NATS_URL=nats://127.0.0.1:4222 \
+DATABASE_DSN=quest.db \
+go run ./cmd/server --type quest --node_id 20 --health_port 18086
+```
+
+- `env.NeedDB("quest")` 为 true，bootstrap 开库并装配领域服务。
+- `/readyz` 在集群 etcd/NATS 之外还会 ping DB。
+- 单体仍注册该服务，客户端两段路由 `<name>.ping` 不变。
+- 集群 CLI `--cluster` 发 `quest.quest.ping`（type 与服务名相同时）。
+- `--type account` 或不写 `--type`：行为与原来一致，不登记新 type。
+- 不能把业务挂到 `room` / `connector` / `monolith`；无库的 Group/sticky 服务仍对照现有 `room` 手写，不在本脚手架范围。
+- 独立进程若与 account 同机跑 SQLite，请换 `DATABASE_DSN`（或改用共享 Postgres/MySQL），避免抢同一文件。
+- `--wire-only` 续挂独立服务时必须再次带上同一个 `--type`。
+
+登记后 `cmd/server --type quest` 可启动；BTA / compose 模板本切片不改，需要时自行加 workload。
 
 ## 1. Domain（`internal/domain/<name>/`）
 
@@ -92,26 +138,27 @@ DB 边界见 [db-load-layer.md](./db-load-layer.md)。启动走版本化迁移�
 | 模式 | 怎么挂 |
 |------|--------|
 | `monolith` / `standalone` | `app.Register`；客户端两段路由 `service.method` |
-| 集群 backend（需 DB，如 account） | 只 `Register` handler；默认与 account 同进程 |
+| 集群 backend（需 DB，默认 account） | 只 `Register` handler；默认与 account 同进程 |
+| 集群独立 `--type`（`--type quest`） | 只在该 backend 与 monolith 注册；`NeedDB` 含该 type |
 | 仅前端（connector） | 一般不挂业务；客户端用三元组 `serverType.service.method` 经 connector 转发 |
 
 集群路由示例：进程 `--type account` 上的 `mailbox.send` → 客户端发 `account.mailbox.send`（CLI：`--cluster`）。  
-CLI 前缀来自 `cmd/client` 的 `accountColocated`（`scaffold:account-services`）；新服务名由脚手架追加，无需再改 map。
+默认 CLI 前缀来自 `cmd/client` 的 `accountColocated`（`scaffold:account-services`）；独立 type 来自 `independentServices`（`scaffold:independent-services`）。新服务名由脚手架追加，无需再改 map。
 
-`cmd/server` 标记块：`scaffold:service-imports` / `deps` / `account-handlers`（monolith 与 account 各一处）/ `register-funcs`。
+`cmd/server` 标记块：`scaffold:service-imports` / `deps` / `account-handlers`（monolith 与 account 各一处）/ `monolith-extra-handlers` / `typed-handlers` / `register-funcs`。
 
 路由名 = 组件名 + 方法名小写，如 `mailbox.send` / `friends.request`；占位骨架为 `<name>.ping`。
 
 ## 5. 清单
 
-- [ ] `make new-service NAME=...`（默认已挂载；或 `--no-wire` 后手工改标记块）
+- [ ] `make new-service NAME=...`（默认已挂载到 account；独立进程加 `TYPE=...`；或 `--no-wire` 后手工改标记块）
 - [ ] domain 单元测试（不启 Pitaya）
 - [ ] 新表已写入三套 driver 的版本化迁移（勿只靠 AutoMigrate）
 - [ ] handler 使用 `sessionx.RequireUID` / `RequireSession`
 - [ ] 限额读 `cfg` / `TbGlobalConfig`（需要时）
 - [ ] `go test ./...`
 - [ ] 单体：`AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250`
-- [ ] 集群：业务挂在带 DB 的 backend；`make verify`
+- [ ] 集群：业务挂在带 DB 的 backend（默认 account，或独立 `--type`）；`make verify` 仍覆盖默认集群
 
 ## 反模式
 
@@ -120,3 +167,4 @@ CLI 前缀来自 `cmd/client` 的 `accountColocated`（`scaffold:account-service
 - services 直接 import `bootstrap`（用 `Deps` 注入）
 - 各 handler 各自复制「取 session / 判 UID」逻辑（用 `sessionx`）
 - 删掉或绕开 `scaffold:*` 标记后又手改多处（下次脚手架无法幂等挂载）
+- 未写 `--type` 却手工把服务只挂到新进程，导致 `NeedDB` / CLI 前缀 / monolith 漏挂

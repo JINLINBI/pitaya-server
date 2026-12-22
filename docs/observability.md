@@ -7,7 +7,7 @@
 | 路径 | 含义 | 失败条件 |
 |------|------|----------|
 | `GET /healthz` | **进程存活**（liveness） | 尚未 `SetReady`（Pitaya 即将 `Start`） |
-| `GET /readyz` | **依赖就绪**（readiness） | 未启动；集群下 etcd / NATS 不可达；`NeedDB` 进程（`monolith` / `account`）DB ping 失败 |
+| `GET /readyz` | **依赖就绪**（readiness） | 未启动；集群下 etcd / NATS 不可达；`NeedDB` 进程（`monolith` / `account`，以及脚手架登记且 `NeedDB` 的独立 backend）DB ping 失败 |
 
 `/healthz` 在依赖短暂故障时仍返回 `200 ok`，避免编排把还活着的进程杀掉。流量是否接入看 `/readyz`：成功 `{"status":"ready"}`，失败 503 且 `checks` 带原因。
 

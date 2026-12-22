@@ -259,14 +259,111 @@ def underscore_pkg_collisions(texts: list[str], name: str, pkg: str) -> list[str
     return found
 
 
-def check_collisions(root: Path, name: str, pkg: str, pascal: str) -> None:
+BUILTIN_BACKENDS = frozenset({"account", "connector", "room", "monolith", "standalone", "frontend"})
+COLOCATED_SERVICES = frozenset({"mailbox", "friends", "inventory", "account", "room", "connector"})
+
+
+def extra_backend_names(root: Path) -> set[str]:
+    path = root / "internal/servertypes/types.go"
+    text = read(path)
+    names: set[str] = set()
+    for m in find_blocks(text, "backend-types"):
+        for hit in re.finditer(r'Name:\s*"([a-z][a-z0-9_]*)"', m.group("body")):
+            names.add(hit.group(1))
+    return names
+
+
+def block_body(text: str, marker: str, path: Path) -> str:
+    blocks = ensure_block(text, marker, path)
+    return "\n".join(m.group("body") for m in blocks)
+
+
+def pascal_from_name(name: str) -> str:
+    return "".join(p[:1].upper() + p[1:] for p in name.split("_") if p)
+
+
+def mounted_backend(root: Path, name: str, pascal: str) -> str | None:
+    """若服务已挂到某 backend，返回 type 名；未挂载返回 None。"""
+    client_path = root / "cmd/client/main.go"
+    server_path = root / "cmd/server/main.go"
+    client = read(client_path)
+    server = read(server_path)
+    indep = block_body(client, "independent-services", client_path)
+    m = re.search(
+        rf'\{{\s*"{re.escape(name)}"\s*,\s*"([a-z][a-z0-9_]*)"\s*\}}',
+        indep,
+    )
+    if m:
+        return m.group(1)
+    colocated = block_body(client, "account-services", client_path)
+    if line_present(colocated, f'"{name}",'):
+        return "account"
+    typed = block_body(server, "typed-handlers", server_path)
+    hit = re.search(
+        rf'if svType == "([a-z][a-z0-9_]*)" \{{\s*register{re.escape(pascal)}\(app, platform\)',
+        typed,
+    )
+    if hit:
+        return hit.group(1)
+    account_handlers = block_body(server, "account-handlers", server_path)
+    if f"register{pascal}(app, platform)" in account_handlers:
+        return "account"
+    extra_mono = block_body(server, "monolith-extra-handlers", server_path)
+    if f"register{pascal}(app, platform)" in extra_mono:
+        # 半截：已挂 monolith，独立 type 以 servertypes 或调用方为准；视为已独立挂载但 type 未知时返回空串以外
+        extras = extra_backend_names(root)
+        if name in extras:
+            return name
+        if len(extras) == 1:
+            return next(iter(extras))
+    return None
+
+
+def service_route_names(root: Path) -> set[str]:
+    client_path = root / "cmd/client/main.go"
+    client = read(client_path)
+    names = set(COLOCATED_SERVICES)
+    colocated = block_body(client, "account-services", client_path)
+    for ln in colocated.splitlines():
+        m = re.fullmatch(r'\s*"([a-z][a-z0-9_]*)",\s*', ln)
+        if m:
+            names.add(m.group(1))
+    indep = block_body(client, "independent-services", client_path)
+    for m in re.finditer(r'\{\s*"([a-z][a-z0-9_]*)"\s*,\s*"([a-z][a-z0-9_]*)"\s*\}', indep):
+        names.add(m.group(1))
+    return names
+
+
+def validate_backend_type(root: Path, name: str, backend_type: str) -> str:
+    backend_type = backend_type.strip().lower()
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", backend_type):
+        fail(f"--backend-type 须匹配 ^[a-z][a-z0-9_]*$ ，收到: {backend_type!r}")
+    if backend_type in BUILTIN_BACKENDS and backend_type != "account":
+        fail(f"--backend-type {backend_type!r} 为内置进程角色，不能作为独立业务 backend")
+    extras = extra_backend_names(root)
+    routes = service_route_names(root)
+    if backend_type != "account" and backend_type in routes and backend_type not in extras:
+        fail(f"--backend-type {backend_type!r} 与已有服务名冲突")
+    if name in extras and backend_type != name:
+        fail(f"服务名 {name!r} 已是独立 --type，不能挂到 {backend_type!r}")
+    return backend_type
+
+
+def check_collisions(root: Path, name: str, pkg: str, pascal: str, backend_type: str) -> None:
     """拒绝与挂载文件已有标识冲突的新服务名（同名续挂除外）。"""
     server_path = root / "cmd/server/main.go"
     store_path = root / "internal/store/store.go"
     boot_path = root / "internal/bootstrap/bootstrap.go"
+    types_path = root / "internal/servertypes/types.go"
     server = read(server_path)
     store = read(store_path)
     boot = read(boot_path)
+    types = read(types_path)
+
+    backend_type = validate_backend_type(root, name, backend_type)
+    mounted = mounted_backend(root, name, pascal)
+    if mounted and mounted != backend_type:
+        fail(f"服务 {name!r} 已挂在 --type {mounted}，不能改挂到 {backend_type}")
 
     # 关键字/遮蔽始终拒绝（即使误判续挂也不能放过）
     if pkg in GO_RESERVED or name in GO_RESERVED:
@@ -297,6 +394,7 @@ def check_collisions(root: Path, name: str, pkg: str, pascal: str) -> None:
         ("cmd/server", server),
         ("store", store),
         ("bootstrap", boot),
+        ("servertypes", types),
     ):
         if pkg in imported_names(text):
             problems.append(f"{label} 的 import 本地名已占用 {pkg!r}")
@@ -355,7 +453,7 @@ def wire_bootstrap(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, 
     return path, before, text, any_changed
 
 
-def wire_server(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, str, str, bool]:
+def wire_server(root: Path, name: str, pkg: str, pascal: str, backend_type: str) -> tuple[Path, str, str, bool]:
     path = root / "cmd/server/main.go"
     before = read(path)
     text = before
@@ -374,8 +472,23 @@ def wire_server(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, str
     text, ch = append_snippet_to_blocks(text, "deps", deps_snippet, path, f"func {deps_fn}(")
     any_changed |= ch
 
-    text, ch = append_line_to_blocks(text, "account-handlers", f"register{pascal}(app, platform)", path)
-    any_changed |= ch
+    if backend_type == "account":
+        text, ch = append_line_to_blocks(text, "account-handlers", f"register{pascal}(app, platform)", path)
+        any_changed |= ch
+    else:
+        text, ch = append_line_to_blocks(
+            text, "monolith-extra-handlers", f"register{pascal}(app, platform)", path
+        )
+        any_changed |= ch
+        typed_snippet = (
+            f'\tif svType == "{backend_type}" {{\n'
+            f"\t\tregister{pascal}(app, platform)\n"
+            f"\t}}\n"
+        )
+        text, ch = append_snippet_to_blocks(
+            text, "typed-handlers", typed_snippet, path, f'register{pascal}(app, platform)'
+        )
+        any_changed |= ch
 
     reg_snippet = (
         f"func register{pascal}(app pitaya.Pitaya, platform *bootstrap.Platform) {{\n"
@@ -394,10 +507,32 @@ def wire_server(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, str
     return path, before, text, any_changed
 
 
-def wire_client(root: Path, name: str) -> tuple[Path, str, str, bool]:
+def wire_client(root: Path, name: str, backend_type: str) -> tuple[Path, str, str, bool]:
     path = root / "cmd/client/main.go"
     before = read(path)
-    text, ch = append_line_to_blocks(text := before, "account-services", f'"{name}",', path)
+    if backend_type == "account":
+        text, ch = append_line_to_blocks(text := before, "account-services", f'"{name}",', path)
+        return path, before, text, ch
+    text, ch = append_line_to_blocks(
+        before, "independent-services", f'{{"{name}", "{backend_type}"}},', path
+    )
+    return path, before, text, ch
+
+
+def wire_servertypes(root: Path, backend_type: str) -> tuple[Path, str, str, bool]:
+    path = root / "internal/servertypes/types.go"
+    before = read(path)
+    if backend_type == "account":
+        return path, before, before, False
+    blocks = find_blocks(before, "backend-types")
+    if blocks and f'Name: "{backend_type}"' in blocks[0].group("body"):
+        return path, before, before, False
+    text, ch = append_line_to_blocks(
+        before,
+        "backend-types",
+        f'{{Name: "{backend_type}", NeedDB: true}},',
+        path,
+    )
     return path, before, text, ch
 
 
@@ -408,18 +543,25 @@ def main() -> None:
     ap.add_argument("--name", required=True, help="服务名（目录名，可含下划线）")
     ap.add_argument("--pkg", required=True, help="Go 包名")
     ap.add_argument("--pascal", required=True, help="导出类型前缀")
+    ap.add_argument(
+        "--backend-type",
+        default="account",
+        help="挂载的集群 backend --type；默认 account（同进程）",
+    )
     args = ap.parse_args()
 
     root = Path(args.root).resolve()
     name, pkg, pascal = args.name, args.pkg, args.pascal
+    backend_type = validate_backend_type(root, name, args.backend_type)
 
-    check_collisions(root, name, pkg, pascal)
+    check_collisions(root, name, pkg, pascal, backend_type)
 
     results = [
         wire_store(root, name, pkg, pascal),
         wire_bootstrap(root, name, pkg, pascal),
-        wire_server(root, name, pkg, pascal),
-        wire_client(root, name),
+        wire_server(root, name, pkg, pascal, backend_type),
+        wire_client(root, name, backend_type),
+        wire_servertypes(root, backend_type),
     ]
 
     any_changed = False

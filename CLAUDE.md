@@ -77,6 +77,7 @@ docs/observability.md         /healthz vs /readyz、请求日志、薄计数、p
 | `connector` | 集群 frontend；TCP acceptor；需 etcd + nats |
 | `room` | 集群 backend；大厅 handler；需 etcd + nats |
 | `account` | 集群 backend；账户/邮箱/好友与 DB；仅 Register handler；需 etcd + nats |
+| 脚手架 `--type` | 独立集群 backend；`make new-service NAME=... TYPE=...` 登记；需库时 `NeedDB` 与 `/readyz` DB ping 包含该 type；默认仍把新持久化服务挂在 `account` |
 
 环境变量（集群）：
 
@@ -110,7 +111,7 @@ CLI / 容器参数（对齐 BTA workload）：
 
 单体两段：`account.register` → `connector.bind` → `room.join` / `mailbox.*` / `friends.*` / `inventory.*`。
 
-集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`、`account.friends.*`、`account.inventory.*`；`connector.bind` 仍两段。
+集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`、`account.friends.*`、`account.inventory.*`；独立 `--type` 为 `<type>.<service>.*`；`connector.bind` 仍两段。
 
 Push：`onMessage` / `onNewUser` / `onMembers`。大厅 group：`lobby`；实例房 group：`inst:{roomId}`（`room.create` / `enter` / `say` / `exit`，粘 `serverId`）。`GroupBroadcast` frontend 类型固定 `connector`。
 

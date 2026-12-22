@@ -30,4 +30,14 @@ func TestNewRouterClusterPrefixes(t *testing.T) {
 			t.Fatalf("%s: want %q got %q", in, want, got)
 		}
 	}
+	for _, pair := range independentServices {
+		if len(pair) != 2 {
+			t.Fatalf("independentServices entry: %v", pair)
+		}
+		short := pair[0] + ".ping"
+		want := pair[1] + "." + pair[0] + ".ping"
+		if got := rt(short); got != want {
+			t.Fatalf("%s: want %q got %q", short, want, got)
+		}
+	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/platform/drain"
 	"github.com/JINLINBI/pitaya-server/internal/platform/env"
 	"github.com/JINLINBI/pitaya-server/internal/platform/pitayalog"
+	"github.com/JINLINBI/pitaya-server/internal/servertypes"
 	"github.com/JINLINBI/pitaya-server/internal/serverwire"
 	"github.com/JINLINBI/pitaya-server/internal/services/account"
 	"github.com/JINLINBI/pitaya-server/internal/services/connector"
@@ -33,7 +34,7 @@ import (
 )
 
 func main() {
-	svType := flag.String("type", "connector", "server type: connector | room | account | monolith")
+	svType := flag.String("type", "connector", "server type: connector | room | account | monolith | <scaffolded backend>")
 	port := flag.Int("port", 3250, "TCP acceptor port (frontend only)")
 	nodeID := flag.Int("node_id", 0, "node id；未设 PITAYA_SERVER_ID/SERIAL 时推导稳定 server.ID（{type}-{node_id}）")
 	healthPort := flag.Int("health_port", 8008, "HTTP health check port")
@@ -41,7 +42,10 @@ func main() {
 	flag.Parse()
 
 	mode := strings.ToLower(strings.TrimSpace(*svType))
-	cluster := mode != "monolith" && mode != "standalone"
+	if !servertypes.Known(mode) {
+		log.Fatalf("unknown --type %q (want %s)", *svType, servertypes.KnownHelp())
+	}
+	cluster := servertypes.IsCluster(mode)
 
 	pitayalog.Init(!cluster)
 
@@ -93,12 +97,14 @@ func main() {
 		runMonolith(*port, *nodeID, hs, platform, pitayaCfg)
 	case "connector":
 		runClusterFrontend(*port, *nodeID, hs, platform, pitayaCfg)
-	case "room":
-		runClusterBackend("room", *nodeID, hs, platform, pitayaCfg, false)
-	case "account":
-		runClusterBackend("account", *nodeID, hs, platform, pitayaCfg, true)
+	case "room", "account":
+		runClusterBackend(mode, *nodeID, hs, platform, pitayaCfg)
 	default:
-		log.Fatalf("unknown --type %q (want connector|room|account|monolith)", *svType)
+		if servertypes.IsExtraBackend(mode) {
+			runClusterBackend(mode, *nodeID, hs, platform, pitayaCfg)
+			return
+		}
+		log.Fatalf("unknown --type %q (want %s)", *svType, servertypes.KnownHelp())
 	}
 }
 
@@ -191,6 +197,8 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	registerFriends(app, platform)
 	registerInventory(app, platform)
 	// scaffold:account-handlers:end
+	// scaffold:monolith-extra-handlers:begin
+	// scaffold:monolith-extra-handlers:end
 	registerRoom(app, "connector", platform)
 
 	hs.SetReady(true)
@@ -230,7 +238,7 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	app.Start()
 }
 
-func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *bootstrap.Platform, cfg *config.PitayaConfig, withAccount bool) {
+func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *bootstrap.Platform, cfg *config.PitayaConfig) {
 	serverwire.ApplyClusterEnv(cfg)
 
 	builder := pitaya.NewDefaultBuilder(false, svType, pitaya.Cluster, map[string]string{}, *cfg)
@@ -244,7 +252,8 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 	registerDrain(app, gate, nil, builder.SessionPool)
 	attachSessionDump(hs, builder.SessionPool)
 
-	if withAccount {
+	switch svType {
+	case "account":
 		// 仅 Register handler：客户端经 connector 用三元组路由转发（account.account.*）。
 		registerAccount(app, platform)
 		// scaffold:account-handlers:begin
@@ -254,10 +263,14 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 		// scaffold:account-handlers:end
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
-	} else {
+	case "room":
 		registerRoom(app, "connector", platform)
 		log.Printf("room backend started server_id=%s groups=etcd etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
+	default:
+		registerTypedBackend(app, svType, platform)
+		log.Printf("%s backend started server_id=%s etcd=%v nats=%s need_db=%v",
+			svType, sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect, env.NeedDB(svType))
 	}
 
 	hs.SetReady(true)
@@ -305,6 +318,12 @@ func registerInventory(app pitaya.Pitaya, platform *bootstrap.Platform) {
 }
 
 // scaffold:register-funcs:end
+
+// registerTypedBackend 注册脚手架挂到独立 --type 上的 handler。
+func registerTypedBackend(app pitaya.Pitaya, svType string, platform *bootstrap.Platform) {
+	// scaffold:typed-handlers:begin
+	// scaffold:typed-handlers:end
+}
 
 func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Platform) {
 	var cfgGet func() *gencfg.Tables

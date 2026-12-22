@@ -13,17 +13,23 @@ DOMAIN="internal/domain/${PROBE}"
 SVC="internal/services/${PROBE}"
 BACKUP="$(mktemp -d)"
 
+TYPE_PROBE="xzbackend"
+TYPE_DOMAIN="internal/domain/${TYPE_PROBE}"
+TYPE_SVC="internal/services/${TYPE_PROBE}"
+
 cp internal/store/store.go "$BACKUP/store.go"
 cp internal/bootstrap/bootstrap.go "$BACKUP/bootstrap.go"
 cp cmd/server/main.go "$BACKUP/server_main.go"
 cp cmd/client/main.go "$BACKUP/client_main.go"
+cp internal/servertypes/types.go "$BACKUP/types.go"
 
 cleanup() {
-  rm -rf "$DOMAIN" "$SVC"
+  rm -rf "$DOMAIN" "$SVC" "$TYPE_DOMAIN" "$TYPE_SVC"
   cp "$BACKUP/store.go" internal/store/store.go
   cp "$BACKUP/bootstrap.go" internal/bootstrap/bootstrap.go
   cp "$BACKUP/server_main.go" cmd/server/main.go
   cp "$BACKUP/client_main.go" cmd/client/main.go
+  cp "$BACKUP/types.go" internal/servertypes/types.go
   rm -rf "$BACKUP"
 }
 trap cleanup EXIT
@@ -92,9 +98,56 @@ grep -q "register${PASCAL}" cmd/server/main.go
 grep -q "\"${PROBE}\"" cmd/client/main.go
 echo "  resume ok"
 
+echo "== 默认仍挂 account，不写独立 --type =="
+grep -q "\"${PROBE}\"" cmd/client/main.go
+if grep -q "scaffold:independent-services:begin" -A2 cmd/client/main.go | grep -q "$PROBE"; then
+  echo "错误: 默认挂载不应写入 independent-services" >&2
+  exit 1
+fi
+if grep -q "Name: \"${PROBE}\"" internal/servertypes/types.go; then
+  echo "错误: 默认挂载不应登记独立 backend type" >&2
+  exit 1
+fi
+
+echo "== --type room / mailbox 应拒绝 =="
+for bad_type in room connector monolith mailbox; do
+  rm -rf "$TYPE_DOMAIN" "$TYPE_SVC"
+  if ./scripts/new-service.sh "${TYPE_PROBE}" --type "$bad_type" >/tmp/new-service-bad-type.txt 2>&1; then
+    echo "错误: 期望拒绝 --type $bad_type" >&2
+    cat /tmp/new-service-bad-type.txt >&2
+    exit 1
+  fi
+  echo "  rejected --type $bad_type"
+done
+rm -rf "$TYPE_DOMAIN" "$TYPE_SVC"
+
+echo "== 独立 --type 挂载（需库 backend）=="
+rm -rf "$TYPE_DOMAIN" "$TYPE_SVC"
+./scripts/new-service.sh "$TYPE_PROBE" --type "$TYPE_PROBE" >/tmp/new-service-typed.txt
+grep -q "Name: \"${TYPE_PROBE}\"" internal/servertypes/types.go
+grep -q "NeedDB: true" internal/servertypes/types.go
+grep -q "if svType == \"${TYPE_PROBE}\"" cmd/server/main.go
+grep -q "registerXzbackend(app, platform)" cmd/server/main.go
+grep -q "{\"${TYPE_PROBE}\", \"${TYPE_PROBE}\"}" cmd/client/main.go
+if grep -A20 "scaffold:account-services:begin" cmd/client/main.go | grep -q "\"${TYPE_PROBE}\""; then
+  echo "错误: 独立 type 不应写入 accountColocated" >&2
+  exit 1
+fi
+# 默认探测名仍在 account
+grep -q "\"${PROBE}\"" cmd/client/main.go
+
+echo "== 已挂独立 type 后不得改挂 account =="
+if ./scripts/new-service.sh "$TYPE_PROBE" --wire-only >/tmp/new-service-remount.txt 2>&1; then
+  echo "错误: 期望拒绝把 ${TYPE_PROBE} 从独立 type 改挂 account" >&2
+  cat /tmp/new-service-remount.txt >&2
+  exit 1
+fi
+grep -Eqi "已挂在|不能改挂|不能挂到|独立 --type" /tmp/new-service-remount.txt
+
 echo "== go test/build =="
 go test "./internal/domain/${PROBE}/" "./internal/services/${PROBE}/"
-go test ./internal/store/ ./internal/bootstrap/
+go test "./internal/domain/${TYPE_PROBE}/" "./internal/services/${TYPE_PROBE}/"
+go test ./internal/store/ ./internal/bootstrap/ ./internal/servertypes/ ./internal/platform/env/ ./internal/health/ ./cmd/client/
 go build -o /tmp/pitaya-server-scaffold-probe ./cmd/server
 go build -o /tmp/pitaya-client-scaffold-probe ./cmd/client
 
