@@ -37,15 +37,32 @@ for base in "${bases[@]}"; do
 		echo "  /readyz ready"
 	fi
 
-	metrics_body="$(curl -sf "$base/metrics" || true)"
-	for name in pitaya_bind_total pitaya_join_total pitaya_rpc_errors_total; do
-		if ! grep -q "$name" <<<"$metrics_body"; then
-			echo "  /metrics missing $name" >&2
+	if [[ -z "${ADMIN_TOKEN:-}" ]]; then
+		echo "  /metrics 需要 ADMIN_TOKEN（与其它管理端点相同）" >&2
+		fail=1
+	else
+		metrics_code="$(curl -s -o /tmp/pitaya_metrics_$$.txt -w '%{http_code}' \
+			-H "X-Admin-Token: $ADMIN_TOKEN" "$base/metrics" || true)"
+		metrics_body="$(cat /tmp/pitaya_metrics_$$.txt 2>/dev/null || true)"
+		rm -f /tmp/pitaya_metrics_$$.txt
+		if [[ "$metrics_code" != "200" ]]; then
+			echo "  /metrics want 200 with X-Admin-Token, got $metrics_code" >&2
 			fail=1
 		fi
-	done
-	if (( fail == 0 )); then
-		echo "  /metrics counters present"
+		for name in pitaya_bind_total pitaya_join_total pitaya_rpc_errors_total; do
+			if ! grep -q "$name" <<<"$metrics_body"; then
+				echo "  /metrics missing $name" >&2
+				fail=1
+			fi
+		done
+		unauth_code="$(curl -s -o /dev/null -w '%{http_code}' "$base/metrics" || true)"
+		if [[ "$unauth_code" != "401" ]]; then
+			echo "  /metrics without token want 401, got $unauth_code" >&2
+			fail=1
+		fi
+		if (( fail == 0 )); then
+			echo "  /metrics counters present"
+		fi
 	fi
 done
 

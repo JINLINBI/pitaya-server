@@ -11,6 +11,8 @@
 
 `/healthz` 在依赖短暂故障时仍返回 `200 ok`，避免编排把还活着的进程杀掉。流量是否接入看 `/readyz`：成功 `{"status":"ready"}`，失败 503 且 `checks` 带原因。
 
+集群进程启动时创建一组 etcd 客户端与 NATS 连接，后续 `/readyz` 复用它们，进程退出时关闭。不要在每次探测时新建一对连接。
+
 ### BTA / compose 兼容
 
 现有模板与脚本继续探测 **`/healthz`**：
@@ -24,10 +26,12 @@
 
 ```bash
 # 默认 http://127.0.0.1:8008；集群可设 OBS_BASE 或 OBS_URLS
+# /metrics 与其它管理端点一样需要 ADMIN_TOKEN
+export ADMIN_TOKEN=dev-admin
 make obs-check
 ```
 
-脚本会检查 `/healthz`、`/readyz` 与 `/metrics` 三个薄计数名。
+脚本会检查 `/healthz`、`/readyz`；`/metrics` 需带 `X-Admin-Token`。未设 `ADMIN_TOKEN` 时进程不挂载 `/metrics`。
 
 ## 请求日志
 
@@ -35,15 +39,15 @@ Pitaya handler / remote 钩子对每次请求打一行 JSON：`server_id`、`rou
 
 ## 薄计数
 
-`GET /metrics`（同一健康口）暴露：
+`GET /metrics`（同一健康口，需 `ADMIN_TOKEN`）暴露：
 
 - `pitaya_bind_total`：`connector.bind`
 - `pitaya_join_total`：`room.join`
-- `pitaya_rpc_errors_total`：handler 返回 error
+- `pitaya_rpc_errors_total`：本机 handler 返回 error，以及集群 frontend 上 RPC **传输**失败（超时、NATS 错误、客户端未运行）。backend 已返回的业务 error 仍只在实际执行 handler 的进程上计数，避免同一请求被 frontend 再加一次。
 
 ## 管理端点（需 `ADMIN_TOKEN`）
 
-请求头 `X-Admin-Token`。未设 token 时不挂载。
+请求头 `X-Admin-Token`。未设 token 时不挂载（含 `/metrics`）。
 
 ```bash
 # 当前配置哈希与摘要
@@ -52,8 +56,13 @@ curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/admin/cfg
 # 本进程会话 dump（frontend / 单体上才有玩家 TCP 会话）
 curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/admin/sessions
 
+# 薄计数
+curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/metrics
+
 # pprof
 curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/debug/pprof/
 ```
 
 会话 dump 含 `id` / `uid` / `remote_addr` 与会话 data；键名含 token / password / secret / jwt 等的字段会替换为 `[redacted]`。集群 backend 通常没有玩家 TCP 会话，列表可能为空。
+
+Pitaya `SessionPool` **没有**列出全部会话的公开方法。dump 使用公开的 `GetSessionCount` + `GetSessionByID` 按递增 ID 扫描（关闭的 ID 会留空洞）。这依赖当前实现里 frontend 会话 ID 从 1 递增；若 Pitaya 以后改分配策略，列表可能不全。脱敏规则保持按键名过滤，不因扫描方式而放松。

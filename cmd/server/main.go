@@ -53,6 +53,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("bootstrap: %v", err)
 	}
+	defer platform.Close()
 	log.Printf("platform ready (%s)", platform.Settings.String())
 
 	hs := health.New()
@@ -70,7 +71,16 @@ func main() {
 	}
 	hs.SetAdmin(admin)
 	hs.SetMetrics(obs.MetricsHandler())
-	hs.SetChecks(health.ChecksFor(cluster, env.NeedDB(mode), platform.DB))
+	if cluster {
+		probes := health.OpenClusterProbes(
+			splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")),
+			strings.TrimSpace(os.Getenv("PITAYA_NATS_URL")),
+		)
+		defer probes.Close()
+		hs.SetChecks(probes.Checks(env.NeedDB(mode), platform.DB))
+	} else {
+		hs.SetChecks(health.ChecksFor(false, env.NeedDB(mode), platform.DB))
+	}
 	go func() {
 		addr := health.AddrFromPort(*healthPort)
 		log.Printf("health listening on %s", addr)
@@ -185,6 +195,8 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 
 	var app pitaya.Pitaya
 	room.AttachFrontendLeaveHook(builder.SessionPool, &app)
+	// scaffold:frontend-leave:begin
+	// scaffold:frontend-leave:end
 	app = builder.Build()
 	defer app.Shutdown()
 	registerDrain(app, gate, acc, builder.SessionPool)
@@ -215,12 +227,15 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	attachGroups(builder, true, cfg)
 	sid := applyServerIdentity(builder, "connector", nodeID)
 	obs.Attach(builder, sid)
+	obs.AttachRPC(builder)
 	gate := newDrainGate(platform)
 	drain.Attach(builder, gate)
 
 	var app pitaya.Pitaya
 	// 大厅退组必须在 frontend：backend room.Join 无法注册 session.OnClose。
 	room.AttachFrontendLeaveHook(builder.SessionPool, &app)
+	// scaffold:frontend-leave:begin
+	// scaffold:frontend-leave:end
 	app = builder.Build()
 	defer app.Shutdown()
 	registerDrain(app, gate, acc, builder.SessionPool)
@@ -231,6 +246,8 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	if err := room.AddStickyRoute(app); err != nil {
 		log.Fatalf("room sticky route: %v", err)
 	}
+	// scaffold:frontend-sticky:begin
+	// scaffold:frontend-sticky:end
 
 	hs.SetReady(true)
 	log.Printf("connector listening tcp :%d server_id=%s groups=etcd etcd=%v nats=%s",
@@ -245,6 +262,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 	attachGroups(builder, true, cfg)
 	sid := applyServerIdentity(builder, svType, nodeID)
 	obs.Attach(builder, sid)
+	obs.AttachRPC(builder)
 	gate := newDrainGate(platform)
 	drain.Attach(builder, gate)
 	app := builder.Build()
@@ -323,6 +341,18 @@ func registerInventory(app pitaya.Pitaya, platform *bootstrap.Platform) {
 func registerTypedBackend(app pitaya.Pitaya, svType string, platform *bootstrap.Platform) {
 	// scaffold:typed-handlers:begin
 	// scaffold:typed-handlers:end
+}
+
+func splitCSV(s string) []string {
+	raw := strings.Split(s, ",")
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Platform) {

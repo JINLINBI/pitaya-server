@@ -17,6 +17,9 @@ TYPE_PROBE="xzbackend"
 TYPE_DOMAIN="internal/domain/${TYPE_PROBE}"
 TYPE_SVC="internal/services/${TYPE_PROBE}"
 
+GROUP_PROBE="xzgroup"
+GROUP_SVC="internal/services/${GROUP_PROBE}"
+
 cp internal/store/store.go "$BACKUP/store.go"
 cp internal/bootstrap/bootstrap.go "$BACKUP/bootstrap.go"
 cp cmd/server/main.go "$BACKUP/server_main.go"
@@ -24,7 +27,7 @@ cp cmd/client/main.go "$BACKUP/client_main.go"
 cp internal/servertypes/types.go "$BACKUP/types.go"
 
 cleanup() {
-  rm -rf "$DOMAIN" "$SVC" "$TYPE_DOMAIN" "$TYPE_SVC"
+  rm -rf "$DOMAIN" "$SVC" "$TYPE_DOMAIN" "$TYPE_SVC" "$GROUP_SVC"
   cp "$BACKUP/store.go" internal/store/store.go
   cp "$BACKUP/bootstrap.go" internal/bootstrap/bootstrap.go
   cp "$BACKUP/server_main.go" cmd/server/main.go
@@ -144,9 +147,32 @@ if ./scripts/new-service.sh "$TYPE_PROBE" --wire-only >/tmp/new-service-remount.
 fi
 grep -Eqi "已挂在|不能改挂|不能挂到|独立 --type" /tmp/new-service-remount.txt
 
+echo "== handler 测试骨架已生成 =="
+test -f "${SVC}/${PROBE}_handler_test.go"
+grep -q "handlertest" "${SVC}/${PROBE}_handler_test.go"
+
+echo "== --kind group 生成 Group/sticky 模板，默认不挂 account =="
+rm -rf "$GROUP_SVC"
+./scripts/new-service.sh "$GROUP_PROBE" --kind group >/tmp/new-service-group.txt
+grep -q "NeedDB: false" internal/servertypes/types.go
+grep -q "if svType == \"${GROUP_PROBE}\"" cmd/server/main.go
+grep -q "${GROUP_PROBE}.AddStickyRoute" cmd/server/main.go
+grep -q "${GROUP_PROBE}.AttachFrontendLeaveHook" cmd/server/main.go
+if grep -A20 "scaffold:account-services:begin" cmd/client/main.go | grep -q "\"${GROUP_PROBE}\""; then
+  echo "错误: group 模板不应写入 accountColocated" >&2
+  exit 1
+fi
+if [[ -d "internal/domain/${GROUP_PROBE}" ]]; then
+  echo "错误: group 模板不应生成 domain 目录" >&2
+  exit 1
+fi
+# 默认探测名仍挂 account
+grep -q "\"${PROBE}\"" cmd/client/main.go
+
 echo "== go test/build =="
 go test "./internal/domain/${PROBE}/" "./internal/services/${PROBE}/"
 go test "./internal/domain/${TYPE_PROBE}/" "./internal/services/${TYPE_PROBE}/"
+go test "./internal/services/${GROUP_PROBE}/"
 go test ./internal/store/ ./internal/bootstrap/ ./internal/servertypes/ ./internal/platform/env/ ./internal/health/ ./cmd/client/
 go build -o /tmp/pitaya-server-scaffold-probe ./cmd/server
 go build -o /tmp/pitaya-client-scaffold-probe ./cmd/client

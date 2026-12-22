@@ -28,8 +28,8 @@ make verify
 | `make verify-dual-room` | 双 room 叠加 compose + 跨 frontend 烟雾 |
 | `make verify-instance-room` | 实例房 sticky（双 room + 跨 frontend enter/say） |
 | `make test` | `go test ./...` |
-| `make new-service NAME=...` | 生成并挂载业务骨架（默认挂 `account`；`TYPE=` 登记独立 backend） |
-| `make obs-check` | 本机检查 `/readyz` 与 `/metrics`（compose 仍探 `/healthz`） |
+| `make new-service NAME=...` | 生成并挂载业务骨架（默认挂 `account`；`TYPE=` 登记独立 backend；`KIND=group` 为 room 风格模板） |
+| `make obs-check` | 本机检查 `/readyz` 与需 `ADMIN_TOKEN` 的 `/metrics`（compose 仍探 `/healthz`） |
 | `make up-postgres` / `make up-mysql` | 默认 SQLite 集群之上叠加 Postgres 或 MySQL（account 改连共享库） |
 | `make migrate-up` / `migrate-down` / `migrate-status` | 版本化迁移 |
 | `make sqlite-backup` / `sqlite-restore` | SQLite 备份 / 恢复 |
@@ -114,7 +114,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 | `DRAIN_TIMEOUT` | SIGTERM 排空等待上限，默认 `15s` |
 | `LUBAN_DATA_DIR` | Luban 导出 JSON 目录 |
 | `CFG_WATCH` | `1` 时监听配置目录 JSON 变更并自动 Reload |
-| `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload`、`GET /admin/cfg`、`GET /admin/sessions` 与 `/debug/pprof/`；生产缺省不设更安全 |
+| `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload`、`GET /admin/cfg`、`GET /admin/sessions`、`GET /metrics` 与 `/debug/pprof/`；生产缺省不设更安全 |
 | `PITAYA_CONFIG` | Pitaya YAML 路径；文件内默认值可被 `PITAYA_ETCD_ENDPOINTS` / `PITAYA_NATS_URL` 与启动参数覆盖 |
 | `ALLOW_DEMO_LOGIN` | `1` 时允许无密码 `connector.login` |
 

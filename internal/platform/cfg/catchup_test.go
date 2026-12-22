@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -34,6 +35,23 @@ func (s *blockingGetStore) Get(ctx context.Context) (Snapshot, bool, error) {
 		}
 	}
 	return snap, found, err
+}
+
+func (s *blockingGetStore) GetWithRevision(ctx context.Context) (Snapshot, bool, int64, error) {
+	snap, found, rev, err := s.MemoryStore.GetWithRevision(ctx)
+	first := false
+	s.once.Do(func() {
+		first = true
+		close(s.started)
+	})
+	if first {
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return Snapshot{}, false, 0, ctx.Err()
+		}
+	}
+	return snap, found, rev, err
 }
 
 type failStore struct{}
@@ -218,6 +236,348 @@ func TestCatchUpEmptyStoreKeepsLocal(t *testing.T) {
 	if m.Get().TbGlobalConfig.MaxFriends != 50 {
 		t.Fatalf("empty store mutated cfg: %d", m.Get().TbGlobalConfig.MaxFriends)
 	}
+}
+
+func TestSeedIfEmptyPublishesLocalSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &MemoryStore{}
+	m.SetOrigin("account-5")
+	m.SetStore(store)
+	if err := m.CatchUp(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if store.Puts() != 0 {
+		t.Fatalf("catch-up wrote empty store: puts=%d", store.Puts())
+	}
+	if err := m.SeedIfEmpty(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	snap, found, err := store.Get(context.Background())
+	if err != nil || !found {
+		t.Fatalf("seed get: found=%v err=%v", found, err)
+	}
+	if snap.Hash != m.Hash() {
+		t.Fatalf("seed hash=%s manager=%s", snap.Hash, m.Hash())
+	}
+	if snap.Origin != "account-5" {
+		t.Fatalf("origin=%s", snap.Origin)
+	}
+	if m.Get().TbGlobalConfig.MaxFriends != 50 {
+		t.Fatalf("seed mutated live cfg: %d", m.Get().TbGlobalConfig.MaxFriends)
+	}
+}
+
+func TestSeedIfEmptyDoesNotOverwriteNewerSnapshot(t *testing.T) {
+	originDir := t.TempDir()
+	lateDir := t.TempDir()
+	writeGoodTables(t, originDir)
+	writeGoodTables(t, lateDir)
+
+	origin, err := NewManager(originDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &MemoryStore{}
+	origin.SetOrigin("room-10")
+	origin.SetStore(store)
+	writeGlobal(t, originDir, tighterCfg)
+	if err := origin.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	late, err := NewManager(lateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late.SetStore(store)
+	putsBefore := store.Puts()
+	if err := late.SeedIfEmpty(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if store.Puts() != putsBefore {
+		t.Fatalf("seed overwrote existing snapshot: puts %d -> %d", putsBefore, store.Puts())
+	}
+	if late.Get().TbGlobalConfig.MaxFriends != 7 {
+		t.Fatalf("late should apply stored snapshot, max_friends=%d", late.Get().TbGlobalConfig.MaxFriends)
+	}
+}
+
+func TestSeedIfEmptyLostRaceAppliesWinner(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	winnerDir := t.TempDir()
+	writeGoodTables(t, winnerDir)
+	writeGlobal(t, winnerDir, tighterCfg)
+	files, err := readSnapshotFiles(winnerDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	winner := snapshotFromFiles("winner", files)
+
+	store := &raceSeedStore{winner: winner}
+	m.SetStore(store)
+	if err := m.SeedIfEmpty(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if m.Get().TbGlobalConfig.MaxFriends != 7 {
+		t.Fatalf("lost race should apply winner, max_friends=%d", m.Get().TbGlobalConfig.MaxFriends)
+	}
+}
+
+func TestCatchUpSkipsStaleRevision(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &MemoryStore{}
+	m.SetStore(store)
+
+	oldDir := t.TempDir()
+	writeGoodTables(t, oldDir)
+	oldFiles, err := readSnapshotFiles(oldDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSnap := snapshotFromFiles("old", oldFiles)
+
+	newDir := t.TempDir()
+	writeGoodTables(t, newDir)
+	writeGlobal(t, newDir, tighterCfg)
+	newFiles, err := readSnapshotFiles(newDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSnap := snapshotFromFiles("new", newFiles)
+
+	if err := store.Put(context.Background(), newSnap); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CatchUp(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if m.Get().TbGlobalConfig.MaxFriends != 7 {
+		t.Fatalf("want newer snapshot applied, max_friends=%d", m.Get().TbGlobalConfig.MaxFriends)
+	}
+
+	stale := &staleRevisionStore{MemoryStore: store, snap: oldSnap, rev: 1}
+	m.storeRev.Store(2)
+	m.SetStore(stale)
+	if err := m.CatchUp(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if m.Get().TbGlobalConfig.MaxFriends != 7 {
+		t.Fatalf("stale revision applied: max_friends=%d", m.Get().TbGlobalConfig.MaxFriends)
+	}
+}
+
+func TestRuntimeWatchCatchUpAppliesNewerSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &MemoryStore{}
+	m.SetOrigin("room-10")
+	m.SetStore(store)
+	if err := m.SeedIfEmpty(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watchCh, err := store.Watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-ctx.Done():
+		case <-watchCh:
+			_ = m.CatchUp(context.Background())
+		}
+	}()
+
+	peerDir := t.TempDir()
+	writeGoodTables(t, peerDir)
+	writeGlobal(t, peerDir, tighterCfg)
+	files, err := readSnapshotFiles(peerDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(context.Background(), snapshotFromFiles("peer", files)); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if m.Get().TbGlobalConfig.MaxFriends == 7 {
+			cancel()
+			<-done
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("watch catch-up did not apply newer snapshot, max_friends=%d", m.Get().TbGlobalConfig.MaxFriends)
+}
+
+func TestRuntimeCatchUpContinuesAfterWatchClosed(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &dropWatchStore{MemoryStore: &MemoryStore{}, first: make(chan struct{})}
+	m.SetOrigin("room-10")
+	m.SetStore(store)
+	if err := m.SeedIfEmpty(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	getsAfterSeed := store.Gets()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watchCh, err := store.Watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runRuntimeCatchUp(ctx, m, store, watchCh, 30*time.Millisecond)
+	}()
+
+	close(store.first)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if store.Gets() > getsAfterSeed {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if store.Gets() <= getsAfterSeed {
+		t.Fatal("watch close did not trigger catch-up")
+	}
+
+	peerDir := t.TempDir()
+	writeGoodTables(t, peerDir)
+	writeGlobal(t, peerDir, tighterCfg)
+	files, err := readSnapshotFiles(peerDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(context.Background(), snapshotFromFiles("peer", files)); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if m.Get().TbGlobalConfig.MaxFriends == 7 {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("catch-up loop did not stop after cancel")
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("closed watch stopped later catch-up, max_friends=%d", m.Get().TbGlobalConfig.MaxFriends)
+}
+
+// raceSeedStore 模拟首启 PutIfAbsent 输掉：Get 先看到空，写入时已被别人占住。
+type raceSeedStore struct {
+	MemoryStore
+	winner Snapshot
+	gets   int
+}
+
+func (s *raceSeedStore) Get(ctx context.Context) (Snapshot, bool, error) {
+	s.gets++
+	if s.gets == 1 {
+		return Snapshot{}, false, nil
+	}
+	return s.MemoryStore.Get(ctx)
+}
+
+func (s *raceSeedStore) GetWithRevision(ctx context.Context) (Snapshot, bool, int64, error) {
+	snap, found, err := s.Get(ctx)
+	if err != nil {
+		return snap, found, 0, err
+	}
+	if !found {
+		return Snapshot{}, false, 0, nil
+	}
+	_, _, rev, revErr := s.MemoryStore.GetWithRevision(ctx)
+	return snap, found, rev, revErr
+}
+
+func (s *raceSeedStore) PutIfAbsent(ctx context.Context, snap Snapshot) (bool, error) {
+	if err := s.MemoryStore.Put(ctx, s.winner); err != nil {
+		return false, err
+	}
+	_ = snap
+	return false, nil
+}
+
+type staleRevisionStore struct {
+	*MemoryStore
+	snap Snapshot
+	rev  int64
+}
+
+func (s *staleRevisionStore) Get(context.Context) (Snapshot, bool, error) {
+	return s.snap, true, nil
+}
+
+func (s *staleRevisionStore) GetWithRevision(context.Context) (Snapshot, bool, int64, error) {
+	return s.snap, true, s.rev, nil
+}
+
+// dropWatchStore 第一次 Watch 可由测试关闭；之后 Watch 失败，用来证明周期 CatchUp 仍继续。
+type dropWatchStore struct {
+	*MemoryStore
+	first   chan struct{}
+	watches atomic.Int32
+	gets    atomic.Int64
+}
+
+func (s *dropWatchStore) Watch(context.Context) (<-chan struct{}, error) {
+	if s.watches.Add(1) == 1 {
+		return s.first, nil
+	}
+	return nil, errors.New("watch unavailable")
+}
+
+func (s *dropWatchStore) Gets() int64 {
+	return s.gets.Load()
+}
+
+func (s *dropWatchStore) Get(ctx context.Context) (Snapshot, bool, error) {
+	s.gets.Add(1)
+	return s.MemoryStore.Get(ctx)
+}
+
+func (s *dropWatchStore) GetWithRevision(ctx context.Context) (Snapshot, bool, int64, error) {
+	s.gets.Add(1)
+	return s.MemoryStore.GetWithRevision(ctx)
 }
 
 func TestCatchUpFailClosedOnBadSnapshot(t *testing.T) {

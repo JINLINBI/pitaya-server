@@ -53,6 +53,21 @@ func TestFromPoolRedactsSecrets(t *testing.T) {
 	}
 }
 
+func TestFromPoolListsByPublicSessionID(t *testing.T) {
+	pool := session.NewSessionPool()
+	first := pool.NewSession(stubEntity{}, true, "p1")
+	second := pool.NewSession(stubEntity{}, true, "p2")
+	first.Close()
+
+	dump := FromPool(pool)
+	if dump.Count != 1 || len(dump.Sessions) != 1 {
+		t.Fatalf("dump after close: %+v", dump)
+	}
+	if dump.Sessions[0].UID != "p2" || dump.Sessions[0].ID != second.ID() {
+		t.Fatalf("want remaining session p2, got %+v", dump.Sessions[0])
+	}
+}
+
 func TestRedactMapNested(t *testing.T) {
 	got := redactMap(map[string]interface{}{
 		"username": "bob",

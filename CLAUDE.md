@@ -57,7 +57,7 @@ internal/services/friends     friends.request / accept / list / remove
 internal/services/inventory   inventory.grant（非 production）/ list / consume
 internal/services/connector   connector.bind（JWT）；ALLOW_DEMO_LOGIN 时 connector.login
 internal/services/room        大厅聊天
-internal/health               /healthz 存活、/readyz 就绪、/metrics；ADMIN_TOKEN 时 cfg 读写、session dump 与 pprof
+internal/health               /healthz 存活、/readyz 就绪；ADMIN_TOKEN 时 /metrics、cfg 读写、session dump 与 pprof
 internal/obs                  请求 JSON 日志与 bind/join/RPC error 计数
 gen/cfg + data/cfg            Luban 生成物与 JSON 数据（全局限额 + 道具目录）
 configs/pitaya.yaml           Pitaya 运行时默认（环境变量与 flags 可覆盖）
@@ -67,6 +67,7 @@ docs/sqlite-backup.md         SQLite 备份与恢复
 docs/drain-and-limits.md      SIGTERM 排空与敏感路由限流
 docs/cfg-hot-reload.md        Luban 热更、校验、集群 NATS 广播快照
 docs/observability.md         /healthz vs /readyz、请求日志、薄计数、pprof
+docs/rolling-release.md       滚动发布清单（限流 + SIGTERM 排空；不改 compose/BTA 探针）
 ```
 
 ### 运行模式
@@ -99,7 +100,7 @@ CLI / 容器参数（对齐 BTA workload）：
 - `PITAYA_ENV`（`development`\|`production`；生产拒绝 demo 登录）
 - `LUBAN_DATA_DIR`（默认 `data/cfg`）
 - `CFG_WATCH`（`1` 时 fsnotify 自动 Reload）
-- `ADMIN_TOKEN`（配置后启用热更 API、`GET /admin/cfg`、session dump 与 pprof；reload 响应带 hash 与 summary）
+- `ADMIN_TOKEN`（配置后启用热更 API、`GET /admin/cfg`、`GET /metrics`、session dump 与 pprof；reload 响应带 hash 与 summary）
 - `PITAYA_CONFIG` / `--config`（Pitaya YAML；缺省 `configs/pitaya.yaml`）
 - `ALLOW_DEMO_LOGIN`（默认关）
 

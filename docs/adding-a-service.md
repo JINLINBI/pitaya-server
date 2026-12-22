@@ -18,7 +18,7 @@ make new-service NAME=inventory
 | 路径 | 内容 |
 |------|------|
 | `internal/domain/<name>/` | `model.go` / `repository.go` / `service.go` / `service_test.go`（`NewService(repo, cfg)`，与 friends/mailbox 一致） |
-| `internal/services/<name>/` | `deps.go` + `<name>.go`（已接 `sessionx.RequireUID`） |
+| `internal/services/<name>/` | `deps.go` + `<name>.go` + `<name>_handler_test.go`（已接 `sessionx.RequireUID`；handler 测对照 `mailbox`） |
 | `internal/store/store.go` | `Models` + `Store` 字段 + `fromDB` `NewRepository`（`scaffold:*` 标记块） |
 | `internal/bootstrap/bootstrap.go` | `Platform` 字段 + `NewService(..., cfg.Get)` |
 | `cmd/server/main.go` | `registerX` + monolith；默认再挂 `account` |
@@ -32,6 +32,7 @@ make new-service NAME=inventory
 ./scripts/new-service.sh inventory --wire-only  # 骨架已有时只挂载
 ./scripts/new-service.sh quest --type quest     # 挂到独立需库 backend --type quest
 make new-service NAME=quest TYPE=quest
+make new-service NAME=arena KIND=group     # room 风格 Group / sticky，不连库
 ```
 
 挂载逻辑在 `scripts/lib/wire_service.py`，只改 `// scaffold:...:begin/end` 标记块，可重复执行（幂等）。自测：`./scripts/new-service_test.sh`。
@@ -75,11 +76,46 @@ go run ./cmd/server --type quest --node_id 20 --health_port 18086
 - 单体仍注册该服务，客户端两段路由 `<name>.ping` 不变。
 - 集群 CLI `--cluster` 发 `quest.quest.ping`（type 与服务名相同时）。
 - `--type account` 或不写 `--type`：行为与原来一致，不登记新 type。
-- 不能把业务挂到 `room` / `connector` / `monolith`；无库的 Group/sticky 服务仍对照现有 `room` 手写，不在本脚手架范围。
+- 不能把需库业务挂到 `room` / `connector` / `monolith`。
+- 无库的 Group/sticky 服务用 `--kind group`（见下一节），不要用默认 db 脚手架。
 - 独立进程若与 account 同机跑 SQLite，请换 `DATABASE_DSN`（或改用共享 Postgres/MySQL），避免抢同一文件。
 - `--wire-only` 续挂独立服务时必须再次带上同一个 `--type`。
 
 登记后 `cmd/server --type quest` 可启动；BTA / compose 模板本切片不改，需要时自行加 workload。
+
+### room 风格 Group / sticky（`--kind group`）
+
+默认 `make new-service` **仍然**把需库业务挂在 `account`。独立需库 `--type` 也不变。只有显式 `--kind group` 才生成对照 `room` 的无库模板：
+
+```bash
+./scripts/new-service.sh arena --kind group
+make new-service NAME=arena KIND=group
+# 可另指定 --type；省略时 --type 等于服务名
+```
+
+生成：
+
+| 路径 | 内容 |
+|------|------|
+| `internal/services/<name>/` | `deps.go`、handler（`Join`/`Leave` + Group）、`route.go`（payload `serverId` sticky）、`leave.go`（frontend 退组钩子）、`<name>_handler_test.go` |
+| 不生成 | `internal/domain/<name>`、store / bootstrap 库挂载 |
+
+挂载：
+
+- `internal/servertypes/types.go`：`{Name, NeedDB: false}`，`/readyz` **不** ping DB
+- `cmd/server`：独立 `--type` + monolith；connector / 单体挂 `AttachFrontendLeaveHook`；connector 挂 `AddStickyRoute`
+- `cmd/client`：`independent-services` 前缀
+
+集群需 etcd Groups（与 room 相同）。实例房那种「create 返回 roomId+serverId、权威在 owner 内存」仍以现有 `room` 为金样；脚手架只给可复制的 Join/Leave/sticky 骨架。后续 sticky 请求体带 `serverId`。
+
+```bash
+AUTH_JWT_SECRET=compose-dev-secret \
+PITAYA_ETCD_ENDPOINTS=127.0.0.1:2379 \
+PITAYA_NATS_URL=nats://127.0.0.1:4222 \
+go run ./cmd/server --type arena --node_id 30 --health_port 18087
+```
+
+BTA / compose 本切片不加该 workload。
 
 ## 1. Domain（`internal/domain/<name>/`）
 
@@ -97,9 +133,12 @@ service_test.go
 ## 2. Service handler（`internal/services/<name>/`）
 
 ```text
-deps.go     # type Deps struct { ... }  — 不依赖 bootstrap
-<name>.go   # Pitaya component；sessionx 取 UID，调用 domain
+deps.go                 # type Deps struct { ... }  — 不依赖 bootstrap
+<name>.go               # Pitaya component；sessionx 取 UID，调用 domain
+<name>_handler_test.go  # handler 集成测模板（不启完整 Pitaya）
 ```
+
+Handler 集成测模板在 `internal/services/handlertest`：`Bound(uid)` / `Unbound()` 构造会话 ctx。金样：`internal/services/mailbox/mailbox_handler_test.go`（未登录 401、绑定后 send/list、另一玩家看不到邮件）。脚手架会生成 `<name>_handler_test.go`，实现业务后把断言换成真实路由。
 
 ```go
 type Deps struct {
@@ -153,7 +192,8 @@ DB 边界见 [db-load-layer.md](./db-load-layer.md)。启动走版本化迁移�
 
 - [ ] `make new-service NAME=...`（默认已挂载到 account；独立进程加 `TYPE=...`；或 `--no-wire` 后手工改标记块）
 - [ ] domain 单元测试（不启 Pitaya）
-- [ ] 新表已写入三套 driver 的版本化迁移（勿只靠 AutoMigrate）
+- [ ] handler 集成测（`internal/services/<name>/*_handler_test.go`，用 `handlertest`）
+- [ ] 新表已写入三套 driver 的版本化迁移（勿只靠 AutoMigrate；`--kind group` 无表）
 - [ ] handler 使用 `sessionx.RequireUID` / `RequireSession`
 - [ ] 限额读 `cfg` / `TbGlobalConfig`（需要时）
 - [ ] `go test ./...`

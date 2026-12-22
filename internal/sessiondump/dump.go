@@ -1,10 +1,7 @@
 package sessiondump
 
 import (
-	"reflect"
 	"strings"
-	"sync"
-	"unsafe"
 
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
@@ -53,33 +50,24 @@ func viewOf(s session.Session) SessionView {
 	return v
 }
 
+// listSessions 用 Pitaya 公开 API 枚举 frontend 会话。
+// SessionPool 没有 List/Range；会话 ID 从 1 递增，按 GetSessionByID 扫描直到凑齐 GetSessionCount。
 func listSessions(pool session.SessionPool) []session.Session {
-	val := reflect.ValueOf(pool)
-	if !val.IsValid() {
+	if pool == nil {
 		return nil
 	}
-	if val.Kind() == reflect.Pointer {
-		if val.IsNil() {
-			return nil
-		}
-		val = val.Elem()
-	}
-	if val.Kind() != reflect.Struct {
+	want := pool.GetSessionCount()
+	if want <= 0 {
 		return nil
 	}
-	field := val.FieldByName("sessionsByID")
-	if !field.IsValid() || !field.CanAddr() {
-		return nil
-	}
-	// sessionsByID 是 Pitaya 未导出的 sync.Map；不能 Call 未导出字段上的方法，改为对原地址 Range。
-	m := (*sync.Map)(unsafe.Pointer(field.UnsafeAddr()))
-	var out []session.Session
-	m.Range(func(_, v any) bool {
-		if s, ok := v.(session.Session); ok {
+	out := make([]session.Session, 0, want)
+	// 关闭的 ID 会留下空洞；上限防止异常计数导致无限扫描。
+	const maxScan int64 = 10_000_000
+	for id := int64(1); int64(len(out)) < want && id <= maxScan; id++ {
+		if s := pool.GetSessionByID(id); s != nil {
 			out = append(out, s)
 		}
-		return true
-	})
+	}
 	return out
 }
 

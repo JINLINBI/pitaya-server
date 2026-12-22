@@ -519,18 +519,75 @@ def wire_client(root: Path, name: str, backend_type: str) -> tuple[Path, str, st
     return path, before, text, ch
 
 
-def wire_servertypes(root: Path, backend_type: str) -> tuple[Path, str, str, bool]:
+def wire_server_group(root: Path, name: str, pkg: str, pascal: str, backend_type: str) -> tuple[Path, str, str, bool]:
+    path = root / "cmd/server/main.go"
+    before = read(path)
+    text = before
+    any_changed = False
+
+    line = f'"github.com/JINLINBI/pitaya-server/internal/services/{name}"'
+    text, ch = append_line_to_blocks(text, "service-imports", line, path)
+    any_changed |= ch
+
+    text, ch = append_line_to_blocks(
+        text, "monolith-extra-handlers", f"register{pascal}(app, platform)", path
+    )
+    any_changed |= ch
+    typed_snippet = (
+        f'\tif svType == "{backend_type}" {{\n'
+        f"\t\tregister{pascal}(app, platform)\n"
+        f"\t}}\n"
+    )
+    text, ch = append_snippet_to_blocks(
+        text, "typed-handlers", typed_snippet, path, f"register{pascal}(app, platform)"
+    )
+    any_changed |= ch
+
+    leave_line = f"{pkg}.AttachFrontendLeaveHook(builder.SessionPool, &app)"
+    text, ch = append_line_to_blocks(text, "frontend-leave", leave_line, path)
+    any_changed |= ch
+
+    sticky_snippet = (
+        f"\tif err := {pkg}.AddStickyRoute(app); err != nil {{\n"
+        f'\t\tlog.Fatalf("{name} sticky route: %v", err)\n'
+        f"\t}}\n"
+    )
+    text, ch = append_snippet_to_blocks(
+        text, "frontend-sticky", sticky_snippet, path, f"{pkg}.AddStickyRoute(app)"
+    )
+    any_changed |= ch
+
+    reg_snippet = (
+        f"func register{pascal}(app pitaya.Pitaya, platform *bootstrap.Platform) {{\n"
+        f"\t_ = platform\n"
+        f'\th := {pkg}.New({pkg}.Deps{{App: app, FrontendType: "connector"}})\n'
+        f"\tapp.Register(h,\n"
+        f'\t\tcomponent.WithName("{name}"),\n'
+        f"\t\tcomponent.WithNameFunc(strings.ToLower),\n"
+        f"\t)\n"
+        f"}}\n\n"
+    )
+    text, ch = append_snippet_to_blocks(
+        text, "register-funcs", reg_snippet, path, f"func register{pascal}("
+    )
+    any_changed |= ch
+
+    return path, before, text, any_changed
+
+
+def wire_servertypes(root: Path, backend_type: str, need_db: bool = True) -> tuple[Path, str, str, bool]:
     path = root / "internal/servertypes/types.go"
     before = read(path)
     if backend_type == "account":
         return path, before, before, False
     blocks = find_blocks(before, "backend-types")
+    flag = "true" if need_db else "false"
     if blocks and f'Name: "{backend_type}"' in blocks[0].group("body"):
         return path, before, before, False
     text, ch = append_line_to_blocks(
         before,
         "backend-types",
-        f'{{Name: "{backend_type}", NeedDB: true}},',
+        f'{{Name: "{backend_type}", NeedDB: {flag}}},',
         path,
     )
     return path, before, text, ch
@@ -548,21 +605,40 @@ def main() -> None:
         default="account",
         help="挂载的集群 backend --type；默认 account（同进程）",
     )
+    ap.add_argument(
+        "--kind",
+        default="db",
+        choices=["db", "group"],
+        help="db=需库业务（默认挂 account）；group=room 风格 Group/sticky（独立 --type，NeedDB=false）",
+    )
     args = ap.parse_args()
 
     root = Path(args.root).resolve()
     name, pkg, pascal = args.name, args.pkg, args.pascal
-    backend_type = validate_backend_type(root, name, args.backend_type)
+    kind = args.kind
+    backend_type = args.backend_type
+    if kind == "group" and backend_type == "account":
+        backend_type = name
+    if kind == "group" and backend_type == "account":
+        fail("--kind group 不能挂到 account")
+    backend_type = validate_backend_type(root, name, backend_type)
 
     check_collisions(root, name, pkg, pascal, backend_type)
 
-    results = [
-        wire_store(root, name, pkg, pascal),
-        wire_bootstrap(root, name, pkg, pascal),
-        wire_server(root, name, pkg, pascal, backend_type),
-        wire_client(root, name, backend_type),
-        wire_servertypes(root, backend_type),
-    ]
+    if kind == "group":
+        results = [
+            wire_server_group(root, name, pkg, pascal, backend_type),
+            wire_client(root, name, backend_type),
+            wire_servertypes(root, backend_type, need_db=False),
+        ]
+    else:
+        results = [
+            wire_store(root, name, pkg, pascal),
+            wire_bootstrap(root, name, pkg, pascal),
+            wire_server(root, name, pkg, pascal, backend_type),
+            wire_client(root, name, backend_type),
+            wire_servertypes(root, backend_type, need_db=True),
+        ]
 
     any_changed = False
     written: list[Path] = []
