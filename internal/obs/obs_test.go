@@ -77,6 +77,9 @@ func TestObserveBindJoinAndRPCError(t *testing.T) {
 	if _, ok := last["duration_ms"]; !ok {
 		t.Fatalf("missing duration_ms: %v", last)
 	}
+	if id, _ := last["request_id"].(string); strings.TrimSpace(id) == "" {
+		t.Fatalf("missing request_id: %v", last)
+	}
 }
 
 func TestObserveOmitsUIDWhenUnbound(t *testing.T) {
@@ -96,6 +99,30 @@ func TestObserveOmitsUIDWhenUnbound(t *testing.T) {
 	}
 	if _, ok := line["uid"]; ok {
 		t.Fatalf("unbound request should omit uid: %v", line)
+	}
+	if id, _ := line["request_id"].(string); strings.TrimSpace(id) == "" {
+		t.Fatalf("missing request_id: %v", line)
+	}
+}
+
+func TestObserveUsesPropagatedRequestID(t *testing.T) {
+	var buf bytes.Buffer
+	prev := reqLog
+	reqLog = slog.New(slog.NewJSONHandler(&buf, nil))
+	t.Cleanup(func() { reqLog = prev })
+
+	before, after := hooks("connector-1")
+	ctx := requestCtx("room.room.join", "player-1")
+	ctx = pcontext.AddToPropagateCtx(ctx, constants.RequestIDKey, "req-abc")
+	ctx, _, _ = before(ctx, nil)
+	_, _ = after(ctx, "ok", nil)
+
+	var line map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &line); err != nil {
+		t.Fatal(err)
+	}
+	if line["request_id"] != "req-abc" {
+		t.Fatalf("want propagated request_id, got %v", line)
 	}
 }
 

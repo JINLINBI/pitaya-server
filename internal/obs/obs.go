@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
@@ -18,6 +19,7 @@ import (
 )
 
 type startKey struct{}
+type requestIDKey struct{}
 
 var (
 	registry  = prometheus.NewRegistry()
@@ -63,7 +65,9 @@ func Attach(builder *pitaya.Builder, serverID string) {
 
 func hooks(serverID string) (pipeline.HandlerTempl, pipeline.AfterHandlerTempl) {
 	before := func(ctx context.Context, in interface{}) (context.Context, interface{}, error) {
-		return context.WithValue(ctx, startKey{}, time.Now()), in, nil
+		ctx = context.WithValue(ctx, startKey{}, time.Now())
+		ctx = context.WithValue(ctx, requestIDKey{}, requestIDFromCtx(ctx))
+		return ctx, in, nil
 	}
 	after := func(ctx context.Context, out interface{}, err error) (interface{}, error) {
 		observe(serverID, ctx, err)
@@ -80,6 +84,7 @@ func observe(serverID string, ctx context.Context, err error) {
 	attrs := []any{
 		"server_id", serverID,
 		"route", route,
+		"request_id", requestIDFromCtx(ctx),
 		"duration_ms", dur.Milliseconds(),
 	}
 	if uid != "" {
@@ -99,6 +104,21 @@ func observe(serverID string, ctx context.Context, err error) {
 	case "room.join":
 		joinTotal.Inc()
 	}
+}
+
+func requestIDFromCtx(ctx context.Context) string {
+	if ctx == nil {
+		return uuid.NewString()
+	}
+	if v, ok := ctx.Value(requestIDKey{}).(string); ok && strings.TrimSpace(v) != "" {
+		return v
+	}
+	if v := pcontext.GetFromPropagateCtx(ctx, constants.RequestIDKey); v != nil {
+		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return uuid.NewString()
 }
 
 func routeFromCtx(ctx context.Context) string {

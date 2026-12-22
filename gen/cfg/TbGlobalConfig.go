@@ -3,7 +3,7 @@
 
 package cfg
 
-// GlobalConfig 全局参数（单例表）：账号长度 + 好友/邮箱/大厅限额。
+// GlobalConfig 全局参数（单例表）：账号长度 + 好友/邮箱/大厅/实例房限额。
 type GlobalConfig struct {
 	MinUsernameLen     int32 `json:"min_username_len"`
 	MaxUsernameLen     int32 `json:"max_username_len"`
@@ -14,4 +14,6 @@ type GlobalConfig struct {
 	DefaultListLimit   int32 `json:"default_list_limit"`
 	MaxLobbyMembers    int32 `json:"max_lobby_members"`
 	MaxChatMessageLen  int32 `json:"max_chat_message_len"`
+	MaxInstanceMembers int32 `json:"max_instance_members"`
+	MaxRoomsPerProcess int32 `json:"max_rooms_per_process"`
 }

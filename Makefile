@@ -1,4 +1,4 @@
-.PHONY: build test luban new-service test-new-service up down rebuild logs ps wait-healthy cluster-smoke dual-room-smoke instance-room-smoke verify verify-dual-room verify-instance-room clean
+.PHONY: build test luban new-service test-new-service up down rebuild logs ps wait-healthy cluster-smoke dual-room-smoke instance-room-smoke obs-check verify verify-dual-room verify-instance-room clean
 
 build:
 	go build -o bin/server ./cmd/server
@@ -46,6 +46,11 @@ ps:
 wait-healthy:
 	chmod +x ./scripts/wait_healthy.sh
 	./scripts/wait_healthy.sh
+
+# 本机或已启动进程上检查 /readyz 与 /metrics；compose / BTA 仍探 /healthz
+obs-check:
+	chmod +x ./scripts/obs_check.sh
+	./scripts/obs_check.sh
 
 cluster-smoke:
 	chmod +x ./scripts/cluster_smoke.sh

@@ -20,9 +20,18 @@
 
 本切片**不改** `deploy/bta/*.json` 与 compose。新探针用 `/readyz` 即可。
 
+本机或已启动进程上可用：
+
+```bash
+# 默认 http://127.0.0.1:8008；集群可设 OBS_BASE 或 OBS_URLS
+make obs-check
+```
+
+脚本会检查 `/healthz`、`/readyz` 与 `/metrics` 三个薄计数名。
+
 ## 请求日志
 
-Pitaya handler / remote 钩子对每次请求打一行 JSON：`server_id`、`route`、`duration_ms`、失败时 `error`；会话已 Bind 时带 `uid`。
+Pitaya handler / remote 钩子对每次请求打一行 JSON：`server_id`、`route`、`request_id`、`duration_ms`、失败时 `error`；会话已 Bind 时带 `uid`。`request_id` 优先沿用 Pitaya 上下文里的请求 ID，便于把一次调用在日志里串起来。
 
 ## 薄计数
 
@@ -32,12 +41,19 @@ Pitaya handler / remote 钩子对每次请求打一行 JSON：`server_id`、`rou
 - `pitaya_join_total`：`room.join`
 - `pitaya_rpc_errors_total`：handler 返回 error
 
-## pprof
+## 管理端点（需 `ADMIN_TOKEN`）
 
-设置 `ADMIN_TOKEN` 后可用，请求头 `X-Admin-Token`：
+请求头 `X-Admin-Token`。未设 token 时不挂载。
 
 ```bash
+# 当前配置哈希与摘要
+curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/admin/cfg
+
+# 本进程会话 dump（frontend / 单体上才有玩家 TCP 会话）
+curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/admin/sessions
+
+# pprof
 curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/debug/pprof/
 ```
 
-未设 token 时不挂载 `/debug/pprof/`。
+会话 dump 含 `id` / `uid` / `remote_addr` 与会话 data；键名含 token / password / secret / jwt 等的字段会替换为 `[redacted]`。集群 backend 通常没有玩家 TCP 会话，列表可能为空。

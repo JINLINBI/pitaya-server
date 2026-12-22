@@ -1,6 +1,7 @@
 package cfgmgr
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -46,6 +47,14 @@ func readSnapshotFiles(dataDir string) (map[string][]byte, error) {
 	return files, nil
 }
 
+func canonicalJSON(raw []byte) []byte {
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, raw); err != nil {
+		return raw
+	}
+	return buf.Bytes()
+}
+
 func hashFiles(files map[string][]byte) string {
 	names := make([]string, 0, len(files))
 	for name := range files {
@@ -56,7 +65,7 @@ func hashFiles(files map[string][]byte) string {
 	for _, name := range names {
 		_, _ = h.Write([]byte(name))
 		_, _ = h.Write([]byte{0})
-		_, _ = h.Write(files[name])
+		_, _ = h.Write(canonicalJSON(files[name]))
 		_, _ = h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))

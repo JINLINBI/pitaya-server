@@ -53,7 +53,12 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		JWT:      auth.NewJWT(settings.AuthJWTSecret, 0),
 	}
 	if cluster {
-		sync, err := cfgmgr.StartClusterSync(cfg, strings.TrimSpace(os.Getenv("PITAYA_NATS_URL")), cfgmgr.ResolveOrigin(serverType))
+		sync, err := cfgmgr.StartClusterSync(
+			cfg,
+			strings.TrimSpace(os.Getenv("PITAYA_NATS_URL")),
+			cfgmgr.ResolveOrigin(serverType),
+			splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")),
+		)
 		if err != nil {
 			return nil, fmt.Errorf("cfg cluster sync: %w", err)
 		}
@@ -78,4 +83,16 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		// scaffold:new-service:end
 	}
 	return p, nil
+}
+
+func splitCSV(s string) []string {
+	raw := strings.Split(s, ",")
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

@@ -1,13 +1,16 @@
-# 可选参考配置。运行时优先读环境变量：
+# Pitaya 运行时默认配置。启动时加载本文件，覆盖内置默认值。
+# 环境变量与启动参数仍可覆盖：
 #   PITAYA_ETCD_ENDPOINTS=etcd:2379
 #   PITAYA_NATS_URL=nats://nats:4222
+#   PITAYA_CONFIG / --config   # YAML 路径
+#   --port / --health_port / --node_id
 #   PITAYA_SERVER_ID=room-10          # 稳定 server.ID（或 PITAYA_SERVER_SERIAL）
 #   PITAYA_REQUIRE_STABLE_SERVER_ID=1 # 缺稳定 ID 则启动失败
 #
 # 集群 Groups 必须走 etcd（与 SD 同 endpoints）；勿在集群用 Memory Groups。
 # 详见 docs/multi-replica.md。
 #
-# pitaya 默认即 localhost:2379 / nats://localhost:4222。
+# 未打包本文件时（例如当前镜像）回退 Pitaya 内置默认，再由环境变量覆盖。
 
 pitaya:
   cluster:

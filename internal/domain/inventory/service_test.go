@@ -36,7 +36,9 @@ func writeCfgDir(t *testing.T, itemJSON string) string {
     "max_mailbox_messages": 100,
     "default_list_limit": 50,
     "max_lobby_members": 200,
-    "max_chat_message_len": 256
+    "max_chat_message_len": 256,
+    "max_instance_members": 8,
+    "max_rooms_per_process": 64
   }
 ]`
 	if err := os.WriteFile(filepath.Join(dir, "tbglobalconfig.json"), []byte(global), 0o644); err != nil {

@@ -25,8 +25,9 @@ type Notifier interface {
 
 // ClusterSync 集群订阅句柄。
 type ClusterSync struct {
-	nc  *nats.Conn
-	sub *nats.Subscription
+	nc    *nats.Conn
+	sub   *nats.Subscription
+	store *EtcdStore
 }
 
 // ResolveOrigin 集群通知里的来源标识（稳定 ID 优先）。
@@ -47,9 +48,10 @@ func ResolveOrigin(serverType string) string {
 	return t + "@" + host
 }
 
-// StartClusterSync 连接 NATS、订阅快照；本机随后成功 Reload 会广播同一份 JSON。
-// 单体不要调用。连接失败返回 error（集群本就依赖 NATS）。
-func StartClusterSync(m *Manager, natsURL, origin string) (*ClusterSync, error) {
+// StartClusterSync 连接 NATS、订阅快照，并从 etcd 拉取当前快照。
+// 本机随后成功 Reload 会持久化并广播同一份 JSON。单体不要调用。
+// 连接 / 拉取失败返回 error（fail-closed）。
+func StartClusterSync(m *Manager, natsURL, origin string, etcdEndpoints []string) (*ClusterSync, error) {
 	if m == nil {
 		return nil, fmt.Errorf("cfg cluster sync: nil manager")
 	}
@@ -60,20 +62,25 @@ func StartClusterSync(m *Manager, natsURL, origin string) (*ClusterSync, error) 
 	if origin == "" {
 		origin = ResolveOrigin("")
 	}
+	store, err := NewEtcdStore(etcdEndpoints)
+	if err != nil {
+		return nil, err
+	}
 	nc, err := nats.Connect(url,
 		nats.Name("pitaya-cfg-"+origin),
 		nats.MaxReconnects(-1),
 		nats.Timeout(5*time.Second),
 	)
 	if err != nil {
+		_ = store.Close()
 		return nil, fmt.Errorf("cfg cluster sync connect: %w", err)
 	}
-	cs := &ClusterSync{nc: nc}
+	cs := &ClusterSync{nc: nc, store: store}
 	sub, err := nc.Subscribe(ClusterSubject, func(msg *nats.Msg) {
 		m.handleClusterMsg(msg.Data)
 	})
 	if err != nil {
-		nc.Close()
+		_ = cs.Close()
 		return nil, fmt.Errorf("cfg cluster sync subscribe: %w", err)
 	}
 	cs.sub = sub
@@ -83,7 +90,14 @@ func StartClusterSync(m *Manager, natsURL, origin string) (*ClusterSync, error) 
 	}
 	m.SetOrigin(origin)
 	m.SetNotifier(natsNotifier{nc: nc})
-	log.Printf("cfg cluster sync enabled subject=%s origin=%s", ClusterSubject, origin)
+	m.SetStore(store)
+	if err := m.CatchUp(context.Background()); err != nil {
+		m.SetNotifier(nil)
+		m.SetStore(nil)
+		_ = cs.Close()
+		return nil, err
+	}
+	log.Printf("cfg cluster sync enabled subject=%s origin=%s store=%s", ClusterSubject, origin, EtcdSnapshotKey)
 	return cs, nil
 }
 
@@ -99,6 +113,10 @@ func (cs *ClusterSync) Close() error {
 	if cs.nc != nil {
 		cs.nc.Close()
 		cs.nc = nil
+	}
+	if cs.store != nil {
+		_ = cs.store.Close()
+		cs.store = nil
 	}
 	return nil
 }
