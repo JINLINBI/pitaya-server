@@ -9,7 +9,7 @@ env.Settings          DATABASE_* → 运行时配置
 platform/db           Config / Open / OpenMemory（无业务实体依赖）
 store                 版本化迁移 + 仓储构造（Open / OpenMemory）
 store/migrate         按 driver 执行 sql/{sqlite,postgres,mysql}
-bootstrap             NeedDB 时 store.Open → domain.Service
+bootstrap             NeedDB 时 store.Open → domain.Service（monolith / account / 登记为需库的独立 --type）
 domain/*/repository   只持有 *gorm.DB，不负责打开/迁移
 ```
 

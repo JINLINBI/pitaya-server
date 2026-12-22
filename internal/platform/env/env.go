@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/JINLINBI/pitaya-server/internal/servertypes"
 )
 
 // DevJWTSecret 未配置 AUTH_JWT_SECRET 时的本地默认值（集群 / 生产禁止）。
@@ -171,15 +173,10 @@ func truthy(v string) bool {
 	}
 }
 
-// NeedDB 该进程是否需要数据库（connector/room 默认不连库）。
+// NeedDB 该进程是否需要数据库。实现见 servertypes：内置 monolith/account 需库，
+// 脚手架登记的独立 backend 按其 NeedDB 标志；connector/room 默认不连库。
 func NeedDB(serverType string) bool {
-	t := strings.ToLower(strings.TrimSpace(serverType))
-	switch t {
-	case "monolith", "standalone", "account":
-		return true
-	default:
-		return false
-	}
+	return servertypes.NeedDB(serverType)
 }
 
 // String 脱敏摘要（日志用）。

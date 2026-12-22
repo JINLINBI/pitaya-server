@@ -11,10 +11,11 @@ luban:
 	./scripts/gen_luban.sh
 
 # 生成业务服务骨架并挂载：make new-service NAME=inventory
+# 独立 backend：make new-service NAME=quest TYPE=quest
 new-service:
-	@test -n "$(NAME)" || (echo "用法: make new-service NAME=<name>" >&2; exit 1)
+	@test -n "$(NAME)" || (echo "用法: make new-service NAME=<name> [TYPE=<backend>]" >&2; exit 1)
 	chmod +x ./scripts/new-service.sh
-	./scripts/new-service.sh "$(NAME)"
+	./scripts/new-service.sh "$(NAME)" $(if $(TYPE),--type "$(TYPE)",)
 
 # 脚手架 dry-run + 探测挂载自测（还原挂载文件）
 test-new-service:

@@ -3,6 +3,8 @@ package env
 import (
 	"strings"
 	"testing"
+
+	"github.com/JINLINBI/pitaya-server/internal/servertypes"
 )
 
 func TestNeedDB(t *testing.T) {
@@ -15,10 +17,16 @@ func TestNeedDB(t *testing.T) {
 		{"account", true},
 		{"connector", false},
 		{"room", false},
+		{"unknown-backend", false},
 	}
 	for _, c := range cases {
 		if got := NeedDB(c.typ); got != c.want {
 			t.Fatalf("%s: want %v got %v", c.typ, c.want, got)
+		}
+	}
+	for _, b := range servertypes.ExtraBackends() {
+		if got := NeedDB(b.Name); got != b.NeedDB {
+			t.Fatalf("extra %s: want %v got %v", b.Name, b.NeedDB, got)
 		}
 	}
 }

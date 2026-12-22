@@ -266,6 +266,13 @@ func waitForPush(c *client.Client, want string, timeout time.Duration) error {
 	}
 }
 
+// independentServices 挂在独立 --type 上的服务：{短路由前缀, backend type}。
+// 默认空；make new-service --type 会追加。
+var independentServices = [][]string{
+	// scaffold:independent-services:begin
+	// scaffold:independent-services:end
+}
+
 // newRouter 将短路由映射为集群三元组：serverType.service.method。
 // 单体（Standalone，server type=connector）用两段短路由即可。
 func newRouter(cluster bool) func(string) string {
@@ -273,7 +280,7 @@ func newRouter(cluster bool) func(string) string {
 		return func(short string) string { return short }
 	}
 	// 业务挂在哪个 --type 进程上，就以该 type 为 SvType。
-	// accountColocated：与 account 同进程的短路由前缀（脚手架追加）。
+	// accountColocated：与 account 同进程的短路由前缀（脚手架默认追加）。
 	accountColocated := []string{
 		// scaffold:account-services:begin
 		"mailbox",
@@ -288,6 +295,12 @@ func newRouter(cluster bool) func(string) string {
 	}
 	for _, name := range accountColocated {
 		prefix[name+"."] = "account."
+	}
+	for _, pair := range independentServices {
+		if len(pair) != 2 || pair[0] == "" || pair[1] == "" {
+			continue
+		}
+		prefix[pair[0]+"."] = pair[1] + "."
 	}
 	return func(short string) string {
 		for p, sv := range prefix {

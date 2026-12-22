@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
+	"github.com/JINLINBI/pitaya-server/internal/platform/env"
+	"github.com/JINLINBI/pitaya-server/internal/servertypes"
 )
 
 func TestHealthzLivenessIndependentOfReadyChecks(t *testing.T) {
@@ -152,6 +154,28 @@ func TestChecksForRoles(t *testing.T) {
 	withDB := ChecksFor(true, true, nil)
 	if len(withDB) != 3 || withDB[2].Name != "db" {
 		t.Fatalf("account checks: %+v", names(withDB))
+	}
+	if !env.NeedDB("account") || env.NeedDB("room") || env.NeedDB("connector") {
+		t.Fatal("builtin NeedDB flags")
+	}
+	accountReady := ChecksFor(true, env.NeedDB("account"), nil)
+	if len(accountReady) != 3 || accountReady[2].Name != "db" {
+		t.Fatalf("account NeedDB should ping db: %+v", names(accountReady))
+	}
+	for _, b := range servertypes.ExtraBackends() {
+		checks := ChecksFor(true, env.NeedDB(b.Name), nil)
+		hasDB := false
+		for _, c := range checks {
+			if c.Name == "db" {
+				hasDB = true
+			}
+		}
+		if b.NeedDB && !hasDB {
+			t.Fatalf("extra backend %q NeedDB but /readyz checks=%v", b.Name, names(checks))
+		}
+		if !b.NeedDB && hasDB {
+			t.Fatalf("extra backend %q should not ping db: %v", b.Name, names(checks))
+		}
 	}
 }
 
