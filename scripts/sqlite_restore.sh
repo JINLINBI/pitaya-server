@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SQLite 恢复。先停止写该库的进程（单体或 account）。
+# restore 会在覆盖前删除目标旁的 -wal / -shm / -journal。
 # 用法: ./scripts/sqlite_restore.sh <backup> [dst]
 # FORCE=1 时覆盖已存在目标。
 set -euo pipefail

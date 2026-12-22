@@ -24,20 +24,24 @@ docker compose cp account:/data/pitaya.db ./pitaya.db
 
 ## 恢复（先停写）
 
-恢复会覆盖目标文件，**先停**单体或 account 进程，避免写一半的库：
+恢复会覆盖目标文件。必须先停写该库的进程，并去掉目标旁的 SQLite 旁路文件，否则旧 `-wal` 可能在下次打开时回放，把刚恢复的内容盖掉或弄坏。
+
+`sqlitebak restore` / `make sqlite-restore` 会：确认目标库当前没有写连接，删除目标的 `-wal` / `-shm` / `-journal`，再覆盖主库文件。进程没停干净时会失败，提示先停写。
 
 ```bash
-# 本地
-# 停掉占用 pitaya.db 的 server 后再：
+# 本地：先停掉占用 pitaya.db 的 server
 FORCE=1 make sqlite-restore SRC=pitaya.bak.db DST=pitaya.db
+# restore 会删除 pitaya.db-wal / pitaya.db-shm / pitaya.db-journal
 
-# compose：先停 account，再把文件放回卷
+# compose：先停 account，删掉卷里的主库与旁路文件，再拷回备份
 docker compose stop account
+docker compose run --rm --no-deps --entrypoint /bin/sh account -c \
+  "rm -f /data/pitaya.db /data/pitaya.db-wal /data/pitaya.db-shm /data/pitaya.db-journal"
 docker compose cp ./pitaya.bak.db account:/data/pitaya.db
 docker compose start account
 ```
 
-`sqlitebak restore` 默认拒绝覆盖已存在目标；脚本在 `FORCE=1` 时加 `--force`。
+`sqlitebak restore` 默认拒绝覆盖已存在目标；脚本在 `FORCE=1` 时加 `--force`。compose 手工 `cp` 不会走 `sqlitebak`，所以必须自己删旁路文件。
 
 ## 注意
 

@@ -32,6 +32,7 @@ func main() {
 		fmt.Printf("restore ok: %s -> %s\n", *src, *dst)
 	default:
 		fmt.Fprintln(os.Stderr, "usage: sqlitebak backup|restore --src PATH --dst PATH [--force]")
+		fmt.Fprintln(os.Stderr, "restore: stop writers first; sidecars -wal/-shm/-journal next to dst are removed")
 		os.Exit(2)
 	}
 }
