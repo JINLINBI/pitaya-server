@@ -3,6 +3,8 @@ package room
 import (
 	"context"
 	"testing"
+
+	"github.com/topfreegames/pitaya/v3/pkg/constants"
 )
 
 func TestParseLocatorValueLegacyAndJSON(t *testing.T) {
@@ -144,6 +146,84 @@ func TestRecoverCleansStaleLocatorKeys(t *testing.T) {
 	miss, err := r.Enter(guestCtx, &EnterReq{RoomID: "foreign"})
 	if err != nil || miss.Code != 404 {
 		t.Fatalf("foreign enter: %+v err=%v", miss, err)
+	}
+}
+
+func TestRecoverWhenInstanceGroupAlreadyExists(t *testing.T) {
+	app := newFakeApp("room-10")
+	loc := NewMemoryLocator()
+	r1 := New(app, "connector", nil)
+	r1.SetLocator(loc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r1.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+	bobCtx, _ := boundStub("bob")
+	if ent, err := r1.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
+		t.Fatalf("bob enter: %+v err=%v", ent, err)
+	}
+
+	if err := app.GroupCreate(context.Background(), InstanceGroup(created.RoomID)); err != constants.ErrGroupAlreadyExists {
+		t.Fatalf("fake GroupCreate should match Pitaya already-exists, err=%v", err)
+	}
+
+	r2 := New(app, "connector", nil)
+	r2.SetLocator(loc)
+	if err := r2.Recover(context.Background()); err != nil {
+		t.Fatalf("recover with existing group: %v", err)
+	}
+	if !r2.owned.has(created.RoomID) || r2.owned.owner(created.RoomID) != "alice" {
+		t.Fatalf("rebind owner=%q has=%v", r2.owned.owner(created.RoomID), r2.owned.has(created.RoomID))
+	}
+
+	carolCtx, _ := boundStub("carol")
+	ent, err := r2.Enter(carolCtx, &EnterReq{RoomID: created.RoomID})
+	if err != nil || ent.Code != 200 {
+		t.Fatalf("enter after existing-group recover: %+v err=%v", ent, err)
+	}
+	kicked, err := r2.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	if err != nil || kicked.Code != 200 {
+		t.Fatalf("kick after existing-group recover: %+v err=%v", kicked, err)
+	}
+}
+
+func TestRecoverLegacyLocatorCannotRestoreOwner(t *testing.T) {
+	app := newFakeApp("room-10")
+	loc := NewMemoryLocator()
+	if err := loc.Put(context.Background(), "legacy-room", "room-10"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.GroupCreate(context.Background(), InstanceGroup("legacy-room")); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.GroupAddMember(context.Background(), InstanceGroup("legacy-room"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.GroupAddMember(context.Background(), InstanceGroup("legacy-room"), "bob"); err != nil {
+		t.Fatal(err)
+	}
+
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+	if err := r.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !r.owned.has("legacy-room") {
+		t.Fatal("legacy room should rebind")
+	}
+
+	guestCtx, _ := boundStub("carol")
+	ent, err := r.Enter(guestCtx, &EnterReq{RoomID: "legacy-room"})
+	if err != nil || ent.Code != 200 {
+		t.Fatalf("legacy enter: %+v err=%v", ent, err)
+	}
+
+	ownerCtx, _ := boundStub("alice")
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: "legacy-room", UID: "bob"})
+	if err != nil || kicked.Code != 403 {
+		t.Fatalf("legacy kick without owner uid: %+v err=%v", kicked, err)
 	}
 }
 

@@ -2,8 +2,11 @@ package room
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/topfreegames/pitaya/v3/pkg/constants"
 )
 
 // Recover 在 room 进程启动时重建本机实例房：
@@ -66,7 +69,7 @@ func (r *Room) ensureOwned(ctx context.Context, roomID string) {
 }
 
 func (r *Room) rebindOwned(ctx context.Context, roomID, owner string) error {
-	if err := r.app.GroupCreate(ctx, InstanceGroup(roomID)); err != nil {
+	if err := r.app.GroupCreate(ctx, InstanceGroup(roomID)); err != nil && !errors.Is(err, constants.ErrGroupAlreadyExists) {
 		return err
 	}
 	r.owned.put(roomID, strings.TrimSpace(owner))
