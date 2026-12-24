@@ -206,7 +206,7 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	}
 	serverID := r.app.GetServerID()
 	if r.loc != nil {
-		if err := r.loc.Put(ctx, roomID, serverID); err != nil {
+		if err := r.loc.PutOwned(ctx, roomID, serverID, uid); err != nil {
 			r.owned.remove(roomID)
 			_ = r.app.GroupDelete(ctx, group)
 			return nil, err
@@ -256,6 +256,9 @@ func (r *Room) Lookup(ctx context.Context, req *LookupReq) (*LookupResponse, err
 	if roomID == "" {
 		return &LookupResponse{Code: 400, Result: "roomId required"}, nil
 	}
+	r.instMu.Lock()
+	r.ensureOwned(ctx, roomID)
+	r.instMu.Unlock()
 	sid, found, err := r.lookupServerID(ctx, roomID)
 	if err != nil {
 		return nil, err
@@ -297,6 +300,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	if rid, ok := r.uidRoom[uid]; ok && rid != "" && rid != roomID {
 		return &JoinResponse{Code: 409, Result: "already in a room"}, nil
 	}
+	r.ensureOwned(ctx, roomID)
 	if !r.owned.has(roomID) {
 		return &JoinResponse{Code: 404, Result: "room not on this server"}, nil
 	}
@@ -364,6 +368,7 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	r.instMu.Lock()
 	defer r.instMu.Unlock()
 
+	r.ensureOwned(ctx, roomID)
 	if !r.owned.has(roomID) {
 		return &JoinResponse{Code: 404, Result: "room not on this server"}, nil
 	}
@@ -427,6 +432,7 @@ func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 	r.instMu.Lock()
 	defer r.instMu.Unlock()
 
+	r.ensureOwned(ctx, roomID)
 	if !r.owned.has(roomID) {
 		return &JoinResponse{Code: 404, Result: "room not on this server"}, nil
 	}
@@ -481,7 +487,14 @@ func (r *Room) Say(ctx context.Context, req *SayReq) {
 		return
 	}
 	roomID := strings.TrimSpace(req.RoomID)
-	if roomID == "" || !r.owned.has(roomID) {
+	if roomID == "" {
+		return
+	}
+	r.instMu.Lock()
+	r.ensureOwned(ctx, roomID)
+	owned := r.owned.has(roomID)
+	r.instMu.Unlock()
+	if !owned {
 		return
 	}
 	uid := s.UID()

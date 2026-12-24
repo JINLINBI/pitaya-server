@@ -1,0 +1,74 @@
+package room
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// Recover 在 room 进程启动时重建本机实例房：
+// 目录里 serverId 等于本进程的键重新挂回内存 registry，并回写目录（rebind）；
+// 缺 roomId 或 serverId 的坏键删除。其它副本的键不动。
+// 成员映射不恢复，玩家需重新 enter。etcd Groups 中仍在的成员可继续 say。
+func (r *Room) Recover(ctx context.Context) error {
+	if r == nil || r.loc == nil || r.app == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	self := strings.TrimSpace(r.app.GetServerID())
+	if self == "" {
+		return fmt.Errorf("room recover: empty server id")
+	}
+	items, err := r.loc.List(ctx)
+	if err != nil {
+		return err
+	}
+
+	r.instMu.Lock()
+	defer r.instMu.Unlock()
+
+	for _, b := range items {
+		roomID := strings.TrimSpace(b.RoomID)
+		sid := strings.TrimSpace(b.ServerID)
+		if roomID == "" || sid == "" {
+			if roomID != "" {
+				_ = r.loc.Delete(ctx, roomID)
+			}
+			continue
+		}
+		if sid != self {
+			continue
+		}
+		if err := r.rebindOwned(ctx, roomID, b.Owner); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ensureOwned 在本机 registry 未命中时，若目录仍指向本进程则懒恢复该房。
+// 调用方须已持有 instMu。
+func (r *Room) ensureOwned(ctx context.Context, roomID string) {
+	roomID = strings.TrimSpace(roomID)
+	if r == nil || roomID == "" || r.owned.has(roomID) || r.loc == nil {
+		return
+	}
+	sid, owner, found, err := r.loc.GetOwned(ctx, roomID)
+	if err != nil || !found {
+		return
+	}
+	if strings.TrimSpace(sid) != r.app.GetServerID() {
+		return
+	}
+	_ = r.rebindOwned(ctx, roomID, owner)
+}
+
+func (r *Room) rebindOwned(ctx context.Context, roomID, owner string) error {
+	if err := r.app.GroupCreate(ctx, InstanceGroup(roomID)); err != nil {
+		return err
+	}
+	r.owned.put(roomID, strings.TrimSpace(owner))
+	return r.loc.PutOwned(ctx, roomID, r.app.GetServerID(), owner)
+}
