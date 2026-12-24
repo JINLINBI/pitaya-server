@@ -36,9 +36,10 @@ func (f *fakeApp) GetServerID() string { return f.id }
 func (f *fakeApp) GroupCreate(_ context.Context, groupName string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.groups[groupName]; !ok {
-		f.groups[groupName] = make(map[string]struct{})
+	if _, ok := f.groups[groupName]; ok {
+		return constants.ErrGroupAlreadyExists
 	}
+	f.groups[groupName] = make(map[string]struct{})
 	return nil
 }
 

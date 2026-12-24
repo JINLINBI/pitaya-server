@@ -21,7 +21,7 @@
 1. **account**（或其它需库 backend）  
    先保证共享库可连。SQLite 单卷不要水平扩。停旧副本前确认没有进行中的迁移。
 2. **room**（及 `--kind group` 的独立 backend）  
-   大厅成员在 etcd Groups，可逐台替换。实例房权威在 owner 进程内存：重启该 `serverId` 后旧 `roomId` 会 404，先让玩家离开或接受房间丢失。后续请求可带创建时返回的 `serverId`，也可只带 `roomId` 由服务端查目录。
+   大厅成员在 etcd Groups，可逐台替换。实例房权威仍在 owner 进程内存；同一稳定 `serverId` 重启后会按 etcd 目录把本进程的 `roomId` 挂回，旧房不再永久 404。成员可能需要重新 `enter`（不做会话迁移）。滚动期间该副本未就绪时，指向它的目录查找会暂时失败。后续请求可带创建时返回的 `serverId`，也可只带 `roomId` 由服务端查目录。详见 [multi-replica.md](./multi-replica.md)。
 3. **connector**  
    客户端 sticky 到某一 frontend。先起新 connector，再对旧副本发 **SIGTERM**（不要用 SIGINT 当滚动信号）。
 

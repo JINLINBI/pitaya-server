@@ -374,6 +374,9 @@ func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Pl
 	if loc != nil {
 		r.SetLocator(loc)
 	}
+	if err := r.Recover(context.Background()); err != nil {
+		log.Fatalf("room recover: %v", err)
+	}
 	if platform != nil {
 		r.SetChatLimiter(platform.ChatLimit)
 	}

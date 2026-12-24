@@ -138,9 +138,13 @@ func (r *Room) maxChatLen() int {
 	return 256
 }
 
-// Init 创建大厅 group。
+// Init 创建大厅 group，并按目录恢复本进程实例房。
+// Recover 失败时 panic，避免进程在未恢复实例房的情况下继续接请求。
 func (r *Room) Init() {
 	_ = r.app.GroupCreate(context.Background(), groupName)
+	if err := r.Recover(context.Background()); err != nil {
+		panic(fmt.Sprintf("room recover: %v", err))
+	}
 }
 
 // Join 加入大厅并推送成员列表。
