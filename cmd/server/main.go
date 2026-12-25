@@ -474,10 +474,14 @@ func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Pl
 	r := room.New(app, frontendType, cfgGet)
 	if loc != nil {
 		r.SetLocator(loc)
+		if err := room.StartOwnerLease(context.Background(), loc); err != nil {
+			log.Fatalf("room locator lease: %v", err)
+		}
 	}
 	if err := r.Recover(context.Background()); err != nil {
 		log.Fatalf("room recover: %v", err)
 	}
+	r.StartLocatorKeepAlive()
 	if platform != nil {
 		r.SetChatLimiter(platform.ChatLimit)
 	}

@@ -16,6 +16,14 @@ const LocatorPrefix = "pitaya/room/loc/"
 
 const locatorTimeout = 5 * time.Second
 
+// LocatorLeaseTTL 集群目录租约时长，也是同一 serverId 的重启窗口。
+// 须长于常规排空 + 拉起（默认 DRAIN_TIMEOUT=15s），短于永久下线后目录可残留的时间。
+// 存活 owner 按 LocatorRefreshInterval 续租；进程退出后停止续租，到期由 etcd 删除目录键。
+const LocatorLeaseTTL = 2 * time.Minute
+
+// LocatorRefreshInterval owner 续租/回写目录的周期，约为租约的 1/3。
+const LocatorRefreshInterval = LocatorLeaseTTL / 3
+
 // Binding 目录中的一条实例房记录。Owner 供进程重启后恢复踢人鉴权。
 type Binding struct {
 	RoomID   string
@@ -36,6 +44,16 @@ type Locator interface {
 	GetOwned(ctx context.Context, roomID string) (serverID, owner string, found bool, err error)
 	List(ctx context.Context) ([]Binding, error)
 	Delete(ctx context.Context, roomID string) error
+}
+
+// ownerLease 由 room 进程在写入目录前启动；connector / account 只读，不续租。
+type ownerLease interface {
+	StartOwner(ctx context.Context) error
+}
+
+// ownerRefresher 由存活 owner 周期性续期本进程目录项。
+type ownerRefresher interface {
+	RefreshOwner(ctx context.Context, serverID string) error
 }
 
 func encodeLocatorValue(serverID, owner string) (string, error) {
@@ -68,15 +86,60 @@ func roomIDFromLocatorKey(key string) string {
 	return strings.TrimSpace(strings.TrimPrefix(key, LocatorPrefix))
 }
 
-// MemoryLocator 进程内目录，供单体与单测。
-type MemoryLocator struct {
-	mu    sync.Mutex
-	rooms map[string]Binding
+type memoryEntry struct {
+	Binding
+	expiresAt time.Time // 零值表示不过期（单体 Memory 目录）
 }
 
-// NewMemoryLocator 创建空的内存目录。
+// MemoryLocator 进程内目录，供单体与单测。ttl>0 时模拟集群租约，供过期清理单测。
+type MemoryLocator struct {
+	mu    sync.Mutex
+	rooms map[string]memoryEntry
+	ttl   time.Duration
+	now   func() time.Time
+}
+
+// NewMemoryLocator 创建空的内存目录（不过期）。
 func NewMemoryLocator() *MemoryLocator {
-	return &MemoryLocator{rooms: make(map[string]Binding)}
+	return &MemoryLocator{rooms: make(map[string]memoryEntry), now: time.Now}
+}
+
+// NewTTLMemoryLocator 创建带 TTL 的内存目录，模拟集群租约。ttl<=0 时等同 NewMemoryLocator。
+func NewTTLMemoryLocator(ttl time.Duration) *MemoryLocator {
+	loc := NewMemoryLocator()
+	if ttl > 0 {
+		loc.ttl = ttl
+	}
+	return loc
+}
+
+func (m *MemoryLocator) clock() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
+func (m *MemoryLocator) expiredLocked(e memoryEntry, now time.Time) bool {
+	return !e.expiresAt.IsZero() && !now.Before(e.expiresAt)
+}
+
+func (m *MemoryLocator) purgeExpiredLocked(now time.Time) {
+	if m.ttl <= 0 {
+		return
+	}
+	for id, e := range m.rooms {
+		if m.expiredLocked(e, now) {
+			delete(m.rooms, id)
+		}
+	}
+}
+
+func (m *MemoryLocator) expiryLocked(now time.Time) time.Time {
+	if m.ttl <= 0 {
+		return time.Time{}
+	}
+	return now.Add(m.ttl)
 }
 
 // Put 登记 roomId 的 owner serverId（不改已有房主 uid）。
@@ -91,7 +154,7 @@ func (m *MemoryLocator) Put(ctx context.Context, roomID, serverID string) error 
 	return m.PutOwned(ctx, roomID, serverID, owner)
 }
 
-// PutOwned 登记 roomId → serverId 与房主 uid。
+// PutOwned 登记 roomId → serverId 与房主 uid。TTL 目录会把该项续到 now+ttl。
 func (m *MemoryLocator) PutOwned(_ context.Context, roomID, serverID, owner string) error {
 	roomID = strings.TrimSpace(roomID)
 	serverID = strings.TrimSpace(serverID)
@@ -101,17 +164,22 @@ func (m *MemoryLocator) PutOwned(_ context.Context, roomID, serverID, owner stri
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.rooms[roomID] = Binding{RoomID: roomID, ServerID: serverID, Owner: owner}
+	now := m.clock()
+	m.purgeExpiredLocked(now)
+	m.rooms[roomID] = memoryEntry{
+		Binding:   Binding{RoomID: roomID, ServerID: serverID, Owner: owner},
+		expiresAt: m.expiryLocked(now),
+	}
 	return nil
 }
 
-// Lookup 按 roomId 查 owner；未登记 found=false。
+// Lookup 按 roomId 查 owner；未登记或已过期 found=false。
 func (m *MemoryLocator) Lookup(ctx context.Context, roomID string) (string, bool, error) {
 	sid, _, found, err := m.GetOwned(ctx, roomID)
 	return sid, found, err
 }
 
-// GetOwned 按 roomId 查 serverId 与房主。
+// GetOwned 按 roomId 查 serverId 与房主。过期项删除并视为不存在。
 func (m *MemoryLocator) GetOwned(_ context.Context, roomID string) (string, string, bool, error) {
 	roomID = strings.TrimSpace(roomID)
 	if roomID == "" {
@@ -119,11 +187,19 @@ func (m *MemoryLocator) GetOwned(_ context.Context, roomID string) (string, stri
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b, ok := m.rooms[roomID]
-	if !ok || strings.TrimSpace(b.ServerID) == "" {
+	now := m.clock()
+	e, ok := m.rooms[roomID]
+	if !ok {
 		return "", "", false, nil
 	}
-	return b.ServerID, b.Owner, true, nil
+	if m.expiredLocked(e, now) {
+		delete(m.rooms, roomID)
+		return "", "", false, nil
+	}
+	if strings.TrimSpace(e.ServerID) == "" {
+		return "", "", false, nil
+	}
+	return e.ServerID, e.Owner, true, nil
 }
 
 // PutBinding 写入一条目录记录，允许空 serverId，供单测注入坏键。
@@ -134,16 +210,19 @@ func (m *MemoryLocator) PutBinding(b Binding) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.rooms[b.RoomID] = b
+	now := m.clock()
+	m.rooms[b.RoomID] = memoryEntry{Binding: b, expiresAt: m.expiryLocked(now)}
 }
 
-// List 返回当前全部目录项。
+// List 返回当前未过期目录项；过期项就地删除。无法解析 serverId 的键仍返回，供启动时清理。
 func (m *MemoryLocator) List(_ context.Context) ([]Binding, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	now := m.clock()
+	m.purgeExpiredLocked(now)
 	out := make([]Binding, 0, len(m.rooms))
-	for _, b := range m.rooms {
-		out = append(out, b)
+	for _, e := range m.rooms {
+		out = append(out, e.Binding)
 	}
 	return out, nil
 }
@@ -160,9 +239,47 @@ func (m *MemoryLocator) Delete(_ context.Context, roomID string) error {
 	return nil
 }
 
+// RefreshOwner 续期该 serverId 下尚未过期的目录项。无 TTL 时为空操作。
+func (m *MemoryLocator) RefreshOwner(_ context.Context, serverID string) error {
+	serverID = strings.TrimSpace(serverID)
+	if m == nil || m.ttl <= 0 || serverID == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock()
+	m.purgeExpiredLocked(now)
+	exp := m.expiryLocked(now)
+	for id, e := range m.rooms {
+		if e.ServerID == serverID {
+			e.expiresAt = exp
+			m.rooms[id] = e
+		}
+	}
+	return nil
+}
+
+// setNow 注入时钟，供过期单测推进时间。
+func (m *MemoryLocator) setNow(now func() time.Time) {
+	if m == nil || now == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.now = now
+}
+
 // EtcdLocator 把 roomId → serverId 写到 etcd，集群各 connector / room 共享。
+// room owner 给本进程目录键挂租约并续租；租约到期后键自动消失。
 type EtcdLocator struct {
 	cli *clientv3.Client
+
+	mu           sync.Mutex
+	leaseID      clientv3.LeaseID
+	owned        map[string]string // 本进程写入的 roomID → 编码值，续租失败后重挂
+	ownerStarted bool
+	keepCancel   context.CancelFunc
+	closed       bool
 }
 
 // NewEtcdLocator 连接 etcd；endpoints 为空则失败。
@@ -184,17 +301,162 @@ func NewEtcdLocator(endpoints []string) (*EtcdLocator, error) {
 	if err != nil {
 		return nil, fmt.Errorf("room locator dial: %w", err)
 	}
-	return &EtcdLocator{cli: cli}, nil
+	return &EtcdLocator{cli: cli, owned: make(map[string]string)}, nil
 }
 
-// Close 关闭 etcd 客户端。
-func (e *EtcdLocator) Close() error {
+// StartOwner 由 room 进程调用：申请租约并开始续租。connector / account 不得调用。
+func (e *EtcdLocator) StartOwner(ctx context.Context) error {
 	if e == nil || e.cli == nil {
+		return fmt.Errorf("room locator closed")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return fmt.Errorf("room locator closed")
+	}
+	if e.ownerStarted {
 		return nil
 	}
-	err := e.cli.Close()
+	if err := e.grantLocked(ctx); err != nil {
+		return err
+	}
+	keepCtx, cancel := context.WithCancel(context.Background())
+	e.keepCancel = cancel
+	e.ownerStarted = true
+	go e.keepaliveLoop(keepCtx)
+	return nil
+}
+
+func (e *EtcdLocator) grantLocked(ctx context.Context) error {
+	ctx, cancel := withLocatorTimeout(ctx)
+	defer cancel()
+	resp, err := e.cli.Grant(ctx, int64(LocatorLeaseTTL/time.Second))
+	if err != nil {
+		return fmt.Errorf("room locator lease grant: %w", err)
+	}
+	e.leaseID = resp.ID
+	return nil
+}
+
+func (e *EtcdLocator) keepaliveLoop(ctx context.Context) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		e.mu.Lock()
+		leaseID := e.leaseID
+		cli := e.cli
+		closed := e.closed
+		e.mu.Unlock()
+		if closed || cli == nil || leaseID == 0 {
+			return
+		}
+		ch, err := cli.KeepAlive(ctx, leaseID)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := e.regrantAndReattach(ctx); err != nil {
+				time.Sleep(time.Second)
+			}
+			continue
+		}
+		alive := true
+		for alive {
+			select {
+			case <-ctx.Done():
+				return
+			case ka, ok := <-ch:
+				if !ok || ka == nil {
+					if ctx.Err() != nil {
+						return
+					}
+					if err := e.regrantAndReattach(ctx); err != nil {
+						time.Sleep(time.Second)
+					}
+					alive = false
+				}
+			}
+		}
+	}
+}
+
+func (e *EtcdLocator) regrantAndReattach(ctx context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed || e.cli == nil {
+		return fmt.Errorf("room locator closed")
+	}
+	if err := e.grantLocked(ctx); err != nil {
+		return err
+	}
+	return e.reattachLocked(ctx)
+}
+
+func (e *EtcdLocator) reattachLocked(ctx context.Context) error {
+	if e.leaseID == 0 || e.cli == nil {
+		return fmt.Errorf("room locator: no lease")
+	}
+	for roomID, val := range e.owned {
+		putCtx, cancel := withLocatorTimeout(ctx)
+		_, err := e.cli.Put(putCtx, locatorKey(roomID), val, clientv3.WithLease(e.leaseID))
+		cancel()
+		if err != nil {
+			return fmt.Errorf("room locator reattach %s: %w", roomID, err)
+		}
+	}
+	return nil
+}
+
+// RefreshOwner 对当前租约做一次 KeepAliveOnce；失败则重新申请并重挂本进程键。
+func (e *EtcdLocator) RefreshOwner(ctx context.Context, _ string) error {
+	if e == nil {
+		return fmt.Errorf("room locator closed")
+	}
+	e.mu.Lock()
+	started := e.ownerStarted
+	leaseID := e.leaseID
+	cli := e.cli
+	closed := e.closed
+	e.mu.Unlock()
+	if closed || cli == nil {
+		return fmt.Errorf("room locator closed")
+	}
+	if !started || leaseID == 0 {
+		return nil
+	}
+	kaCtx, cancel := withLocatorTimeout(ctx)
+	_, err := cli.KeepAliveOnce(kaCtx, leaseID)
+	cancel()
+	if err == nil {
+		return nil
+	}
+	return e.regrantAndReattach(ctx)
+}
+
+// Close 停止续租并关闭客户端。不撤销租约，以便同一 serverId 在窗口内重启后仍能读到目录键。
+func (e *EtcdLocator) Close() error {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return nil
+	}
+	e.closed = true
+	cancel := e.keepCancel
+	e.keepCancel = nil
+	cli := e.cli
 	e.cli = nil
-	return err
+	e.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if cli == nil {
+		return nil
+	}
+	return cli.Close()
 }
 
 func locatorKey(roomID string) string {
@@ -206,6 +468,16 @@ func withLocatorTimeout(ctx context.Context) (context.Context, context.CancelFun
 		ctx = context.Background()
 	}
 	return context.WithTimeout(ctx, locatorTimeout)
+}
+
+func (e *EtcdLocator) ensureOwnerLease(ctx context.Context) error {
+	e.mu.Lock()
+	started := e.ownerStarted
+	e.mu.Unlock()
+	if started {
+		return nil
+	}
+	return e.StartOwner(ctx)
 }
 
 // Put 写入 roomId → serverId，保留已有房主 uid。
@@ -220,7 +492,7 @@ func (e *EtcdLocator) Put(ctx context.Context, roomID, serverID string) error {
 	return e.PutOwned(ctx, roomID, serverID, owner)
 }
 
-// PutOwned 写入 roomId 的 serverId 与房主 uid。
+// PutOwned 写入 roomId 的 serverId 与房主 uid，并挂上本进程租约。
 func (e *EtcdLocator) PutOwned(ctx context.Context, roomID, serverID, owner string) error {
 	if e == nil || e.cli == nil {
 		return fmt.Errorf("room locator closed")
@@ -235,15 +507,32 @@ func (e *EtcdLocator) PutOwned(ctx context.Context, roomID, serverID, owner stri
 	if err != nil {
 		return fmt.Errorf("room locator encode: %w", err)
 	}
-	ctx, cancel := withLocatorTimeout(ctx)
+	if err := e.ensureOwnerLease(ctx); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed || e.cli == nil {
+		return fmt.Errorf("room locator closed")
+	}
+	if e.leaseID == 0 {
+		if err := e.grantLocked(ctx); err != nil {
+			return err
+		}
+	}
+	putCtx, cancel := withLocatorTimeout(ctx)
 	defer cancel()
-	if _, err := e.cli.Put(ctx, locatorKey(roomID), val); err != nil {
+	if _, err := e.cli.Put(putCtx, locatorKey(roomID), val, clientv3.WithLease(e.leaseID)); err != nil {
 		return fmt.Errorf("room locator put: %w", err)
 	}
+	if e.owned == nil {
+		e.owned = make(map[string]string)
+	}
+	e.owned[roomID] = val
 	return nil
 }
 
-// Lookup 读取 roomId 的 owner serverId。
+// Lookup 读取 roomId 的 owner serverId。租约到期后键已删除，found=false。
 func (e *EtcdLocator) Lookup(ctx context.Context, roomID string) (string, bool, error) {
 	sid, _, found, err := e.GetOwned(ctx, roomID)
 	return sid, found, err
@@ -275,6 +564,7 @@ func (e *EtcdLocator) GetOwned(ctx context.Context, roomID string) (string, stri
 }
 
 // List 列出 pitaya/room/loc/ 下全部目录项。无法解析 serverId 的键仍返回，供启动时清理。
+// 已到期的租约键不会出现在结果中。
 func (e *EtcdLocator) List(ctx context.Context) ([]Binding, error) {
 	if e == nil || e.cli == nil {
 		return nil, fmt.Errorf("room locator closed")
@@ -303,9 +593,18 @@ func (e *EtcdLocator) Delete(ctx context.Context, roomID string) error {
 	if roomID == "" {
 		return nil
 	}
+	e.mu.Lock()
+	cli := e.cli
+	if e.owned != nil {
+		delete(e.owned, roomID)
+	}
+	e.mu.Unlock()
+	if cli == nil {
+		return fmt.Errorf("room locator closed")
+	}
 	ctx, cancel := withLocatorTimeout(ctx)
 	defer cancel()
-	if _, err := e.cli.Delete(ctx, locatorKey(roomID)); err != nil {
+	if _, err := cli.Delete(ctx, locatorKey(roomID)); err != nil {
 		return fmt.Errorf("room locator delete: %w", err)
 	}
 	return nil

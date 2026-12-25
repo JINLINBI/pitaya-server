@@ -68,7 +68,7 @@ modules:
 
 未知模块名或把 `account` / `connector` 写入开关也会启动失败。关闭模块后，调用其路由应表现为未知路由。关闭模块**不会**删表，迁移仍会执行。详见 [docs/adding-a-service.md](./docs/adding-a-service.md)。
 
-多副本运营心智（何时 Memory/etcd Groups、sticky、扩 connector/room/account、双 room 限制与验收）：见 [docs/multi-replica.md](./docs/multi-replica.md)。
+多副本运营心智（何时 Memory/etcd Groups、sticky、扩 connector/room/account、双 room 限制与验收）：见 [docs/multi-replica.md](./docs/multi-replica.md)。集群实例房目录由 owner 续租，TTL **2 分钟**：同一 `serverId` 在窗口内重启仍恢复已知 `roomId`；超时未回来则目录键删除，按 `roomId` 查找立刻失败，不再指向已下线副本。
 
 ## 本地单体（开发）
 

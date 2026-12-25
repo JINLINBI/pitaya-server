@@ -1,0 +1,217 @@
+package room
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/topfreegames/pitaya/v3/pkg/cluster"
+)
+
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+func newTTLLocator(t *testing.T, ttl time.Duration) (*MemoryLocator, *fakeClock) {
+	t.Helper()
+	clk := &fakeClock{t: time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)}
+	loc := NewTTLMemoryLocator(ttl)
+	loc.setNow(clk.Now)
+	return loc, clk
+}
+
+func TestLocatorLeaseTTLLongerThanDrain(t *testing.T) {
+	t.Parallel()
+	if LocatorLeaseTTL <= 15*time.Second {
+		t.Fatalf("lease ttl %s must exceed default drain 15s", LocatorLeaseTTL)
+	}
+	if LocatorRefreshInterval <= 0 || LocatorRefreshInterval >= LocatorLeaseTTL {
+		t.Fatalf("refresh interval %s ttl %s", LocatorRefreshInterval, LocatorLeaseTTL)
+	}
+}
+
+func TestLiveOwnerKeepsDirectoryEntry(t *testing.T) {
+	ttl := 2 * time.Minute
+	loc, clk := newTTLLocator(t, ttl)
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	// 存活 owner 在超过一个 TTL 的时间里持续续租，目录项必须还在。
+	steps := 5
+	for i := 0; i < steps; i++ {
+		clk.Advance(ttl / 2)
+		if err := r.KeepLocatorAlive(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		sid, found, err := loc.Lookup(context.Background(), created.RoomID)
+		if err != nil || !found || sid != "room-10" {
+			t.Fatalf("live owner step %d sid=%q found=%v err=%v", i, sid, found, err)
+		}
+	}
+}
+
+func TestRestartWithinLeaseWindowRestoresRooms(t *testing.T) {
+	ttl := 2 * time.Minute
+	loc, clk := newTTLLocator(t, ttl)
+	app := newFakeApp("room-10")
+	r1 := New(app, "connector", nil)
+	r1.SetLocator(loc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r1.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	// 模拟 owner 退出：停止续租，但推进时间仍短于租约。
+	clk.Advance(ttl / 2)
+
+	sid, found, err := loc.Lookup(context.Background(), created.RoomID)
+	if err != nil || !found || sid != "room-10" {
+		t.Fatalf("window lookup sid=%q found=%v err=%v", sid, found, err)
+	}
+
+	r2 := New(app, "connector", nil)
+	r2.SetLocator(loc)
+	if err := r2.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !r2.owned.has(created.RoomID) || r2.owned.owner(created.RoomID) != "alice" {
+		t.Fatalf("restart within window should restore owner=%q", r2.owned.owner(created.RoomID))
+	}
+
+	carolCtx, _ := boundStub("carol")
+	ent, err := r2.Enter(carolCtx, &EnterReq{RoomID: created.RoomID})
+	if err != nil || ent.Code != 200 {
+		t.Fatalf("enter after window restart: %+v err=%v", ent, err)
+	}
+}
+
+func TestExpiredOwnerKeysTreatedAsGone(t *testing.T) {
+	ttl := 2 * time.Minute
+	loc, clk := newTTLLocator(t, ttl)
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	clk.Advance(ttl + time.Second)
+
+	sid, found, err := loc.Lookup(context.Background(), created.RoomID)
+	if err != nil || found || sid != "" {
+		t.Fatalf("expired lookup sid=%q found=%v err=%v", sid, found, err)
+	}
+	items, err := loc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range items {
+		if b.RoomID == created.RoomID {
+			t.Fatal("expired key should be removed from catalog")
+		}
+	}
+
+	r2 := New(app, "connector", nil)
+	r2.SetLocator(loc)
+	if err := r2.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r2.owned.has(created.RoomID) {
+		t.Fatal("restart after lease expiry must not restore retired rooms")
+	}
+
+	guestCtx, _ := boundStub("bob")
+	look, err := r2.Lookup(guestCtx, &LookupReq{RoomID: created.RoomID})
+	if err != nil || look.Code != 404 {
+		t.Fatalf("lookup after expiry: %+v err=%v", look, err)
+	}
+}
+
+func TestRetiredRoomRouteDoesNotHangOnDeadOwner(t *testing.T) {
+	ttl := 2 * time.Minute
+	loc, clk := newTTLLocator(t, ttl)
+	ctx := context.Background()
+	if err := loc.PutOwned(ctx, "rid-dead", "room-10", "alice"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 即使服务发现仍列出已下线的 owner，过期后也不得把请求粘过去。
+	servers := map[string]*cluster.Server{
+		"room-10": {ID: "room-10"},
+		"room-11": {ID: "room-11"},
+	}
+
+	clk.Advance(ttl / 2)
+	sv, err := SelectRoomServer(ctx, []byte(`{"roomId":"rid-dead"}`), servers, loc.Lookup)
+	if err != nil || sv == nil || sv.ID != "room-10" {
+		t.Fatalf("within window should still resolve live directory: sv=%v err=%v", sv, err)
+	}
+
+	clk.Advance(ttl)
+
+	done := make(chan error, 1)
+	go func() {
+		got, routeErr := SelectRoomServer(ctx, []byte(`{"roomId":"rid-dead"}`), servers, loc.Lookup)
+		if routeErr == nil {
+			done <- errString("retired room routed to " + got.ID)
+			return
+		}
+		if got != nil {
+			done <- errString("retired room selected server " + got.ID)
+			return
+		}
+		done <- routeErr
+	}()
+
+	select {
+	case routeErr := <-done:
+		if routeErr == nil {
+			t.Fatal("retired room should fail route")
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("retired room route hung on dead owner")
+	}
+}
+
+func TestOwnerDowntimeKeepsDirectoryUntilExpiry(t *testing.T) {
+	ttl := 2 * time.Minute
+	loc, clk := newTTLLocator(t, ttl)
+	if err := loc.PutOwned(context.Background(), "rid-1", "room-10", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(ttl - time.Second)
+	sid, found, err := loc.Lookup(context.Background(), "rid-1")
+	if err != nil || !found || sid != "room-10" {
+		t.Fatalf("downtime within window sid=%q found=%v err=%v", sid, found, err)
+	}
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
