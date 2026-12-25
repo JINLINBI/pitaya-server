@@ -249,6 +249,32 @@ func TestSendAttachUnknownOrNotEnough(t *testing.T) {
 	}
 }
 
+func TestSendAttachRejectsQtyAboveMaxStack(t *testing.T) {
+	mail, inv, _ := openMailInv(t)
+	ctx := context.Background()
+	if _, err := inv.Grant(ctx, "p1", potionID, 99); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mail.Send(ctx, SendInput{
+		PlayerID: "p1", Title: "t", Body: "b", ItemID: potionID, Quantity: 100,
+	}); err != inventory.ErrStackOverflow {
+		t.Fatalf("want ErrStackOverflow got %v", err)
+	}
+	if got := stackQty(t, inv, "p1", potionID); got != 99 {
+		t.Fatalf("inventory must be unchanged, qty=%d", got)
+	}
+	list, err := mail.List(ctx, "p1", 10)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("mail must not persist: %+v err=%v", list, err)
+	}
+	m, err := mail.Send(ctx, SendInput{
+		PlayerID: "p1", Title: "t", Body: "b", ItemID: potionID, Quantity: 99,
+	})
+	if err != nil || m.AttachQty != 99 {
+		t.Fatalf("qty == max_stack should send: %+v err=%v", m, err)
+	}
+}
+
 func TestClaimOverflowKeepsUnclaimed(t *testing.T) {
 	mail, inv, _ := openMailInv(t)
 	ctx := context.Background()

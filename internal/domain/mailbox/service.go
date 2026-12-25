@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
@@ -82,6 +83,17 @@ func (s *Service) listLimit(limit int) int {
 	return 50
 }
 
+func (s *Service) item(id int32) *gencfg.ItemConfig {
+	if s.cfg == nil {
+		return nil
+	}
+	t := s.cfg()
+	if t == nil || t.TbItem == nil {
+		return nil
+	}
+	return t.TbItem.Get(id)
+}
+
 // SendInput 发送入参。
 type SendInput struct {
 	PlayerID string
@@ -117,6 +129,13 @@ func (s *Service) Send(ctx context.Context, in SendInput) (*Message, error) {
 		}
 		if s.inv == nil {
 			return nil, ErrInventoryUnavailable
+		}
+		it := s.item(in.ItemID)
+		if it == nil {
+			return nil, inventory.ErrUnknownItem
+		}
+		if in.Quantity > it.MaxStack {
+			return nil, inventory.ErrStackOverflow
 		}
 	}
 
@@ -190,21 +209,59 @@ func (s *Service) Claim(ctx context.Context, playerID string, id uint64) (*Claim
 		return nil, ErrInventoryUnavailable
 	}
 	var out *ClaimResult
-	err := s.repo.Transaction(ctx, func(tx *gorm.DB) error {
-		mail := s.repo.WithDB(tx)
-		itemID, qty, err := mail.ClaimAttachment(ctx, id, playerID)
-		if err != nil {
-			return err
-		}
-		st, err := s.inv.WithDB(tx).Grant(ctx, playerID, itemID, qty)
-		if err != nil {
-			return err
-		}
-		out = &ClaimResult{ItemID: itemID, Quantity: qty, StackQty: st.Quantity}
-		return nil
+	err := s.retrySQLiteBusy(ctx, func() error {
+		return s.repo.Transaction(ctx, func(tx *gorm.DB) error {
+			mail := s.repo.WithDB(tx)
+			itemID, qty, err := mail.ClaimAttachment(ctx, id, playerID)
+			if err != nil {
+				return err
+			}
+			st, err := s.inv.WithDB(tx).Grant(ctx, playerID, itemID, qty)
+			if err != nil {
+				return err
+			}
+			out = &ClaimResult{ItemID: itemID, Quantity: qty, StackQty: st.Quantity}
+			return nil
+		})
 	})
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+const claimBusyAttempts = 16
+
+func (s *Service) retrySQLiteBusy(ctx context.Context, fn func() error) error {
+	var err error
+	for attempt := 0; attempt < claimBusyAttempts; attempt++ {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		err = fn()
+		if err == nil || !sqliteBusy(err) {
+			return err
+		}
+		delay := time.Millisecond << min(attempt, 4) // 1,2,4,8,16ms
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return err
+}
+
+func sqliteBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "database is locked") ||
+		strings.Contains(msg, "database table is locked") ||
+		strings.Contains(msg, "deadlocked") ||
+		strings.Contains(msg, "sqlite_busy") ||
+		strings.Contains(msg, "sqlite_locked")
 }

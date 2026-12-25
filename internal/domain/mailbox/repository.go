@@ -89,34 +89,37 @@ func (r *Repository) MarkRead(ctx context.Context, id uint64, playerID string) e
 	return nil
 }
 
-// ClaimAttachment 原子领取附件：仅当本玩家、有附件且未领取时置 claimed。
+// ClaimAttachment 原子领取附件：先条件 UPDATE，避免 SELECT 再升级写锁在 SQLite shared-cache 下死锁。
 // 成功返回附件道具与数量；并发第二次领取得到 ErrAlreadyClaimed。
 func (r *Repository) ClaimAttachment(ctx context.Context, id uint64, playerID string) (itemID, qty int32, err error) {
-	var m Message
-	err = r.db.WithContext(ctx).
-		Where("id = ? AND player_id = ?", id, playerID).
-		First(&m).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, 0, ErrNotFound
-	}
-	if err != nil {
-		return 0, 0, err
-	}
-	if m.AttachItemID == 0 || m.AttachQty <= 0 {
-		return 0, 0, ErrNoAttachment
-	}
-	if m.AttachClaimed {
-		return 0, 0, ErrAlreadyClaimed
-	}
-	res := r.db.WithContext(ctx).
-		Model(&Message{}).
+	db := r.db.WithContext(ctx)
+	res := db.Model(&Message{}).
 		Where("id = ? AND player_id = ? AND attach_claimed = ? AND attach_item_id > 0 AND attach_qty > 0", id, playerID, false).
 		Update("attach_claimed", true)
 	if res.Error != nil {
 		return 0, 0, res.Error
 	}
 	if res.RowsAffected == 0 {
-		return 0, 0, ErrAlreadyClaimed
+		return 0, 0, classifyClaimMiss(db, id, playerID)
+	}
+	var m Message
+	if err := db.Where("id = ? AND player_id = ?", id, playerID).First(&m).Error; err != nil {
+		return 0, 0, err
 	}
 	return m.AttachItemID, m.AttachQty, nil
+}
+
+func classifyClaimMiss(db *gorm.DB, id uint64, playerID string) error {
+	var m Message
+	err := db.Where("id = ? AND player_id = ?", id, playerID).First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if m.AttachItemID == 0 || m.AttachQty <= 0 {
+		return ErrNoAttachment
+	}
+	return ErrAlreadyClaimed
 }
