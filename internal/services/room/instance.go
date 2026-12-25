@@ -551,7 +551,9 @@ func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 	return &JoinResponse{Code: 200, Result: "success"}, nil
 }
 
-// Say 实例房聊天（仅 owner 进程，且调用者须在房内）。被踢后 Group 不含该 uid，发言被丢弃。
+// Say 实例房聊天（仅 owner 进程）。须会话当前房绑定对准该 roomId，且调用者仍在组内。
+// 失败的 Create/Enter 会解开绑定；退组失败时玩家可能仍留在 Group 里，不得仅凭成员关系或已知 roomId 继续发言。
+// 被踢后 Group 不含该 uid，发言被丢弃。owner 进程重启后 uidRoom 不重建，仍绑在该房且仍在组内的会话可以继续 say。
 func (r *Room) Say(ctx context.Context, req *SayReq) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -560,11 +562,14 @@ func (r *Room) Say(ctx context.Context, req *SayReq) {
 	if !r.allowChat(s, "room.say") {
 		return
 	}
-	if r.serverMismatch(req.ServerID) {
+	if req == nil || r.serverMismatch(req.ServerID) {
 		return
 	}
 	roomID := strings.TrimSpace(req.RoomID)
 	if roomID == "" {
+		return
+	}
+	if sessionInstRoomID(s) != roomID {
 		return
 	}
 	r.instMu.Lock()
