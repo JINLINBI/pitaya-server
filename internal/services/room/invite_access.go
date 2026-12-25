@@ -32,6 +32,7 @@ func (r *Room) LookupInstance(ctx context.Context, roomID string) (serverID, own
 }
 
 // IsInstanceMember 判断 uid 是否在 inst:{roomId} 内。房间 group 不存在时视为非成员。
+// 邀请还须调用者会话当前房绑定对准该 roomId；失败回滚解绑后的 leftover 成员仍可能留在 Group 里。
 func (r *Room) IsInstanceMember(ctx context.Context, roomID, uid string) (bool, error) {
 	if r == nil || r.app == nil {
 		return false, nil

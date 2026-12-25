@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/roominvite"
+	"github.com/JINLINBI/pitaya-server/internal/services/room"
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
@@ -78,16 +79,18 @@ func New(d Deps) *Handler {
 	return &Handler{invites: d.Invites, rooms: d.Rooms, push: d.Push, frontendType: ft}
 }
 
-// Invite 房主或当前成员邀请已接受好友。陌生人、pending、非成员、房间不存在均拒绝。
+// Invite 房主或当前成员邀请已接受好友。须会话当前房绑定对准该 roomId。
+// 陌生人、pending、非成员、已解绑的 leftover 成员、房间不存在均拒绝。
 func (h *Handler) Invite(ctx context.Context, req *InviteReq) (*InviteResp, error) {
 	if h.invites == nil {
 		return nil, pitaya.Error(errors.New("roominvite unavailable"), "CN-ROOMINVITE", nil)
 	}
-	uid, err := sessionx.RequireUID(ctx)
+	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
 		code, msg := sessionx.AuthReject(err)
 		return &InviteResp{Code: code, Msg: msg}, nil
 	}
+	uid := s.UID()
 	if req == nil {
 		return &InviteResp{Code: 400, Msg: "roomId required"}, nil
 	}
@@ -106,6 +109,11 @@ func (h *Handler) Invite(ctx context.Context, req *InviteReq) (*InviteResp, erro
 	}
 	if !found {
 		return &InviteResp{Code: 404, Msg: "room not found"}, nil
+	}
+	// 失败的 Create/Enter 会解开绑定；退组失败时玩家可能仍留在 Group 里，
+	// 集群 account 也能从 Sys RPC 会话快照看到该绑定。不得仅凭 leftover 成员或目录房主邀请。
+	if sessionInstRoomID(s) != roomID {
+		return &InviteResp{Code: 403, Msg: "not room member"}, nil
 	}
 	ok, err := h.canInvite(ctx, roomID, uid, owner)
 	if err != nil {
@@ -183,6 +191,18 @@ func (h *Handler) lookupRoom(ctx context.Context, roomID string) (string, string
 		return "", "", false, errors.New("room gate unavailable")
 	}
 	return h.rooms.Lookup(ctx, roomID)
+}
+
+func sessionInstRoomID(s interface{ Get(string) interface{} }) string {
+	if s == nil {
+		return ""
+	}
+	if v := s.Get(room.SessionInstRoomID); v != nil {
+		if id, ok := v.(string); ok {
+			return strings.TrimSpace(id)
+		}
+	}
+	return ""
 }
 
 func (h *Handler) canInvite(ctx context.Context, roomID, uid, owner string) (bool, error) {

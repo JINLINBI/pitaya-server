@@ -42,6 +42,7 @@ func (g *localGate) IsMember(ctx context.Context, roomID, uid string) (bool, err
 }
 
 // clusterGate 集群 account：目录查房是否存在，Groups 查成员。
+// 会话当前房绑定由 Invite 根据 connector 转发的会话快照检查；account 不迁会话、不另开权威。
 type clusterGate struct {
 	groups groupChecker
 	loc    locator
