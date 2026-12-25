@@ -14,9 +14,11 @@ import (
 )
 
 // SessionInstRoomID / SessionInstServerID 前端会话上记录玩家所在实例房（断线退组用）。
+// SessionInstLeaveRoomID 在解开当前房绑定但退组尚未成功时留给断线钩子补退。
 const (
-	SessionInstRoomID   = "inst_room_id"
-	SessionInstServerID = "inst_server_id"
+	SessionInstRoomID      = "inst_room_id"
+	SessionInstServerID    = "inst_server_id"
+	SessionInstLeaveRoomID = "inst_leave_room_id"
 )
 
 // stickyPayload 从请求体解析 serverId / roomId（camelCase）。
