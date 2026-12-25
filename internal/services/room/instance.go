@@ -47,7 +47,7 @@ type EnterReq struct {
 	ServerID string `json:"serverId"`
 }
 
-// ExitReq 离开实例房。serverId 可选，语义同 EnterReq。
+// ExitReq 离开实例房。roomId 可省略，此时用会话当前实例房；路由按该 roomId 查目录。serverId 可选，语义同 EnterReq。
 type ExitReq struct {
 	RoomID   string `json:"roomId"`
 	ServerID string `json:"serverId"`
@@ -73,7 +73,7 @@ type LookupResponse struct {
 	ServerID string `json:"serverId"`
 }
 
-// KickReq 房主踢人。uid 为被踢玩家；serverId 可选。
+// KickReq 房主踢人。uid 为被踢玩家；roomId 可省略，此时用会话当前实例房并按目录路由。serverId 可选。
 type KickReq struct {
 	RoomID   string `json:"roomId"`
 	ServerID string `json:"serverId"`

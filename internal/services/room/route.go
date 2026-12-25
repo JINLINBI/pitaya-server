@@ -8,7 +8,9 @@ import (
 
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/cluster"
+	"github.com/topfreegames/pitaya/v3/pkg/constants"
 	"github.com/topfreegames/pitaya/v3/pkg/route"
+	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
 // SessionInstRoomID / SessionInstServerID 前端会话上记录玩家所在实例房（断线退组用）。
@@ -49,37 +51,41 @@ func extractSticky(payload []byte) stickyPayload {
 	return p
 }
 
-// SelectRoomServer 选择 room 副本：
-//  1. 有 roomId：必须查目录得到当前 owner；目录缺失或过期立刻失败，不得回退到 payload serverId。
-//     客户端 serverId 若与目录 owner 不一致则拒绝，不改写 payload。
-//  2. 无 roomId 但有 serverId：仍按该副本 sticky（无实例房可查目录）。
-//  3. 否则随机（大厅 create/join/message）。
+// SelectRoomServer 选择 room 副本（不区分方法）。
+// payload 已带 roomId 时按目录解析；无 roomId 时走大厅路径。
+// exit/kick 省略 roomId 须走 SelectRoomServerForRoute，以便用会话实例房查目录。
 func SelectRoomServer(
 	ctx context.Context,
 	payload []byte,
 	servers map[string]*cluster.Server,
 	lookup LookupFunc,
 ) (*cluster.Server, error) {
+	return SelectRoomServerForRoute(ctx, "", payload, servers, lookup)
+}
+
+// SelectRoomServerForRoute 按方法选择 room 副本：
+//  1. payload 有 roomId：必须查目录得到当前 owner；目录缺失或过期立刻失败，不得回退到 payload serverId。
+//     客户端 serverId 若与目录 owner 不一致则拒绝，不改写 payload。
+//  2. exit/kick 省略 roomId：用 frontend 会话上的实例房 roomId 查目录，规则同 1。
+//     会话无实例房、或目录缺失/过期，立刻失败，不得回退 sticky serverId。
+//  3. 大厅等其它方法：无 roomId 但有 serverId 时仍 sticky；否则随机（create/join/message）。
+func SelectRoomServerForRoute(
+	ctx context.Context,
+	method string,
+	payload []byte,
+	servers map[string]*cluster.Server,
+	lookup LookupFunc,
+) (*cluster.Server, error) {
 	p := extractSticky(payload)
-	if p.RoomID != "" {
-		if lookup == nil {
-			return nil, fmt.Errorf("room %q not found", p.RoomID)
+	roomID := p.RoomID
+	if roomID == "" && sessionInstanceRoute(method) {
+		roomID = sessionInstRoomIDFromCtx(ctx)
+		if roomID == "" {
+			return nil, fmt.Errorf("roomId required")
 		}
-		sid, found, err := lookup(ctx, p.RoomID)
-		if err != nil {
-			return nil, fmt.Errorf("room lookup %q: %w", p.RoomID, err)
-		}
-		if !found || sid == "" {
-			return nil, fmt.Errorf("room %q not found", p.RoomID)
-		}
-		if p.ServerID != "" && p.ServerID != sid {
-			return nil, fmt.Errorf("room %q serverId %q does not match directory owner %q", p.RoomID, p.ServerID, sid)
-		}
-		sv, ok := servers[sid]
-		if !ok {
-			return nil, fmt.Errorf("room server %q not in service discovery", sid)
-		}
-		return sv, nil
+	}
+	if roomID != "" {
+		return selectDirectoryOwner(ctx, roomID, p.ServerID, servers, lookup)
 	}
 	if p.ServerID != "" {
 		sv, ok := servers[p.ServerID]
@@ -94,8 +100,54 @@ func SelectRoomServer(
 	return nil, fmt.Errorf("no room servers available")
 }
 
+func selectDirectoryOwner(
+	ctx context.Context,
+	roomID, clientServerID string,
+	servers map[string]*cluster.Server,
+	lookup LookupFunc,
+) (*cluster.Server, error) {
+	if lookup == nil {
+		return nil, fmt.Errorf("room %q not found", roomID)
+	}
+	sid, found, err := lookup(ctx, roomID)
+	if err != nil {
+		return nil, fmt.Errorf("room lookup %q: %w", roomID, err)
+	}
+	if !found || sid == "" {
+		return nil, fmt.Errorf("room %q not found", roomID)
+	}
+	if clientServerID != "" && clientServerID != sid {
+		return nil, fmt.Errorf("room %q serverId %q does not match directory owner %q", roomID, clientServerID, sid)
+	}
+	sv, ok := servers[sid]
+	if !ok {
+		return nil, fmt.Errorf("room server %q not in service discovery", sid)
+	}
+	return sv, nil
+}
+
+func sessionInstanceRoute(method string) bool {
+	switch strings.ToLower(strings.TrimSpace(method)) {
+	case "exit", "kick":
+		return true
+	default:
+		return false
+	}
+}
+
+func sessionInstRoomIDFromCtx(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	s, _ := ctx.Value(constants.SessionCtxKey).(session.Session)
+	if s == nil {
+		return ""
+	}
+	return sessionInstRoomID(s)
+}
+
 // AddStickyRoute 在 frontend 上为 room 类型注册粘性路由。
-// 有 roomId 时必须能查目录；loc 为 nil 时仅保留无 roomId 的 serverId sticky。
+// 有 roomId 或 exit/kick 会话实例房时必须能查目录；loc 为 nil 时这些请求立刻失败。
 // 应在 Build 之后、Start 之前调用。
 func AddStickyRoute(app pitaya.Pitaya, loc Locator) error {
 	if app == nil {
@@ -107,11 +159,15 @@ func AddStickyRoute(app pitaya.Pitaya, loc Locator) error {
 	}
 	return app.AddRoute("room", func(
 		ctx context.Context,
-		_ *route.Route,
+		rt *route.Route,
 		payload []byte,
 		servers map[string]*cluster.Server,
 	) (*cluster.Server, error) {
-		return SelectRoomServer(ctx, payload, servers, lookup)
+		method := ""
+		if rt != nil {
+			method = rt.Method
+		}
+		return SelectRoomServerForRoute(ctx, method, payload, servers, lookup)
 	})
 }
 

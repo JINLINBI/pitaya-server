@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/topfreegames/pitaya/v3/pkg/cluster"
+	"github.com/topfreegames/pitaya/v3/pkg/constants"
 )
 
 func TestExtractServerID(t *testing.T) {
@@ -126,5 +127,68 @@ func TestSelectRoomServerStickyAndLookup(t *testing.T) {
 	sv, err = SelectRoomServer(context.Background(), []byte(`{}`), servers, loc.Lookup)
 	if err != nil || sv == nil {
 		t.Fatalf("lobby random: sv=%v err=%v", sv, err)
+	}
+
+	sv, err = SelectRoomServerForRoute(context.Background(), "join", []byte(`{}`), servers, loc.Lookup)
+	if err != nil || sv == nil {
+		t.Fatalf("lobby join without room: sv=%v err=%v", sv, err)
+	}
+}
+
+func sessionRoomCtx(roomID string) context.Context {
+	s := &stubSession{uid: "alice", data: map[string]interface{}{}}
+	if roomID != "" {
+		s.data[SessionInstRoomID] = roomID
+	}
+	return context.WithValue(context.Background(), constants.SessionCtxKey, s)
+}
+
+func TestSelectRoomServerExitKickWithoutPayloadRoomID(t *testing.T) {
+	t.Parallel()
+	servers := map[string]*cluster.Server{
+		"room-10": {ID: "room-10"},
+		"room-11": {ID: "room-11"},
+	}
+	loc := NewMemoryLocator()
+	if err := loc.Put(context.Background(), "rid-1", "room-11"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := sessionRoomCtx("rid-1")
+
+	for _, method := range []string{"exit", "kick"} {
+		t.Run(method, func(t *testing.T) {
+			sv, err := SelectRoomServerForRoute(ctx, method, []byte(`{}`), servers, loc.Lookup)
+			if err != nil || sv == nil || sv.ID != "room-11" {
+				t.Fatalf("session room should route to directory owner: sv=%v err=%v", sv, err)
+			}
+
+			sv, err = SelectRoomServerForRoute(ctx, method, []byte(`{"serverId":"room-11"}`), servers, loc.Lookup)
+			if err != nil || sv == nil || sv.ID != "room-11" {
+				t.Fatalf("matching serverId should still route: sv=%v err=%v", sv, err)
+			}
+
+			if _, err := SelectRoomServerForRoute(ctx, method, []byte(`{"serverId":"room-10"}`), servers, loc.Lookup); err == nil {
+				t.Fatal("disagreeing serverId should be rejected")
+			}
+
+			missCtx := sessionRoomCtx("missing")
+			if _, err := SelectRoomServerForRoute(missCtx, method, []byte(`{"serverId":"room-10"}`), servers, loc.Lookup); err == nil {
+				t.Fatal("missing directory must fail even with sticky serverId")
+			}
+
+			emptyCtx := sessionRoomCtx("")
+			if _, err := SelectRoomServerForRoute(emptyCtx, method, []byte(`{"serverId":"room-10"}`), servers, loc.Lookup); err == nil {
+				t.Fatal("no session room must fail even with sticky serverId")
+			}
+
+			if _, err := SelectRoomServerForRoute(context.Background(), method, []byte(`{"serverId":"room-10"}`), servers, loc.Lookup); err == nil {
+				t.Fatal("missing session must fail even with sticky serverId")
+			}
+
+			sv, err = SelectRoomServerForRoute(ctx, method, []byte(`{"roomId":"rid-1"}`), servers, loc.Lookup)
+			if err != nil || sv == nil || sv.ID != "room-11" {
+				t.Fatalf("payload roomId keeps directory rule: sv=%v err=%v", sv, err)
+			}
+		})
 	}
 }
