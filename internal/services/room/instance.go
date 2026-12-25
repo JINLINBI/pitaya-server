@@ -100,8 +100,10 @@ func (r *Room) serverMismatch(want string) bool {
 	return want != "" && want != r.app.GetServerID()
 }
 
-// reclaimIfEmpty 在 instMu 下调用：仅当成员计数明确为 0 时删 Group、丢掉 registry 与目录。
+// reclaimIfEmpty 在 instMu 下调用：仅当成员计数明确为 0 时回收空房。
 // GroupCountMembers 出错时不删（避免瞬时 etcd 故障误杀有人房间）。
+// 目录删除失败时保留 registry 与 Group，避免目录仍指向本进程但本机已忘掉该房。
+// 成功删除目录键后才 GroupDelete 并丢掉 registry；续租不得回写已回收的 roomId。
 func (r *Room) reclaimIfEmpty(ctx context.Context, roomID string) {
 	if roomID == "" || !r.owned.has(roomID) {
 		return
@@ -111,11 +113,13 @@ func (r *Room) reclaimIfEmpty(ctx context.Context, roomID string) {
 	if err != nil || n > 0 {
 		return
 	}
+	if r.loc != nil {
+		if err := r.loc.Delete(ctx, roomID); err != nil {
+			return
+		}
+	}
 	_ = r.app.GroupDelete(ctx, group)
 	r.owned.remove(roomID)
-	if r.loc != nil {
-		_ = r.loc.Delete(ctx, roomID)
-	}
 }
 
 func (r *Room) reclaimEmptyOwned(ctx context.Context) {

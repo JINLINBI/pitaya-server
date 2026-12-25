@@ -3,9 +3,11 @@ package room
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
 	"github.com/topfreegames/pitaya/v3/pkg/cluster"
 )
 
@@ -355,6 +357,120 @@ func TestReclaimRacingKeepAliveLeavesDirectoryKeyGone(t *testing.T) {
 	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: created.RoomID})
 	if err != nil || look.Code != 404 {
 		t.Fatalf("lookup after reclaim race: %+v err=%v", look, err)
+	}
+}
+
+// failingDeleteLocator 模拟目录 Delete 失败，键仍留在底层 locator。
+type failingDeleteLocator struct {
+	Locator
+	err error
+}
+
+func (f *failingDeleteLocator) Delete(context.Context, string) error {
+	if f.err != nil {
+		return f.err
+	}
+	return errString("directory delete failed")
+}
+
+func (f *failingDeleteLocator) RefreshOwner(ctx context.Context, serverID string) error {
+	if refresher, ok := f.Locator.(ownerRefresher); ok {
+		return refresher.RefreshOwner(ctx, serverID)
+	}
+	return nil
+}
+
+func TestFailedDirectoryDeleteKeepsOwnedRoom(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.SetLocator(&failingDeleteLocator{Locator: loc})
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	left, err := r.Exit(ownerCtx, &ExitReq{RoomID: created.RoomID})
+	if err != nil || left.Code != 200 {
+		t.Fatalf("exit: %+v err=%v", left, err)
+	}
+
+	sid, found, err := loc.Lookup(context.Background(), created.RoomID)
+	if err != nil || !found || sid != "room-10" {
+		t.Fatalf("failed delete must keep directory key sid=%q found=%v err=%v", sid, found, err)
+	}
+	if found && !r.owned.has(created.RoomID) {
+		t.Fatal("failed directory delete must not leave lookup succeeding against a room the owner dropped")
+	}
+	if !r.owned.has(created.RoomID) {
+		t.Fatal("failed directory delete must keep the empty room owned")
+	}
+
+	guestCtx, _ := boundStub("bob")
+	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: created.RoomID})
+	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
+		t.Fatalf("lookup after failed reclaim: %+v err=%v", look, err)
+	}
+
+	r.SetLocator(loc)
+	reenter, err := r.Enter(ownerCtx, &EnterReq{RoomID: created.RoomID})
+	if err != nil || reenter.Code != 200 {
+		t.Fatalf("reenter after failed reclaim: %+v err=%v", reenter, err)
+	}
+	left, err = r.Exit(ownerCtx, &ExitReq{RoomID: created.RoomID})
+	if err != nil || left.Code != 200 {
+		t.Fatalf("retry reclaim: %+v err=%v", left, err)
+	}
+	sid, found, err = loc.Lookup(context.Background(), created.RoomID)
+	if err != nil || found || sid != "" {
+		t.Fatalf("successful reclaim must delete directory key sid=%q found=%v err=%v", sid, found, err)
+	}
+	if r.owned.has(created.RoomID) {
+		t.Fatal("successful reclaim must drop owner registry")
+	}
+	look, err = r.Lookup(guestCtx, &LookupReq{RoomID: created.RoomID})
+	if err != nil || look.Code != 404 {
+		t.Fatalf("lookup after successful reclaim: %+v err=%v", look, err)
+	}
+}
+
+func TestCapacityPruneFailedDeleteKeepsOwnedRoom(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	var ptr atomic.Pointer[gencfg.Tables]
+	ptr.Store(&gencfg.Tables{TbGlobalConfig: &gencfg.GlobalConfig{MaxRoomsPerProcess: 1}})
+	r := New(app, "connector", func() *gencfg.Tables { return ptr.Load() })
+	r.SetLocator(&failingDeleteLocator{Locator: loc})
+
+	ownerCtx, ownerSess := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+	left, err := r.Exit(ownerCtx, &ExitReq{RoomID: created.RoomID})
+	if err != nil || left.Code != 200 {
+		t.Fatalf("exit: %+v err=%v", left, err)
+	}
+	if ownerSess.Get(SessionInstRoomID) != "" {
+		t.Fatal("exit should clear session room")
+	}
+
+	otherCtx, _ := boundStub("carol")
+	next, err := r.Create(otherCtx, &CreateReq{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Code != 503 {
+		t.Fatalf("capacity prune with failed delete should not free a still-advertised room: %+v", next)
+	}
+	if !r.owned.has(created.RoomID) {
+		t.Fatal("capacity prune must not drop a room whose directory delete failed")
+	}
+	sid, found, err := loc.Lookup(context.Background(), created.RoomID)
+	if err != nil || !found || sid != "room-10" {
+		t.Fatalf("pruned-but-kept key sid=%q found=%v err=%v", sid, found, err)
 	}
 }
 
