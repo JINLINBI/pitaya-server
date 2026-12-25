@@ -17,6 +17,7 @@ type fakeApp struct {
 	broadcasts   []fakeBroadcast
 	pushes       []fakePush
 	addMemberErr error
+	membersErr   error
 }
 
 type fakeBroadcast struct {
@@ -79,6 +80,9 @@ func (f *fakeApp) GroupRemoveMember(_ context.Context, groupName, uid string) er
 func (f *fakeApp) GroupMembers(_ context.Context, groupName string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.membersErr != nil {
+		return nil, f.membersErr
+	}
 	g := f.groups[groupName]
 	out := make([]string, 0, len(g))
 	for uid := range g {

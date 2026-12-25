@@ -680,6 +680,94 @@ func TestCapacityPruneFailedDeleteKeepsOwnedRoom(t *testing.T) {
 	}
 }
 
+func TestCreateGroupMembersFailDoesNotLeaveCreatorBound(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	app.membersErr = errString("group members failed")
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+
+	ownerCtx, ownerSess := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err == nil {
+		t.Fatalf("create should fail when GroupMembers fails after add: %+v", created)
+	}
+	if ownerSess.Get(SessionInstRoomID) != "" || ownerSess.Get(SessionInstServerID) != "" {
+		t.Fatalf("failed Create must not leave creator session bound room=%v server=%v", ownerSess.Get(SessionInstRoomID), ownerSess.Get(SessionInstServerID))
+	}
+	if rid := r.uidRoom["alice"]; rid != "" {
+		t.Fatalf("failed Create must not leave uidRoom bound, got %q", rid)
+	}
+
+	items, err := loc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("successful GroupMembers cleanup must delete directory keys, got %+v", items)
+	}
+	if ids := r.owned.ids(); len(ids) != 0 {
+		t.Fatalf("successful GroupMembers cleanup must drop owner registry, got %v", ids)
+	}
+
+	app.membersErr = nil
+	next, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || next.Code != 200 || next.RoomID == "" {
+		t.Fatalf("later Create after unbound failed Create: %+v err=%v", next, err)
+	}
+}
+
+func TestCreateGroupMembersFailFailedDeleteKeepsOwnedRoomUnbindsCreator(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	app.membersErr = errString("group members failed")
+	r := New(app, "connector", nil)
+	r.SetLocator(&failingDeleteLocator{Locator: loc})
+
+	ownerCtx, ownerSess := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err == nil {
+		t.Fatalf("create should fail when GroupMembers fails after add: %+v", created)
+	}
+	if ownerSess.Get(SessionInstRoomID) != "" || ownerSess.Get(SessionInstServerID) != "" {
+		t.Fatalf("failed Create must not leave creator session bound room=%v server=%v", ownerSess.Get(SessionInstRoomID), ownerSess.Get(SessionInstServerID))
+	}
+	if rid := r.uidRoom["alice"]; rid != "" {
+		t.Fatalf("failed Create must not leave uidRoom bound, got %q", rid)
+	}
+
+	items, err := loc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("failed rollback delete should leave the directory key, got %d", len(items))
+	}
+	roomID := items[0].RoomID
+	sid, found, err := loc.Lookup(context.Background(), roomID)
+	if err != nil || !found || sid != "room-10" {
+		t.Fatalf("failed delete must keep directory key sid=%q found=%v err=%v", sid, found, err)
+	}
+	if found && !r.owned.has(roomID) {
+		t.Fatal("failed directory delete must not leave lookup succeeding against a room the owner dropped")
+	}
+	if !r.owned.has(roomID) {
+		t.Fatal("failed directory delete during GroupMembers rollback must keep the room owned")
+	}
+
+	guestCtx, _ := boundStub("bob")
+	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: roomID})
+	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
+		t.Fatalf("lookup after failed GroupMembers rollback: %+v err=%v", look, err)
+	}
+
+	app.membersErr = nil
+	next, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || next.Code != 200 || next.RoomID == "" {
+		t.Fatalf("later Create after unbound failed Create: %+v err=%v", next, err)
+	}
+}
+
 func TestOwnerDowntimeKeepsDirectoryUntilExpiry(t *testing.T) {
 	ttl := 2 * time.Minute
 	loc, clk := newTTLLocator(t, ttl)
