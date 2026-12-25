@@ -66,6 +66,7 @@ type Room struct {
 	instMu       sync.Mutex        // 串行化 create/enter/exit/kick/reclaim
 	chatLimit    *ratelimit.Limiter
 	loc          Locator // roomId → serverId；默认内存，集群由 SetLocator 换成 etcd
+	keepOnce     sync.Once
 }
 
 // RateLimitedPush 聊天被限流时推给发送方的错误。
