@@ -149,6 +149,8 @@ func (r *Room) Init() {
 }
 
 // Join 加入大厅并推送成员列表。
+// 新加入者已入组后若 GroupMembers 失败：尽量退组，失败响应不得把该玩家留在大厅。
+// 原先已在大厅的再 Join 不退组：他们本来就是成员。
 func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -185,6 +187,9 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 	}
 	members, err = r.app.GroupMembers(ctx, groupName)
 	if err != nil {
+		if !already {
+			_ = r.app.GroupRemoveMember(ctx, groupName, uid)
+		}
 		return nil, err
 	}
 	_ = s.Push("onMembers", &AllMembers{Members: members})
