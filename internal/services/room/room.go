@@ -58,15 +58,17 @@ type JoinResponse struct {
 // Room 聊天房间组件（大厅 lobby + 本进程实例房）。
 type Room struct {
 	component.Base
-	app          app
-	frontendType string // GroupBroadcast 目标前端类型
-	cfg          func() *gencfg.Tables
-	owned        *registry         // 本进程创建的实例房
-	uidRoom      map[string]string // uid → roomID（本进程，受 instMu 保护）
-	instMu       sync.Mutex        // 串行化 create/enter/exit/kick/reclaim
-	chatLimit    *ratelimit.Limiter
-	loc          Locator // roomId → serverId；默认内存，集群由 SetLocator 换成 etcd
-	keepOnce     sync.Once
+	app              app
+	frontendType     string // GroupBroadcast 目标前端类型
+	cfg              func() *gencfg.Tables
+	owned            *registry         // 本进程创建的实例房
+	uidRoom          map[string]string // uid → roomID（本进程，受 instMu 保护）
+	instMu           sync.Mutex        // 串行化 create/enter/exit/kick/reclaim
+	chatLimit        *ratelimit.Limiter
+	loc              Locator // roomId → serverId；默认内存，集群由 SetLocator 换成 etcd
+	keepOnce         sync.Once
+	frontendSessions sessionByUID      // 单体 frontend 会话池；成功 kick 后清目标绑定
+	targetBinds      TargetBindClearer // 集群：向 connector 清目标会话绑定
 }
 
 // RateLimitedPush 聊天被限流时推给发送方的错误。

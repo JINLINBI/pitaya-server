@@ -250,7 +250,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	attachSessionDump(hs, builder.SessionPool)
 	attachAccountGate(app, platform)
 
-	registerFrontend(app, platform)
+	registerFrontend(app, platform, builder.SessionPool, false)
 	registerAccount(app, platform)
 	// scaffold:account-handlers:begin
 	registerMailbox(app, platform)
@@ -260,7 +260,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	// scaffold:account-handlers:end
 	// scaffold:monolith-extra-handlers:begin
 	// scaffold:monolith-extra-handlers:end
-	rm := registerRoom(app, "connector", platform, nil)
+	rm := registerRoom(app, "connector", platform, nil, builder.SessionPool)
 	registerRoomInvite(app, platform, roominvite.NewLocalGate(rm), app)
 	registerParty(app, platform, party.NewLocalGate(rm), app)
 
@@ -295,7 +295,7 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	attachSessionDump(hs, builder.SessionPool)
 	attachAccountGate(app, platform)
 
-	registerFrontend(app, platform)
+	registerFrontend(app, platform, builder.SessionPool, true)
 	// 实例房：有 roomId 或 exit/kick 会话实例房则查 etcd 目录再粘到 owner；payload serverId 不得绕过目录；大厅仍随机。
 	if platform.ModuleOn("room") {
 		roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
@@ -363,7 +363,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 			log.Fatalf("room locator: %v", err)
 		}
 		defer roomLoc.Close()
-		registerRoom(app, "connector", platform, roomLoc)
+		registerRoom(app, "connector", platform, roomLoc, builder.SessionPool)
 		log.Printf("room backend started server_id=%s groups=etcd etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	default:
@@ -376,11 +376,18 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 	app.Start()
 }
 
-func registerFrontend(app pitaya.Pitaya, platform *bootstrap.Platform) {
+func registerFrontend(app pitaya.Pitaya, platform *bootstrap.Platform, pool session.SessionPool, cluster bool) {
 	app.Register(connector.New(app, connDeps(app, platform)),
 		component.WithName("connector"),
 		component.WithNameFunc(strings.ToLower),
 	)
+	// 集群 room.kick 成功后由 connector 清目标会话绑定；内部 RPC，不是客户端路由。
+	if cluster && pool != nil && (platform == nil || platform.ModuleOn("room")) {
+		app.RegisterRemote(connector.NewSessionRemote(pool),
+			component.WithName("session"),
+			component.WithNameFunc(strings.ToLower),
+		)
+	}
 }
 
 func registerAccount(app pitaya.Pitaya, platform *bootstrap.Platform) {
@@ -485,7 +492,7 @@ func splitCSV(s string) []string {
 	return out
 }
 
-func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Platform, loc room.Locator) *room.Room {
+func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Platform, loc room.Locator, pool session.SessionPool) *room.Room {
 	if platform != nil && !platform.ModuleOn("room") {
 		return nil
 	}
@@ -499,6 +506,10 @@ func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Pl
 		if err := room.StartOwnerLease(context.Background(), loc); err != nil {
 			log.Fatalf("room locator lease: %v", err)
 		}
+		// 集群绑定在 connector；room backend 不能直接改 frontend 会话。
+		r.SetTargetBindClearer(room.NewClusterTargetBindClearer(app, frontendType))
+	} else if pool != nil {
+		r.SetFrontendSessions(pool)
 	}
 	if err := r.Recover(context.Background()); err != nil {
 		log.Fatalf("room recover: %v", err)

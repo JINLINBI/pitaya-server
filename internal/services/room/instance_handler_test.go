@@ -2,20 +2,22 @@ package room
 
 import (
 	"context"
+	"net"
 	"sync"
 	"testing"
 
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	"github.com/topfreegames/pitaya/v3/pkg/constants"
+	"github.com/topfreegames/pitaya/v3/pkg/protos"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
 type fakeApp struct {
-	id           string
-	mu           sync.Mutex
-	groups       map[string]map[string]struct{}
-	broadcasts   []fakeBroadcast
-	pushes       []fakePush
+	id                   string
+	mu                   sync.Mutex
+	groups               map[string]map[string]struct{}
+	broadcasts           []fakeBroadcast
+	pushes               []fakePush
 	addMemberErr         error
 	membersErr           error
 	membersFailIfPresent string
@@ -219,6 +221,154 @@ func TestLookupByRoomIDAndStickyStillWorks(t *testing.T) {
 	unauth, err := r.Lookup(context.Background(), &LookupReq{RoomID: created.RoomID})
 	if err != nil || unauth.Code != 401 {
 		t.Fatalf("unauth lookup: %+v err=%v", unauth, err)
+	}
+}
+
+type nopSessionEntity struct{}
+
+func (nopSessionEntity) Push(string, interface{}) error { return nil }
+func (nopSessionEntity) ResponseMID(context.Context, uint, interface{}, ...bool) error {
+	return nil
+}
+func (nopSessionEntity) Close() error               { return nil }
+func (nopSessionEntity) Kick(context.Context) error { return nil }
+func (nopSessionEntity) RemoteAddr() net.Addr       { return nil }
+func (nopSessionEntity) SendRequest(context.Context, string, string, interface{}) (*protos.Response, error) {
+	return &protos.Response{}, nil
+}
+
+func poolBound(t *testing.T, pool session.SessionPool, uid string) (context.Context, session.Session) {
+	t.Helper()
+	sessionx.SetAccountGateIfNil(sessionx.AllowAllGate{})
+	s := pool.NewSession(nopSessionEntity{}, true)
+	if err := s.Bind(context.Background(), uid); err != nil {
+		t.Fatal(err)
+	}
+	return context.WithValue(context.Background(), constants.SessionCtxKey, s), s
+}
+
+func TestSuccessfulKickClearsTargetSessionBind(t *testing.T) {
+	prev := session.DefaultSessionPool
+	pool := session.NewSessionPool()
+	session.DefaultSessionPool = pool
+	t.Cleanup(func() { session.DefaultSessionPool = prev })
+
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	ownerCtx, ownerSess := poolBound(t, pool, "alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 || created.RoomID == "" {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+	bobCtx, bobSess := poolBound(t, pool, "bob")
+	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
+		t.Fatalf("bob enter: %+v err=%v", ent, err)
+	}
+	if got := bobSess.Get(SessionInstRoomID); got != created.RoomID {
+		t.Fatalf("bob should be bound before kick, got %v", got)
+	}
+
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	if err != nil || kicked.Code != 200 {
+		t.Fatalf("owner kick: %+v err=%v", kicked, err)
+	}
+	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	if err != nil || in {
+		t.Fatalf("bob should leave group in=%v err=%v", in, err)
+	}
+	if got := sessionInstRoomID(bobSess); got != "" {
+		t.Fatalf("successful kick must clear target SessionInstRoomID, got %q", got)
+	}
+	if got := sessionInstRoomID(ownerSess); got != created.RoomID {
+		t.Fatalf("successful kick must keep kicker bind, got %q", got)
+	}
+}
+
+type stubTargetClearer struct {
+	pool session.SessionPool
+	err  error
+}
+
+func (s stubTargetClearer) ClearTargetInstanceBind(ctx context.Context, uid, roomID string) error {
+	if s.err != nil {
+		return s.err
+	}
+	if s.pool == nil {
+		return nil
+	}
+	sess := s.pool.GetSessionByUID(uid)
+	if sess == nil {
+		return nil
+	}
+	return clearTargetSessionBind(ctx, sess, roomID)
+}
+
+func TestSuccessfulKickClearsClusterFrontendSessionSnapshot(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	frontend := session.NewSessionPool()
+	r.SetTargetBindClearer(stubTargetClearer{pool: frontend})
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 || created.RoomID == "" {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+	bobCtx, _ := boundStub("bob")
+	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
+		t.Fatalf("bob enter: %+v err=%v", ent, err)
+	}
+
+	frontBob := frontend.NewSession(nopSessionEntity{}, true)
+	if err := frontBob.Bind(context.Background(), "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if err := frontBob.Set(SessionInstRoomID, created.RoomID); err != nil {
+		t.Fatal(err)
+	}
+	if err := frontBob.Set(SessionInstServerID, "room-10"); err != nil {
+		t.Fatal(err)
+	}
+
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	if err != nil || kicked.Code != 200 {
+		t.Fatalf("owner kick: %+v err=%v", kicked, err)
+	}
+	if got := sessionInstRoomID(frontBob); got != "" {
+		t.Fatalf("successful kick must clear cluster frontend snapshot SessionInstRoomID, got %q", got)
+	}
+	if got := frontBob.Get(SessionInstServerID); got != "" {
+		t.Fatalf("successful kick must clear cluster frontend snapshot SessionInstServerID, got %v", got)
+	}
+}
+
+func TestKickBindClearFailDoesNotReportSuccess(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.SetTargetBindClearer(stubTargetClearer{err: errString("clear bind failed")})
+
+	ownerCtx, ownerSess := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 || created.RoomID == "" {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+	bobCtx, bobSess := boundStub("bob")
+	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
+		t.Fatalf("bob enter: %+v err=%v", ent, err)
+	}
+
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	if err == nil && (kicked == nil || kicked.Code == 200) {
+		t.Fatalf("bind clear failure must not report a successful kick: %+v err=%v", kicked, err)
+	}
+	if got := bobSess.Get(SessionInstRoomID); got != created.RoomID {
+		t.Fatalf("failed bind clear must leave target appearing bound, got %v", got)
+	}
+	if got := ownerSess.Get(SessionInstRoomID); got != created.RoomID {
+		t.Fatalf("failed bind clear must keep kicker bind, got %v", got)
+	}
+	if app.broadcastCount("onKicked") != 0 {
+		t.Fatalf("failed bind clear must not broadcast onKicked, got %d", app.broadcastCount("onKicked"))
 	}
 }
 

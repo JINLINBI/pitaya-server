@@ -81,13 +81,13 @@ func startLiveMonolith(t *testing.T, platform *bootstrap.Platform) *liveMonolith
 	}
 	app = builder.Build()
 	sessionx.SetAccountGate(connDeps(app, platform).Accounts)
-	registerFrontend(app, platform)
+	registerFrontend(app, platform, builder.SessionPool, false)
 	registerAccount(app, platform)
 	registerMailbox(app, platform)
 	registerFriends(app, platform)
 	registerInventory(app, platform)
 	registerShop(app, platform)
-	rm := registerRoom(app, "connector", platform, nil)
+	rm := registerRoom(app, "connector", platform, nil, builder.SessionPool)
 	registerRoomInvite(app, platform, roominvite.NewLocalGate(rm), app)
 	registerParty(app, platform, party.NewLocalGate(rm), app)
 

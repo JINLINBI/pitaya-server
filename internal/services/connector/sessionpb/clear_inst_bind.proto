@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package sessionpb;
+
+option go_package = "github.com/JINLINBI/pitaya-server/internal/services/connector/sessionpb";
+
+// ClearInstBindReq 是 room.kick 成功后请 connector 清掉目标会话实例房绑定的内部 RPC 请求。
+message ClearInstBindReq {
+  string uid = 1;
+  string room_id = 2;
+}
+
+// ClearInstBindResp 清绑定结果。会话不在本 connector 或绑定已不是该房时仍返回 code=200。
+message ClearInstBindResp {
+  int32 code = 1;
+  string msg = 2;
+}
