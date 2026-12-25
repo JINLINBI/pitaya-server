@@ -477,9 +477,11 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	return &JoinResponse{Code: 200, Result: "success"}, nil
 }
 
-// Kick 房主将成员移出实例房。被踢者离开 Group，之后 say 不会再广播。
+// Kick 房主将成员移出实例房。须会话当前房绑定对准该 roomId，且调用者仍是房主并在组内。
+// 失败的 Create/Enter 会解开绑定；退组失败且目录删除失败时，创建者可能仍是目录房主并留在 Group 里，不得仅凭房主 uid 或成员关系踢人。
+// 被踢者离开 Group，之后 say 不会再广播。
 // GroupRemoveMember 失败时不得报成功、不得清 uidRoom、不得推 onKicked，以便房主重试；目标会话仍绑在该房，断线仍可按会话 roomId 退组。
-// 空房回收与人数上限不变：踢人后若仍有成员则保留房间。
+// 空房回收与人数上限不变：踢人后若仍有成员则保留房间。owner 进程重启后 uidRoom 不重建，仍绑在该房的房主可以继续 kick。
 func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -502,6 +504,9 @@ func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 	}
 	if target == "" {
 		return &JoinResponse{Code: 400, Result: "uid required"}, nil
+	}
+	if sessionInstRoomID(s) != roomID {
+		return &JoinResponse{Code: 403, Result: "not in room"}, nil
 	}
 
 	r.instMu.Lock()
