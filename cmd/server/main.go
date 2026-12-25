@@ -130,8 +130,14 @@ func main() {
 	}
 }
 
-func connDeps(p *bootstrap.Platform) connector.Deps {
-	return connector.Deps{JWT: p.JWT, Settings: p.Settings}
+func connDeps(app pitaya.Pitaya, p *bootstrap.Platform) connector.Deps {
+	d := connector.Deps{JWT: p.JWT, Settings: p.Settings}
+	if p.Accounts != nil {
+		d.Accounts = connector.LocalAccounts{Accounts: p.Accounts}
+	} else {
+		d.Accounts = connector.ClusterAccounts{App: app}
+	}
+	return d
 }
 
 func acctDeps(p *bootstrap.Platform) account.Deps {
@@ -322,6 +328,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 	case "account":
 		// 仅 Register handler：客户端经 connector 用三元组路由转发（account.account.*）。
 		registerAccount(app, platform)
+		registerAccountRemote(app, platform)
 		// scaffold:account-handlers:begin
 		registerMailbox(app, platform)
 		registerFriends(app, platform)
@@ -362,7 +369,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 }
 
 func registerFrontend(app pitaya.Pitaya, platform *bootstrap.Platform) {
-	app.Register(connector.New(app, connDeps(platform)),
+	app.Register(connector.New(app, connDeps(app, platform)),
 		component.WithName("connector"),
 		component.WithNameFunc(strings.ToLower),
 	)
@@ -371,6 +378,13 @@ func registerFrontend(app pitaya.Pitaya, platform *bootstrap.Platform) {
 func registerAccount(app pitaya.Pitaya, platform *bootstrap.Platform) {
 	h := account.New(acctDeps(platform))
 	app.Register(h,
+		component.WithName("account"),
+		component.WithNameFunc(strings.ToLower),
+	)
+}
+
+func registerAccountRemote(app pitaya.Pitaya, platform *bootstrap.Platform) {
+	app.RegisterRemote(account.NewRemote(platform.Accounts),
 		component.WithName("account"),
 		component.WithNameFunc(strings.ToLower),
 	)

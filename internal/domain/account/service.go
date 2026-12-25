@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -41,6 +42,8 @@ var (
 	ErrUsernameTaken   = errors.New("username taken")
 	ErrInvalidCreds    = errors.New("invalid credentials")
 	ErrAccountDisabled = errors.New("account disabled")
+	ErrAccountNotFound = errors.New("account not found")
+	ErrAccountLookup   = errors.New("account lookup failed")
 )
 
 // Register 注册新账户。
@@ -92,6 +95,29 @@ func (s *Service) Login(ctx context.Context, username, password string) (*LoginR
 		return nil, err
 	}
 	return &LoginResult{PlayerID: playerID, Token: token, ExpireAt: exp}, nil
+}
+
+// EnsureBindable 确认 playerID 对应账户仍存在且启用。查库失败原样返回，供调用方 fail-closed。
+func (s *Service) EnsureBindable(ctx context.Context, playerID string) error {
+	if s == nil || s.repo == nil {
+		return ErrAccountLookup
+	}
+	playerID = strings.TrimSpace(playerID)
+	id, err := strconv.ParseUint(playerID, 10, 64)
+	if err != nil || id == 0 {
+		return ErrAccountNotFound
+	}
+	ent, err := s.repo.FindByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if ent == nil {
+		return ErrAccountNotFound
+	}
+	if ent.Status != 1 {
+		return ErrAccountDisabled
+	}
+	return nil
 }
 
 func (s *Service) validateUsername(username string) error {
