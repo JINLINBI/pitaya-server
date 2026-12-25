@@ -128,9 +128,9 @@ func (r *Room) reclaimEmptyOwned(ctx context.Context) {
 	}
 }
 
-// rollbackCreatedRoom 在 Create 已写入目录后回滚。
+// rollbackCreatedRoom 在 Create 可能已写入目录后回滚（PutOwned 报错或入组失败）。
 // 先删目录键；删除失败则保留 registry 与 Group，避免 lookup 打到本进程已丢掉的房。
-// 成功删除目录键后才 GroupDelete 并丢掉 registry。
+// 成功删除目录键（或键本就不存在）后才 GroupDelete 并丢掉 registry。
 func (r *Room) rollbackCreatedRoom(ctx context.Context, roomID, group string) {
 	if r.loc != nil {
 		if err := r.loc.Delete(ctx, roomID); err != nil {
@@ -187,7 +187,7 @@ func (r *Room) lookupServerID(ctx context.Context, roomID string) (string, bool,
 
 // Create 在本进程创建实例房，创建者自动入房并成为房主。
 // 创建成功后写入 roomId → serverId 目录，供按 roomId 查找。
-// 入组失败回滚时先删目录键；删除失败则本进程继续持有该房，不得先丢掉 registry。
+// PutOwned 报错或入组失败时先删目录键；删除失败则本进程继续持有该房，不得先丢掉 registry。
 // 创建者随后断开只会退组成员，不会删空房（供他人 enter）。
 func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
@@ -226,8 +226,7 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	serverID := r.app.GetServerID()
 	if r.loc != nil {
 		if err := r.loc.PutOwned(ctx, roomID, serverID, uid); err != nil {
-			r.owned.remove(roomID)
-			_ = r.app.GroupDelete(ctx, group)
+			r.rollbackCreatedRoom(ctx, roomID, group)
 			return nil, err
 		}
 	}
