@@ -16,8 +16,10 @@ type fakeApp struct {
 	groups       map[string]map[string]struct{}
 	broadcasts   []fakeBroadcast
 	pushes       []fakePush
-	addMemberErr error
-	membersErr   error
+	addMemberErr         error
+	membersErr           error
+	membersFailIfPresent string
+	removeMemberErr      error
 }
 
 type fakeBroadcast struct {
@@ -71,6 +73,9 @@ func (f *fakeApp) GroupAddMember(_ context.Context, groupName, uid string) error
 func (f *fakeApp) GroupRemoveMember(_ context.Context, groupName, uid string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removeMemberErr != nil {
+		return f.removeMemberErr
+	}
 	if g, ok := f.groups[groupName]; ok {
 		delete(g, uid)
 	}
@@ -81,7 +86,14 @@ func (f *fakeApp) GroupMembers(_ context.Context, groupName string) ([]string, e
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.membersErr != nil {
-		return nil, f.membersErr
+		if f.membersFailIfPresent == "" {
+			return nil, f.membersErr
+		}
+		if g := f.groups[groupName]; g != nil {
+			if _, in := g[f.membersFailIfPresent]; in {
+				return nil, f.membersErr
+			}
+		}
 	}
 	g := f.groups[groupName]
 	out := make([]string, 0, len(g))
@@ -317,5 +329,104 @@ func TestLookupInstanceAndMembership(t *testing.T) {
 	in, err = r.IsInstanceMember(context.Background(), created.RoomID, "bob")
 	if err != nil || in {
 		t.Fatalf("bob should not be member: in=%v err=%v", in, err)
+	}
+}
+
+func TestEnterGroupMembersFailDoesNotLeaveJoinerBound(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+
+	ownerCtx, ownerSess := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 || created.RoomID == "" {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	app.membersErr = errString("group members failed")
+	app.membersFailIfPresent = "bob"
+	joinerCtx, joinerSess := boundStub("bob")
+	ent, err := r.Enter(joinerCtx, &EnterReq{RoomID: created.RoomID})
+	if err == nil {
+		t.Fatalf("enter should fail when GroupMembers fails after add: %+v", ent)
+	}
+	if joinerSess.Get(SessionInstRoomID) != "" || joinerSess.Get(SessionInstServerID) != "" {
+		t.Fatalf("failed Enter must not leave joiner session bound room=%v server=%v", joinerSess.Get(SessionInstRoomID), joinerSess.Get(SessionInstServerID))
+	}
+	if rid := r.uidRoom["bob"]; rid != "" {
+		t.Fatalf("failed Enter must not leave joiner uidRoom bound, got %q", rid)
+	}
+	inJoiner, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	if err != nil || inJoiner {
+		t.Fatalf("failed Enter should remove the joiner from the group in=%v err=%v", inJoiner, err)
+	}
+
+	if ownerSess.Get(SessionInstRoomID) != created.RoomID {
+		t.Fatalf("existing owner must stay bound, got %v", ownerSess.Get(SessionInstRoomID))
+	}
+	if rid := r.uidRoom["alice"]; rid != created.RoomID {
+		t.Fatalf("existing owner uidRoom must stay, got %q", rid)
+	}
+	inOwner, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "alice")
+	if err != nil || !inOwner {
+		t.Fatalf("existing owner must stay in the room in=%v err=%v", inOwner, err)
+	}
+	if !r.owned.has(created.RoomID) {
+		t.Fatal("failed Enter must not drop a room that other members still occupy")
+	}
+	sid, found, err := loc.Lookup(context.Background(), created.RoomID)
+	if err != nil || !found || sid != "room-10" {
+		t.Fatalf("lookup after failed Enter sid=%q found=%v err=%v", sid, found, err)
+	}
+	look, err := r.Lookup(guestLookupCtx(), &LookupReq{RoomID: created.RoomID})
+	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
+		t.Fatalf("handler lookup after failed Enter: %+v err=%v", look, err)
+	}
+
+	app.membersErr = nil
+	app.membersFailIfPresent = ""
+	retry, err := r.Enter(joinerCtx, &EnterReq{RoomID: created.RoomID})
+	if err != nil || retry.Code != 200 {
+		t.Fatalf("joiner retry after unbound failed Enter: %+v err=%v", retry, err)
+	}
+}
+
+func TestEnterGroupMembersFailRemoveErrorKeepsOwnedRoom(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	app.membersErr = errString("group members failed")
+	app.membersFailIfPresent = "bob"
+	app.removeMemberErr = errString("group remove failed")
+	joinerCtx, joinerSess := boundStub("bob")
+	ent, err := r.Enter(joinerCtx, &EnterReq{RoomID: created.RoomID})
+	if err == nil {
+		t.Fatalf("enter should fail when GroupMembers fails after add: %+v", ent)
+	}
+	if joinerSess.Get(SessionInstRoomID) != "" || joinerSess.Get(SessionInstServerID) != "" {
+		t.Fatalf("failed Enter must not leave joiner session bound room=%v server=%v", joinerSess.Get(SessionInstRoomID), joinerSess.Get(SessionInstServerID))
+	}
+	if rid := r.uidRoom["bob"]; rid != "" {
+		t.Fatalf("failed Enter must not leave joiner uidRoom bound, got %q", rid)
+	}
+	if !r.owned.has(created.RoomID) {
+		t.Fatal("failed membership removal must not drop the owner registry")
+	}
+	sid, found, err := loc.Lookup(context.Background(), created.RoomID)
+	if err != nil || !found || sid != "room-10" {
+		t.Fatalf("failed membership removal must keep lookup aligned sid=%q found=%v err=%v", sid, found, err)
+	}
+	inOwner, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "alice")
+	if err != nil || !inOwner {
+		t.Fatalf("existing owner must stay when joiner remove fails in=%v err=%v", inOwner, err)
 	}
 }
