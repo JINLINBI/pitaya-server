@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"gorm.io/gorm"
 )
 
 var (
@@ -25,6 +26,14 @@ type Service struct {
 // NewService 创建服务；cfg 可为 nil（未知道具一律拒绝）。
 func NewService(repo *Repository, cfg func() *gencfg.Tables) *Service {
 	return &Service{repo: repo, cfg: cfg}
+}
+
+// WithDB 返回使用同一事务连接的服务副本（邮件附件扣发/入账）。
+func (s *Service) WithDB(db *gorm.DB) *Service {
+	if s == nil {
+		return nil
+	}
+	return &Service{repo: s.repo.WithDB(db), cfg: s.cfg}
 }
 
 func (s *Service) items() *gencfg.ItemTable {

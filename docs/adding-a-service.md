@@ -2,7 +2,7 @@
 
 本仓库分层约定：**domain 无 Pitaya 依赖** → **services 薄适配** → **bootstrap 装配 Deps** → **cmd/server 按 `--type` 注册**。
 
-邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）；背包（`inventory`）是读多行表 `TbItem.max_stack` 的配置消费样例。新服务优先用脚手架生成骨架并自动挂载，再填业务。
+邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）；背包（`inventory`）是读多行表 `TbItem.max_stack` 的配置消费样例。邮件附件是跨域样例：`mailbox.NewService` 注入背包，`send` 扣发与插信同一事务，`claim` 入账收件人背包。新服务优先用脚手架生成骨架并自动挂载，再填业务。
 
 ## 0. 脚手架（推荐）
 
@@ -127,7 +127,7 @@ service_test.go
 ```
 
 - 错误用包级 `var ErrXxx = errors.New(...)`
-- 不读 `os.Getenv`；配置经构造注入：`NewService(repo, cfg func() *gencfg.Tables)`（脚手架已写入；对照 `account` / `friends` / `mailbox`）
+- 不读 `os.Getenv`；配置经构造注入：`NewService(repo, cfg func() *gencfg.Tables)`（脚手架已写入；对照 `friends` / `inventory`）。跨域样例 `mailbox.NewService(repo, cfg, inv)` 额外注入背包，供附件扣发/领取。
 - 限额类规则读 `TbGlobalConfig` 快照（`s.global()`）；多行目录读 `TbItem`（对照 `inventory`），便于 `POST /admin/cfg/reload` 后立即生效（见 [cfg-hot-reload.md](./cfg-hot-reload.md)）
 
 ## 2. Service handler（`internal/services/<name>/`）
@@ -186,7 +186,7 @@ DB 边界见 [db-load-layer.md](./db-load-layer.md)。启动走版本化迁移�
 
 `cmd/server` 标记块：`scaffold:service-imports` / `deps` / `account-handlers`（monolith 与 account 各一处）/ `monolith-extra-handlers` / `typed-handlers` / `register-funcs`。
 
-路由名 = 组件名 + 方法名小写，如 `mailbox.send` / `friends.request`；占位骨架为 `<name>.ping`。
+路由名 = 组件名 + 方法名小写，如 `mailbox.send` / `mailbox.claim` / `friends.request`；占位骨架为 `<name>.ping`。
 
 ## 5. 清单
 

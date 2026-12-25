@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	invdomain "github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
@@ -11,9 +12,12 @@ import (
 )
 
 // SendReq 投递邮件（示例：当前玩家给自己发一条，便于 CLI 验证）。
+// 可选 item_id + quantity：从本人背包扣除并附在信上。
 type SendReq struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
+	ItemID   int32  `json:"item_id"`
+	Quantity int32  `json:"quantity"`
 }
 
 // SendResp 投递结果。
@@ -32,10 +36,13 @@ type ListResp struct {
 
 // MsgView 对外视图。
 type MsgView struct {
-	ID    uint64 `json:"id"`
-	Title string `json:"title"`
-	Body  string `json:"body"`
-	Read  bool   `json:"read"`
+	ID       uint64 `json:"id"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
+	Read     bool   `json:"read"`
+	ItemID   int32  `json:"item_id"`
+	Quantity int32  `json:"quantity"`
+	Claimed  bool   `json:"claimed"`
 }
 
 // MarkReadReq 标记已读。
@@ -49,6 +56,19 @@ type MarkReadResp struct {
 	Msg  string `json:"msg"`
 }
 
+// ClaimReq 领取附件。
+type ClaimReq struct {
+	ID uint64 `json:"id"`
+}
+
+// ClaimResp 领取结果。
+type ClaimResp struct {
+	Code     int    `json:"code"`
+	ItemID   int32  `json:"item_id"`
+	Quantity int32  `json:"quantity"`
+	Msg      string `json:"msg"`
+}
+
 // Handler 邮箱 Pitaya 组件（薄适配层）。
 type Handler struct {
 	component.Base
@@ -60,7 +80,7 @@ func New(d Deps) *Handler {
 	return &Handler{mailbox: d.Mailbox}
 }
 
-// Send 向当前会话玩家投递邮件。
+// Send 向当前会话玩家投递邮件（收件人固定为自己；不开放给好友发信）。
 func (h *Handler) Send(ctx context.Context, req *SendReq) (*SendResp, error) {
 	if h.mailbox == nil {
 		return nil, pitaya.Error(errors.New("mailbox unavailable"), "CN-MAILBOX", nil)
@@ -71,14 +91,14 @@ func (h *Handler) Send(ctx context.Context, req *SendReq) (*SendResp, error) {
 	}
 	m, err := h.mailbox.Send(ctx, domain.SendInput{
 		PlayerID: uid,
+		SenderID: uid,
 		Title:    req.Title,
 		Body:     req.Body,
+		ItemID:   req.ItemID,
+		Quantity: req.Quantity,
 	})
 	if err != nil {
-		if errors.Is(err, domain.ErrMailboxFull) {
-			return &SendResp{Code: 403, Msg: "mailbox full"}, nil
-		}
-		return &SendResp{Code: 400, Msg: err.Error()}, nil
+		return &SendResp{Code: mapSendErr(err), Msg: sendMsg(err)}, nil
 	}
 	return &SendResp{Code: 200, ID: m.ID, Msg: "ok"}, nil
 }
@@ -98,7 +118,10 @@ func (h *Handler) List(ctx context.Context) (*ListResp, error) {
 	}
 	out := make([]MsgView, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, MsgView{ID: r.ID, Title: r.Title, Body: r.Body, Read: r.Read})
+		out = append(out, MsgView{
+			ID: r.ID, Title: r.Title, Body: r.Body, Read: r.Read,
+			ItemID: r.AttachItemID, Quantity: r.AttachQty, Claimed: r.AttachClaimed,
+		})
 	}
 	return &ListResp{Code: 200, Messages: out, Msg: "ok"}, nil
 }
@@ -119,4 +142,71 @@ func (h *Handler) MarkRead(ctx context.Context, req *MarkReadReq) (*MarkReadResp
 		return &MarkReadResp{Code: 400, Msg: err.Error()}, nil
 	}
 	return &MarkReadResp{Code: 200, Msg: "ok"}, nil
+}
+
+// Claim 领取当前玩家邮件上的附件，入账本人背包。
+func (h *Handler) Claim(ctx context.Context, req *ClaimReq) (*ClaimResp, error) {
+	if h.mailbox == nil {
+		return nil, pitaya.Error(errors.New("mailbox unavailable"), "CN-MAILBOX", nil)
+	}
+	uid, err := sessionx.RequireUID(ctx)
+	if err != nil {
+		return &ClaimResp{Code: 401, Msg: "not logged in"}, nil
+	}
+	got, err := h.mailbox.Claim(ctx, uid, req.ID)
+	if err != nil {
+		return &ClaimResp{Code: mapClaimErr(err), Msg: claimMsg(err)}, nil
+	}
+	return &ClaimResp{Code: 200, ItemID: got.ItemID, Quantity: got.Quantity, Msg: "ok"}, nil
+}
+
+func mapSendErr(err error) int {
+	switch {
+	case errors.Is(err, domain.ErrMailboxFull):
+		return 403
+	case errors.Is(err, invdomain.ErrUnknownItem):
+		return 404
+	case errors.Is(err, domain.ErrInventoryUnavailable):
+		return 500
+	default:
+		return 400
+	}
+}
+
+func sendMsg(err error) string {
+	if errors.Is(err, domain.ErrMailboxFull) {
+		return "mailbox full"
+	}
+	return err.Error()
+}
+
+func mapClaimErr(err error) int {
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return 404
+	case errors.Is(err, domain.ErrAlreadyClaimed):
+		return 409
+	case errors.Is(err, domain.ErrNoAttachment),
+		errors.Is(err, invdomain.ErrStackOverflow),
+		errors.Is(err, invdomain.ErrBadQuantity),
+		errors.Is(err, invdomain.ErrUnknownItem):
+		return 400
+	case errors.Is(err, domain.ErrInventoryUnavailable):
+		return 500
+	default:
+		return 400
+	}
+}
+
+func claimMsg(err error) string {
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return "not found"
+	case errors.Is(err, domain.ErrNoAttachment):
+		return "no attachment"
+	case errors.Is(err, domain.ErrAlreadyClaimed):
+		return "already claimed"
+	default:
+		return err.Error()
+	}
 }

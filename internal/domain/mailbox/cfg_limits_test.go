@@ -25,7 +25,7 @@ func TestMailboxLimitsRespectCfgReload(t *testing.T) {
 		MaxMailboxTitleLen: 8, MaxMailboxBodyLen: 16, MaxMailboxMessages: 1,
 		DefaultListLimit: 50, MaxLobbyMembers: 200, MaxChatMessageLen: 256,
 	}})
-	svc := NewService(repo, func() *gencfg.Tables { return ptr.Load() })
+	svc := NewService(repo, func() *gencfg.Tables { return ptr.Load() }, nil)
 	ctx := context.Background()
 
 	if _, err := svc.Send(ctx, SendInput{PlayerID: "1", Title: "hi", Body: "body"}); err != nil {
