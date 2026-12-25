@@ -15,7 +15,7 @@ Luban JSON 落在 `data/cfg`（`LUBAN_DATA_DIR`），运行时由 `internal/plat
 | `default_list_limit` | friends / mailbox 列表默认 limit |
 | `max_lobby_members` | `room` 大厅人数上限 |
 | `max_chat_message_len` | 大厅 / 实例房聊天内容长度 |
-| `max_instance_members` | 实例房人数上限（默认 8） |
+| `max_instance_members` | 实例房人数上限（默认 8）；组队人数上限与此对齐 |
 | `max_rooms_per_process` | 单进程实例房数量上限（默认 64） |
 | `starting_currency` | 新玩家商店钱包起始余额（已有钱包不改） |
 

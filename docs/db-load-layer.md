@@ -16,7 +16,7 @@ domain/*/repository   只持有 *gorm.DB，不负责打开/迁移
 | 职责 | 归属 |
 |------|------|
 | 选 dialector、打开连接 | `internal/platform/db` |
-| 版本化迁移 SQL | `internal/store/migrate/sql/<driver>/` |
+| 版本化迁移 SQL | `internal/store/migrate/sql/<driver>/`（当前到 `005_party`） |
 | 实体清单（对照用） | `store.Models()` |
 | `NewRepository` | `store.Open`（一次装配） |
 | `NewService` + JWT/cfg | `bootstrap.Init` |

@@ -1,0 +1,25 @@
+package party
+
+import (
+	"context"
+
+	domain "github.com/JINLINBI/pitaya-server/internal/domain/party"
+)
+
+// RoomGate 查询实例房是否存在与房主。实现不进入 domain。
+type RoomGate interface {
+	Lookup(ctx context.Context, roomID string) (serverID, owner string, found bool, err error)
+}
+
+// Pusher 向指定 uid 推送组队通知。
+type Pusher interface {
+	SendPushToUsers(route string, v interface{}, uids []string, frontendType string) ([]string, error)
+}
+
+// Deps 组队 Pitaya 组件依赖（不依赖 bootstrap）。
+type Deps struct {
+	Party        *domain.Service
+	Rooms        RoomGate
+	Push         Pusher
+	FrontendType string
+}

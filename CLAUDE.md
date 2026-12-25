@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 个人 **Pitaya 游戏服务器框架**起步仓库。当前阶段提供：
 
-- GORM 账户（注册/登录 JWT）+ connector 绑会话 + 大厅聊天 + 商店 / 好友邀请进房样例；库表走版本化迁移（默认仍 SQLite）
+- GORM 账户（注册/登录 JWT）+ connector 绑会话 + 大厅聊天 + 商店 / 好友邀请进房 / 组队样例；库表走版本化迁移（默认仍 SQLite）
 - Luban 服务端配置（`gen/cfg` + `data/cfg`）与 HTTP 热重载
 - TCP connector（可多实例）+ room 后端
 - CLI 客户端，可指定不同 `--addr` 验证多容器 hostPort 暴露
@@ -24,7 +24,7 @@ make verify
 # 双 room 验收（compose 叠加 + 第二 room 健康口 18085）
 make verify-dual-room
 
-# 单体（同进程 connector + account + mailbox + shop + roominvite + room）
+# 单体（同进程 connector + account + mailbox + shop + roominvite + party + room）
 AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250
 go run ./cmd/client --addr 127.0.0.1:3250 --user alice --password secret --register
 
@@ -53,12 +53,14 @@ internal/domain/friends       好友示例领域（申请/接受，无 Pitaya �
 internal/domain/inventory     背包示例领域（读 TbItem.max_stack，无 Pitaya 依赖）
 internal/domain/shop          商店示例领域（读 TbShop + 起始货币，购买入背包）
 internal/domain/roominvite    实例房好友邀请领域（已接受好友；无 Pitaya 依赖）
+internal/domain/party         组队示例领域（一人一队；无 Pitaya 依赖）
 internal/services/account     account.register / account.login
 internal/services/mailbox     mailbox.send / list / markread / claim（send 可选 recipient 发给已接受好友，缺省自己；可附带背包道具）
 internal/services/friends     friends.request / accept / list / remove
 internal/services/inventory   inventory.grant（非 production）/ list / consume
 internal/services/shop        shop.list / shop.buy（扣货币并入账背包；无生产发币路由）
 internal/services/roominvite  roominvite.invite / list / accept（房主或当前成员邀请好友；受邀者凭邀请取 roomId）
+internal/services/party       party.create / invite / accept / get / leave / enter（队长绑实例房；队员仍 room.enter）
 internal/services/connector   connector.bind（JWT）；ALLOW_DEMO_LOGIN 时 connector.login
 internal/services/room        大厅聊天
 internal/health               /healthz 存活、/readyz 就绪；ADMIN_TOKEN 时 /metrics、cfg 读写、session dump 与 pprof
@@ -78,10 +80,10 @@ docs/rolling-release.md       滚动发布清单（限流 + SIGTERM 排空；不
 
 | `--type` | 说明 |
 |----------|------|
-| `monolith` / `standalone` | `pitaya.Standalone`；同进程 connector + account + mailbox + friends + inventory + shop + roominvite + room；无需 etcd/nats |
+| `monolith` / `standalone` | `pitaya.Standalone`；同进程 connector + account + mailbox + friends + inventory + shop + roominvite + party + room；无需 etcd/nats |
 | `connector` | 集群 frontend；TCP acceptor；需 etcd + nats |
 | `room` | 集群 backend；大厅 handler；需 etcd + nats |
-| `account` | 集群 backend；账户/邮箱/好友/背包/商店/房间邀请与 DB；仅 Register handler；需 etcd + nats |
+| `account` | 集群 backend；账户/邮箱/好友/背包/商店/房间邀请/组队与 DB；仅 Register handler；需 etcd + nats |
 | 脚手架 `--type` | 独立集群 backend；`make new-service NAME=... TYPE=...` 登记；需库时 `NeedDB` 与 `/readyz` DB ping 包含该 type；默认仍把新持久化服务挂在 `account` |
 
 环境变量（集群）：
@@ -114,11 +116,11 @@ CLI / 容器参数（对齐 BTA workload）：
 
 ### 客户端路由
 
-单体两段：`account.register` → `connector.bind` → `room.join` / `mailbox.*` / `friends.*` / `inventory.*` / `shop.*` / `roominvite.*`。
+单体两段：`account.register` → `connector.bind` → `room.join` / `mailbox.*` / `friends.*` / `inventory.*` / `shop.*` / `roominvite.*` / `party.*`。
 
-集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`、`account.friends.*`、`account.inventory.*`、`account.shop.*`、`account.roominvite.*`；独立 `--type` 为 `<type>.<service>.*`；`connector.bind` 仍两段。
+集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`、`account.friends.*`、`account.inventory.*`、`account.shop.*`、`account.roominvite.*`、`account.party.*`；独立 `--type` 为 `<type>.<service>.*`；`connector.bind` 仍两段。
 
-Push：`onMessage` / `onNewUser` / `onMembers` / `onKicked` / `onRoomInvite`。大厅 group：`lobby`；实例房 group：`inst:{roomId}`（`room.create` / `lookup` / `enter` / `say` / `exit` / `kick`）。`enter`/`say`/`exit`/`kick` 可带 `serverId` 粘到 owner，也可只带 `roomId` 由服务端查 etcd 目录；`room.lookup` 按 `roomId` 返回 `serverId`。房主可 `kick` 成员。房主或当前成员可用 `roominvite.invite` 邀请已接受好友；受邀者 `roominvite.accept` 确认房间仍在后，仍用原来的 `room.enter` 进房。陌生人、pending 好友、非成员、已回收房间的邀请会被拒绝。owner 以同一稳定 `serverId` 重启后按目录把本进程实例房挂回，成员可能需要重新 `enter`。`GroupBroadcast` frontend 类型固定 `connector`。房间权威仍在 owner 进程内存，不做会话迁移。
+Push：`onMessage` / `onNewUser` / `onMembers` / `onKicked` / `onRoomInvite` / `onPartyInvite` / `onPartyRoom`。大厅 group：`lobby`；实例房 group：`inst:{roomId}`（`room.create` / `lookup` / `enter` / `say` / `exit` / `kick`）。`enter`/`say`/`exit`/`kick` 可带 `serverId` 粘到 owner，也可只带 `roomId` 由服务端查 etcd 目录；`room.lookup` 按 `roomId` 返回 `serverId`。房主可 `kick` 成员。房主或当前成员可用 `roominvite.invite` 邀请已接受好友；受邀者 `roominvite.accept` 确认房间仍在后，仍用原来的 `room.enter` 进房。陌生人、pending 好友、非成员、已回收房间的邀请会被拒绝。组队：`party.create` 建队，队长 `party.invite` / 受邀者 `party.accept`，`party.get` 查成员，`party.leave` 离开（队长离开即解散）。一人只能在一支队伍。队长 `party.enter` 把队伍绑到自己创建的实例房，队员收到同一 `roomId`/`serverId` 后仍走 `room.enter`。已在其他队伍的邀请或加入会被拒绝。owner 以同一稳定 `serverId` 重启后按目录把本进程实例房挂回，成员可能需要重新 `enter`。`GroupBroadcast` frontend 类型固定 `connector`。房间权威仍在 owner 进程内存，不做会话迁移。
 
 多副本运营（Memory vs etcd Groups、frontend sticky、实例房 serverId sticky、扩容、双 room、`PITAYA_SERVER_ID`）：见 [docs/multi-replica.md](./docs/multi-replica.md)。
 
