@@ -16,7 +16,7 @@ func testService(t *testing.T) *Service {
 	if err := db.Migrate(gdb, &Message{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	return NewService(NewRepository(gdb), nil, nil)
+	return NewService(NewRepository(gdb), nil, nil, nil)
 }
 
 func TestSendListMarkRead(t *testing.T) {

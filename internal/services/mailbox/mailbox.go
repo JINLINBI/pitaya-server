@@ -3,6 +3,7 @@ package mailbox
 import (
 	"context"
 	"errors"
+	"strings"
 
 	invdomain "github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
@@ -11,13 +12,15 @@ import (
 	"github.com/topfreegames/pitaya/v3/pkg/component"
 )
 
-// SendReq 投递邮件（示例：当前玩家给自己发一条，便于 CLI 验证）。
+// SendReq 投递邮件。
+// recipient 为空时发给当前玩家（兼容旧客户端）；发给他人须为已接受好友。
 // 可选 item_id + quantity：从本人背包扣除并附在信上。
 type SendReq struct {
-	Title    string `json:"title"`
-	Body     string `json:"body"`
-	ItemID   int32  `json:"item_id"`
-	Quantity int32  `json:"quantity"`
+	Recipient string `json:"recipient"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	ItemID    int32  `json:"item_id"`
+	Quantity  int32  `json:"quantity"`
 }
 
 // SendResp 投递结果。
@@ -80,7 +83,7 @@ func New(d Deps) *Handler {
 	return &Handler{mailbox: d.Mailbox}
 }
 
-// Send 向当前会话玩家投递邮件（收件人固定为自己；不开放给好友发信）。
+// Send 投递邮件。发件人始终为当前会话 UID；recipient 为空则发给自己。
 func (h *Handler) Send(ctx context.Context, req *SendReq) (*SendResp, error) {
 	if h.mailbox == nil {
 		return nil, pitaya.Error(errors.New("mailbox unavailable"), "CN-MAILBOX", nil)
@@ -89,8 +92,12 @@ func (h *Handler) Send(ctx context.Context, req *SendReq) (*SendResp, error) {
 	if err != nil {
 		return &SendResp{Code: 401, Msg: "not logged in"}, nil
 	}
+	recipient := strings.TrimSpace(req.Recipient)
+	if recipient == "" {
+		recipient = uid
+	}
 	m, err := h.mailbox.Send(ctx, domain.SendInput{
-		PlayerID: uid,
+		PlayerID: recipient,
 		SenderID: uid,
 		Title:    req.Title,
 		Body:     req.Body,
@@ -162,7 +169,8 @@ func (h *Handler) Claim(ctx context.Context, req *ClaimReq) (*ClaimResp, error) 
 
 func mapSendErr(err error) int {
 	switch {
-	case errors.Is(err, domain.ErrMailboxFull):
+	case errors.Is(err, domain.ErrMailboxFull),
+		errors.Is(err, domain.ErrNotFriend):
 		return 403
 	case errors.Is(err, invdomain.ErrUnknownItem):
 		return 404
@@ -174,10 +182,14 @@ func mapSendErr(err error) int {
 }
 
 func sendMsg(err error) string {
-	if errors.Is(err, domain.ErrMailboxFull) {
+	switch {
+	case errors.Is(err, domain.ErrMailboxFull):
 		return "mailbox full"
+	case errors.Is(err, domain.ErrNotFriend):
+		return "not friends"
+	default:
+		return err.Error()
 	}
-	return err.Error()
 }
 
 func mapClaimErr(err error) int {

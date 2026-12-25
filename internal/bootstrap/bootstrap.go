@@ -100,7 +100,7 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		// scaffold:new-service:begin
 		p.Friends = friends.NewService(st.Friends, cfg.Get)
 		p.Inventory = inventory.NewService(st.Inventory, cfg.Get)
-		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get, p.Inventory)
+		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get, p.Inventory, p.Friends)
 		// scaffold:new-service:end
 	}
 	return p, nil

@@ -127,7 +127,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 1. `account.register` / `account.login` → JWT
 2. `connector.bind` `{"token":"..."}`
 3. `room.join` → `room.message` notify
-4. 示例：`mailbox.send`（可附带 `item_id`/`quantity`）/ `mailbox.list` / `mailbox.markread` / `mailbox.claim`
+4. 示例：`mailbox.send`（可选 `recipient` 发给已接受好友，缺省发给自己；可附带 `item_id`/`quantity`）/ `mailbox.list` / `mailbox.markread` / `mailbox.claim`
 5. 示例：`friends.request` / `friends.accept` / `friends.list` / `friends.remove`
 6. Push：`onMessage` / `onNewUser` / `onMembers`
 

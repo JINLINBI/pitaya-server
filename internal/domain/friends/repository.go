@@ -37,6 +37,22 @@ func (r *Repository) FindPair(ctx context.Context, playerID, friendID string) (*
 	return &m, nil
 }
 
+// FindAcceptedPair 查找任一方向上已接受的好友关系。
+func (r *Repository) FindAcceptedPair(ctx context.Context, a, b string) (*Friendship, error) {
+	var m Friendship
+	err := r.db.WithContext(ctx).
+		Where("status = ? AND ((player_id = ? AND friend_id = ?) OR (player_id = ? AND friend_id = ?))",
+			StatusAccepted, a, b, b, a).
+		First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
 // ListForPlayer 列出与玩家相关的关系（我发起的 + 别人发给我的）。
 func (r *Repository) ListForPlayer(ctx context.Context, playerID string, limit int) ([]Friendship, error) {
 	if limit <= 0 {

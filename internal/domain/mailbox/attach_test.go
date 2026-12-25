@@ -67,7 +67,7 @@ func openMailInv(t *testing.T) (*Service, *inventory.Service, *gorm.DB) {
 	ptr.Store(loadAttachTables(t, writeAttachCfg(t)))
 	cfg := func() *gencfg.Tables { return ptr.Load() }
 	inv := inventory.NewService(inventory.NewRepository(gdb), cfg)
-	mail := NewService(NewRepository(gdb), cfg, inv)
+	mail := NewService(NewRepository(gdb), cfg, inv, nil)
 	return mail, inv, gdb
 }
 

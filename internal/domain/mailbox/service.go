@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	"github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	"gorm.io/gorm"
 )
@@ -22,19 +23,22 @@ var (
 	ErrNoAttachment         = errors.New("no attachment")
 	ErrAlreadyClaimed       = errors.New("attachment already claimed")
 	ErrInventoryUnavailable = errors.New("inventory unavailable")
+	ErrNotFriend            = errors.New("not friends")
 )
 
 // Service 邮箱用例（纯领域，不依赖 Pitaya）。
 type Service struct {
-	repo *Repository
-	inv  *inventory.Service
-	cfg  func() *gencfg.Tables
+	repo    *Repository
+	inv     *inventory.Service
+	friends *friends.Service
+	cfg     func() *gencfg.Tables
 }
 
 // NewService 创建邮箱服务；cfg 可为 nil（用内置默认限额）。
 // inv 可为 nil：无附件的 send/list/markread 仍可用；带附件的 send/claim 需要背包。
-func NewService(repo *Repository, cfg func() *gencfg.Tables, inv *inventory.Service) *Service {
-	return &Service{repo: repo, inv: inv, cfg: cfg}
+// friends 可为 nil：系统投递不校验好友；玩家发给他人时须注入，且仅接受已接受好友。
+func NewService(repo *Repository, cfg func() *gencfg.Tables, inv *inventory.Service, friends *friends.Service) *Service {
+	return &Service{repo: repo, inv: inv, friends: friends, cfg: cfg}
 }
 
 func (s *Service) global() *gencfg.GlobalConfig {
@@ -106,6 +110,7 @@ type SendInput struct {
 
 // Send 向玩家邮箱投递一条消息（示例：可由系统或其它玩法调用）。
 // 带 ItemID/Quantity 时从 SenderID（缺省为 PlayerID）背包扣除，与插信同一事务；插信失败则道具回滚。
+// 注入 friends 后，发给他人须为已接受好友；发给自己始终允许。nil friends 视为系统投递，不校验。
 func (s *Service) Send(ctx context.Context, in SendInput) (*Message, error) {
 	playerID := strings.TrimSpace(in.PlayerID)
 	title := strings.TrimSpace(in.Title)
@@ -143,6 +148,9 @@ func (s *Service) Send(ctx context.Context, in SendInput) (*Message, error) {
 	if senderID == "" {
 		senderID = playerID
 	}
+	if err := s.ensureCanSendTo(ctx, senderID, playerID); err != nil {
+		return nil, err
+	}
 
 	var out *Message
 	err := s.repo.Transaction(ctx, func(tx *gorm.DB) error {
@@ -172,6 +180,23 @@ func (s *Service) Send(ctx context.Context, in SendInput) (*Message, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+func (s *Service) ensureCanSendTo(ctx context.Context, senderID, recipientID string) error {
+	if senderID == recipientID {
+		return nil
+	}
+	if s.friends == nil {
+		return nil
+	}
+	ok, err := s.friends.Accepted(ctx, senderID, recipientID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotFriend
+	}
+	return nil
 }
 
 // List 列出玩家邮箱。
