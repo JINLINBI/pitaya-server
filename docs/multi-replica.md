@@ -42,9 +42,9 @@ Pitaya 官方 cluster demo 常用 Memory Groups；**本仓刻意不用**，否�
 ### room
 
 - **大厅：** 可加第二副本（etcd Groups + 默认 random 路由）。`room.join` / `room.message` 可能打到不同 room 进程；成员与广播仍一致，因为 Groups 在 etcd。
-- **实例房（sticky + 按 roomId 查找）：** `room.create` 在**某一** room 进程创建本地权威房间，返回 `roomId` + `serverId`，并把 `roomId → {serverId, owner}` 写入 etcd 目录 `pitaya/room/loc/{roomId}`（旧值若仍是纯 `serverId` 字符串，查找仍可用）。后续 `room.enter` / `room.say` / `room.exit` / `room.kick` 仍可带同一 `serverId`，connector 上 `AddStickyRoute` 按 payload 的 `serverId` 粘到该副本。客户端也可以**只带 `roomId`**：connector 查目录得到 owner 再粘过去。也可先调 `room.lookup` `{roomId}` 拿到 `serverId`。若打到错误副本 → `404 room not on this server` / `serverId mismatch`。`room.say` / `exit` 要求调用者已在 `inst:{roomId}` 成员内；已在其他实例房时 `enter`/`create` → `409`。房主（创建者）可用 `room.kick` `{roomId, uid}` 把成员移出 Group；被踢者不能再 `say`。房主或当前成员可用 `roominvite.invite` 邀请已接受好友；邀请记在 account 库，受邀者 `roominvite.accept` 拿到 `roomId`/`serverId` 后再 `room.enter`。组队记在 account 库：队长 `party.enter` 把自己创建的实例房绑到队伍，队员凭 `party.get` 或 `onPartyRoom` 拿到同一 `roomId`/`serverId` 后再 `room.enter`。每进程最多 64 个实例房，每房人数上限默认 8。断线只退组成员、**不删空房**（create 后客户端退出仍可供他人 enter）；显式 `exit` 空房、或 Create 在**已满容量**时 prune 才 `GroupDelete` 并删目录（计数出错不删）。成员列表用 etcd Groups 名 `inst:{roomId}` 做广播；断线退组仍走 connector SessionClose 钩子。
+- **实例房（按 roomId 查目录）：** `room.create` 在**某一** room 进程创建本地权威房间，返回 `roomId` + `serverId`，并把 `roomId → {serverId, owner}` 写入 etcd 目录 `pitaya/room/loc/{roomId}`（旧值若仍是纯 `serverId` 字符串，查找仍可用）。后续 `room.enter` / `room.say` / `room.exit` / `room.kick` 按 `roomId` 查目录，connector 上 `AddStickyRoute` 粘到目录当前 owner。客户端可只带 `roomId`；也可继续带 `serverId`，但必须与目录 owner 一致，不一致则拒绝，不会改写到 payload 指定的副本。目录缺失或过期立刻失败，不得回退到 payload `serverId`。也可先调 `room.lookup` `{roomId}` 拿到 `serverId`。若打到错误副本 → `404 room not on this server` / `serverId mismatch`。`room.say` / `exit` 要求调用者已在 `inst:{roomId}` 成员内；已在其他实例房时 `enter`/`create` → `409`。房主（创建者）可用 `room.kick` `{roomId, uid}` 把成员移出 Group；被踢者不能再 `say`。房主或当前成员可用 `roominvite.invite` 邀请已接受好友；邀请记在 account 库，受邀者 `roominvite.accept` 拿到 `roomId`/`serverId` 后再 `room.enter`。组队记在 account 库：队长 `party.enter` 把自己创建的实例房绑到队伍，队员凭 `party.get` 或 `onPartyRoom` 拿到同一 `roomId`/`serverId` 后再 `room.enter`。每进程最多 64 个实例房，每房人数上限默认 8。断线只退组成员、**不删空房**（create 后客户端退出仍可供他人 enter）；显式 `exit` 空房、或 Create 在**已满容量**时 prune 才 `GroupDelete` 并删目录（计数出错不删）。成员列表用 etcd Groups 名 `inst:{roomId}` 做广播；断线退组仍走 connector SessionClose 钩子。
 - **实例房与 owner 进程重启：** 房间权威仍在 owner 进程内存 registry。集群依赖**稳定** `server.ID`（`PITAYA_SERVER_ID` / `--node_id`）。owner 以同一 `serverId` 拉起后，启动时扫描 `pitaya/room/loc/`：属于本进程的键重新挂回 registry 并回写目录（rebind），缺 `serverId` 的坏键删除；其它副本的键不动。重启时 `inst:{roomId}` 往往仍在 etcd Groups 里，Pitaya `GroupCreate` 会返回 already exists，rebind 把它当作成功。同一 `roomId` 不再因为 registry 空白而永久 404。目录仍指向本进程时，首次 `enter`/`lookup`/`kick` 也会懒恢复该房。etcd Groups 不随 room 进程消失：仍留在组内的成员可以继续 `say`；已断线或会话丢失的成员需要重新 `enter`。**不**做会话迁移，也不把 `uidRoom` 从 Groups 重建。升级前创建的房间，目录值仍是纯 `serverId`，没有房主 uid；这类房间在 owner 重启后可以再 `enter`/`say`，但 `kick` 会因无法恢复房主而 `403`，需要空房回收后重建。Groups 成员列表不能推断创建者，当前也不另开存储。owner 宕机且尚未拉起时，只要目录租约未到期，键仍指向旧 `serverId`，请求会失败，直到该副本回来或空房被回收。单体 Memory 目录随进程一起丢失，重启后旧 `roomId` 仍是 404。启动时目录扫描失败则进程退出，不会带着空 registry 对外服务。
-- **实例房目录租约（永久下线清理）：** 集群 room owner 给 `pitaya/room/loc/{roomId}` 挂 etcd 租约，TTL **`LocatorLeaseTTL` = 2 分钟**，约每 40 秒续租并回写本进程房间。该 TTL 长于默认排空 `DRAIN_TIMEOUT=15s` 加常规拉起，因此**同一 `serverId` 在 2 分钟内重启**仍能从目录恢复已知 `roomId`。进程退出时**不撤销**租约，只停止续租，窗口从停止续租起算。超过 2 分钟仍未以该 `serverId` 回来，etcd 删除目录键；connector / account 再按 `roomId` 查找会得到未找到，frontend 立刻返回 `room not found`，不会把请求粘到已下线的 owner。窗口内目录仍有效时，行为与以前相同：owner 未拉起则请求失败。单体 Memory 目录不过期。升级前未挂租约的旧键，要等对应 owner 以新代码启动并 rebind 后才进入租约；已永久下线且不再启动的旧键仍需人工清理。
+- **实例房目录租约（永久下线清理）：** 集群 room owner 给 `pitaya/room/loc/{roomId}` 挂 etcd 租约，TTL **`LocatorLeaseTTL` = 2 分钟**，约每 40 秒续租并回写本进程房间。该 TTL 长于默认排空 `DRAIN_TIMEOUT=15s` 加常规拉起，因此**同一 `serverId` 在 2 分钟内重启**仍能从目录恢复已知 `roomId`。进程退出时**不撤销**租约，只停止续租，窗口从停止续租起算。超过 2 分钟仍未以该 `serverId` 回来，etcd 删除目录键；connector / account 再按 `roomId` 查找会得到未找到，frontend 立刻返回 `room not found`，即使 payload 仍带旧 `serverId` 也不会粘到已下线的 owner。窗口内目录仍有效时，行为与以前相同：owner 未拉起则请求失败。单体 Memory 目录不过期。升级前未挂租约的旧键，要等对应 owner 以新代码启动并 rebind 后才进入租约；已永久下线且不再启动的旧键仍需人工清理。
 - 大厅 Group 名仍为 `lobby`，与实例房并存。
 - 每副本设不同稳定 ID（见下）。
 
@@ -93,7 +93,7 @@ make verify
 make verify-dual-room
 
 # 实例房 sticky：双 room + 跨 frontend enter/say（create → roomId/serverId → enter → say）
-# 也可只带 roomId（服务端 lookup）；带 serverId 的旧路径仍可用
+# 也可只带 roomId（服务端 lookup）；带 serverId 时须与目录 owner 一致
 make verify-instance-room
 
 # 仅烟雾（假定已 up）
@@ -117,7 +117,7 @@ go run ./cmd/client --addr 127.0.0.1:38080 --user alice --password secret --regi
 go run ./cmd/client --addr 127.0.0.1:38080 --user alice --password secret --register --cluster \
   --create-room
 
-# 实例房：带 serverId 进入并发言（旧 sticky）
+# 实例房：带与目录一致的 serverId 进入并发言
 go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --register --cluster \
   --enter-room ROOM_ID --room-server SERVER_ID --say "hi"
 

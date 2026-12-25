@@ -98,20 +98,29 @@ func TestSelectRoomServerStickyAndLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 带 serverId：走旧 sticky，即使目录指向另一台。
-	sv, err := SelectRoomServer(context.Background(), []byte(`{"roomId":"rid-1","serverId":"room-10"}`), servers, loc.Lookup)
-	if err != nil || sv.ID != "room-10" {
-		t.Fatalf("sticky serverId: sv=%v err=%v", sv, err)
+	// 带冲突 serverId：拒绝，不得改写到 payload 指定的副本。
+	if _, err := SelectRoomServer(context.Background(), []byte(`{"roomId":"rid-1","serverId":"room-10"}`), servers, loc.Lookup); err == nil {
+		t.Fatal("disagreeing sticky serverId should be rejected")
 	}
 
 	// 只带 roomId：按目录查找。
-	sv, err = SelectRoomServer(context.Background(), []byte(`{"roomId":"rid-1"}`), servers, loc.Lookup)
+	sv, err := SelectRoomServer(context.Background(), []byte(`{"roomId":"rid-1"}`), servers, loc.Lookup)
 	if err != nil || sv.ID != "room-11" {
 		t.Fatalf("lookup by roomId: sv=%v err=%v", sv, err)
 	}
 
+	// 与目录一致的 serverId 仍粘到 owner。
+	sv, err = SelectRoomServer(context.Background(), []byte(`{"roomId":"rid-1","serverId":"room-11"}`), servers, loc.Lookup)
+	if err != nil || sv.ID != "room-11" {
+		t.Fatalf("matching sticky serverId: sv=%v err=%v", sv, err)
+	}
+
 	if _, err := SelectRoomServer(context.Background(), []byte(`{"roomId":"missing"}`), servers, loc.Lookup); err == nil {
 		t.Fatal("missing room should fail lookup route")
+	}
+
+	if _, err := SelectRoomServer(context.Background(), []byte(`{"roomId":"missing","serverId":"room-10"}`), servers, loc.Lookup); err == nil {
+		t.Fatal("missing directory must fail even with sticky serverId")
 	}
 
 	sv, err = SelectRoomServer(context.Background(), []byte(`{}`), servers, loc.Lookup)
