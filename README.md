@@ -157,7 +157,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 单体（两段）：
 
 1. `account.register` / `account.login` → JWT
-2. `connector.bind` `{"token":"..."}`
+2. `connector.bind` `{"token":"..."}`（校验 JWT 后复查账户仍存在且启用；禁用、缺失或查库失败则拒绝绑定）
 3. `room.join` → `room.message` notify（须先 `room.join` 进大厅；未进大厅的已绑定会话不会广播）
 4. 实例房：`room.create` / `room.lookup` / `room.enter` / `room.say` / `room.exit` / `room.kick`（`enter` 等可只带 `roomId`，也可继续带 `serverId`）
 5. 示例：`mailbox.send`（可选 `recipient` 发给已接受好友，缺省发给自己；可附带 `item_id`/`quantity`）/ `mailbox.list` / `mailbox.markread` / `mailbox.claim`
@@ -171,7 +171,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 集群（CLI 加 `--cluster`，映射为三元组 `serverType.service.method`）：
 
 - `account.account.register` / `account.account.login`
-- `connector.bind`（仍在 frontend）
+- `connector.bind`（仍在 frontend；JWT 合法后仍复查账户启用状态）
 - `room.room.join` / `room.room.message`
 - 实例房：`room.room.create` / `lookup` / `enter` / `say` / `exit` / `kick`（`enter` 等可只带 `roomId`，也可继续带 `serverId` sticky）
 - `account.mailbox.*` / `account.friends.*` / `account.inventory.*` / `account.shop.*` / `account.roominvite.*` / `account.party.*`（与 account 同进程）

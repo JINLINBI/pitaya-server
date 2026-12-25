@@ -9,4 +9,5 @@ import (
 type Deps struct {
 	JWT      *auth.JWT
 	Settings env.Settings
+	Accounts AccountGate
 }

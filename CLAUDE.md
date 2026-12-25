@@ -54,14 +54,14 @@ internal/domain/inventory     背包示例领域（读 TbItem.max_stack，无 Pi
 internal/domain/shop          商店示例领域（读 TbShop + 起始货币，购买入背包）
 internal/domain/roominvite    实例房好友邀请领域（已接受好友；无 Pitaya 依赖）
 internal/domain/party         组队示例领域（一人一队；无 Pitaya 依赖）
-internal/services/account     account.register / account.login
+internal/services/account     account.register / account.login；集群内部 RPC CheckBind 供 bind 复查
 internal/services/mailbox     mailbox.send / list / markread / claim（send 可选 recipient 发给已接受好友，缺省自己；可附带背包道具）
 internal/services/friends     friends.request / accept / list / remove
 internal/services/inventory   inventory.grant（非 production）/ list / consume
 internal/services/shop        shop.list / shop.buy（扣货币并入账背包；无生产发币路由）
 internal/services/roominvite  roominvite.invite / list / accept（房主或当前成员邀请好友；受邀者凭邀请取 roomId）
 internal/services/party       party.create / invite / accept / get / leave / enter（队长绑实例房；队员仍 room.enter）
-internal/services/connector   connector.bind（JWT）；ALLOW_DEMO_LOGIN 时 connector.login
+internal/services/connector   connector.bind（JWT，并复查账户仍启用）；ALLOW_DEMO_LOGIN 时 connector.login
 internal/services/room        大厅聊天
 internal/health               /healthz 存活、/readyz 就绪；ADMIN_TOKEN 时 /metrics、cfg 读写、session dump 与 pprof
 internal/obs                  请求 JSON 日志与 bind/join/RPC error 计数
