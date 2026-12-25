@@ -81,3 +81,48 @@ func TestAcceptNotFound(t *testing.T) {
 		t.Fatalf("want not found, got %v", err)
 	}
 }
+
+func TestAcceptedRequiresAcceptedPair(t *testing.T) {
+	svc := testService(t)
+	ctx := context.Background()
+
+	ok, err := svc.Accepted(ctx, "1", "2")
+	if err != nil || ok {
+		t.Fatalf("stranger: ok=%v err=%v", ok, err)
+	}
+
+	if _, err := svc.Request(ctx, "1", "2"); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	ok, err = svc.Accepted(ctx, "1", "2")
+	if err != nil || ok {
+		t.Fatalf("pending: ok=%v err=%v", ok, err)
+	}
+	ok, err = svc.Accepted(ctx, "2", "1")
+	if err != nil || ok {
+		t.Fatalf("pending reverse: ok=%v err=%v", ok, err)
+	}
+
+	if err := svc.Accept(ctx, "2", "1"); err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	ok, err = svc.Accepted(ctx, "1", "2")
+	if err != nil || !ok {
+		t.Fatalf("accepted: ok=%v err=%v", ok, err)
+	}
+	ok, err = svc.Accepted(ctx, "2", "1")
+	if err != nil || !ok {
+		t.Fatalf("accepted reverse: ok=%v err=%v", ok, err)
+	}
+
+	ok, err = svc.Accepted(ctx, "1", "1")
+	if err != nil || ok {
+		t.Fatalf("self is not a friendship: ok=%v err=%v", ok, err)
+	}
+	if _, err := svc.Accepted(ctx, "", "2"); err != ErrEmptyPlayer {
+		t.Fatalf("empty player: %v", err)
+	}
+	if _, err := svc.Accepted(ctx, "1", ""); err != ErrEmptyFriend {
+		t.Fatalf("empty friend: %v", err)
+	}
+}

@@ -52,7 +52,7 @@ internal/domain/mailbox       邮箱示例领域（无 Pitaya 依赖）
 internal/domain/friends       好友示例领域（申请/接受，无 Pitaya 依赖）
 internal/domain/inventory     背包示例领域（读 TbItem.max_stack，无 Pitaya 依赖）
 internal/services/account     account.register / account.login
-internal/services/mailbox     mailbox.send / list / markread / claim（send 可附带背包道具）
+internal/services/mailbox     mailbox.send / list / markread / claim（send 可选 recipient 发给已接受好友，缺省自己；可附带背包道具）
 internal/services/friends     friends.request / accept / list / remove
 internal/services/inventory   inventory.grant（非 production）/ list / consume
 internal/services/connector   connector.bind（JWT）；ALLOW_DEMO_LOGIN 时 connector.login

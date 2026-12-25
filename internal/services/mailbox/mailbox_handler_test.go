@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	friendsdomain "github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	invdomain "github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
 	"github.com/JINLINBI/pitaya-server/internal/services/handlertest"
@@ -19,7 +20,7 @@ func TestMailboxHandlerSendListRequiresBind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, nil, nil)})
+	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, nil, nil, nil)})
 
 	unauth, err := h.Send(handlertest.Unbound(), &SendReq{Title: "hi", Body: "there"})
 	if err != nil || unauth.Code != 401 {
@@ -80,7 +81,7 @@ func handlerWithInv(t *testing.T) (*Handler, *invdomain.Service) {
 	ptr.Store(tables)
 	cfg := func() *gencfg.Tables { return ptr.Load() }
 	inv := invdomain.NewService(st.Inventory, cfg)
-	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, cfg, inv)})
+	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, cfg, inv, nil)})
 	return h, inv
 }
 
@@ -140,5 +141,113 @@ func TestMailboxHandlerAttachClaim(t *testing.T) {
 	other, err := h.Claim(handlertest.Bound("player-2"), &ClaimReq{ID: sent.ID})
 	if err != nil || other.Code != 404 {
 		t.Fatalf("other player claim: %+v err=%v", other, err)
+	}
+}
+
+func handlerWithFriendsInv(t *testing.T) (*Handler, *invdomain.Service, *friendsdomain.Service) {
+	t.Helper()
+	st, err := store.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	global := `[
+  {
+    "min_username_len": 3, "max_username_len": 32, "max_friends": 50,
+    "max_mailbox_title_len": 64, "max_mailbox_body_len": 1024, "max_mailbox_messages": 100,
+    "default_list_limit": 50, "max_lobby_members": 200, "max_chat_message_len": 256,
+    "max_instance_members": 8, "max_rooms_per_process": 64
+  }
+]`
+	if err := os.WriteFile(filepath.Join(dir, "tbglobalconfig.json"), []byte(global), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tbitem.json"), []byte(`[{"id": 2001, "name": "health_potion", "max_stack": 99}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tables, err := gencfg.NewTables(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ptr atomic.Pointer[gencfg.Tables]
+	ptr.Store(tables)
+	cfg := func() *gencfg.Tables { return ptr.Load() }
+	fr := friendsdomain.NewService(st.Friends, cfg)
+	inv := invdomain.NewService(st.Inventory, cfg)
+	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, cfg, inv, fr)})
+	return h, inv, fr
+}
+
+func TestMailboxHandlerSendToFriend(t *testing.T) {
+	h, inv, fr := handlerWithFriendsInv(t)
+	alice := handlertest.Bound("player-1")
+	bob := handlertest.Bound("player-2")
+	ctx := alice
+
+	selfDefault, err := h.Send(ctx, &SendReq{Title: "自测", Body: "缺省自己"})
+	if err != nil || selfDefault.Code != 200 {
+		t.Fatalf("self default: %+v err=%v", selfDefault, err)
+	}
+	selfExplicit, err := h.Send(ctx, &SendReq{Recipient: "player-1", Title: "自测", Body: "显式自己"})
+	if err != nil || selfExplicit.Code != 200 {
+		t.Fatalf("self explicit: %+v err=%v", selfExplicit, err)
+	}
+
+	if _, err := fr.Request(ctx, "player-1", "player-2"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := h.Send(ctx, &SendReq{Recipient: "player-2", Title: "申请中", Body: "x"})
+	if err != nil || pending.Code != 403 || pending.Msg != "not friends" {
+		t.Fatalf("pending: %+v err=%v", pending, err)
+	}
+
+	stranger, err := h.Send(ctx, &SendReq{Recipient: "player-9", Title: "陌生人", Body: "x"})
+	if err != nil || stranger.Code != 403 || stranger.Msg != "not friends" {
+		t.Fatalf("stranger: %+v err=%v", stranger, err)
+	}
+
+	if err := fr.Accept(ctx, "player-2", "player-1"); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := h.Send(ctx, &SendReq{Recipient: "player-2", Title: "你好", Body: "好友"})
+	if err != nil || plain.Code != 200 || plain.ID == 0 {
+		t.Fatalf("friend send: %+v err=%v", plain, err)
+	}
+	bobList, err := h.List(bob)
+	if err != nil || bobList.Code != 200 || len(bobList.Messages) != 1 || bobList.Messages[0].Title != "你好" {
+		t.Fatalf("bob list: %+v err=%v", bobList, err)
+	}
+
+	if _, err := inv.Grant(ctx, "player-1", 2001, 10); err != nil {
+		t.Fatal(err)
+	}
+	failAttach, err := h.Send(ctx, &SendReq{Recipient: "player-9", Title: "失败", Body: "x", ItemID: 2001, Quantity: 4})
+	if err != nil || failAttach.Code != 403 {
+		t.Fatalf("stranger attach: %+v err=%v", failAttach, err)
+	}
+	stacks, err := inv.List(ctx, "player-1")
+	if err != nil || len(stacks) != 1 || stacks[0].Quantity != 10 {
+		t.Fatalf("failed send must keep item: %+v err=%v", stacks, err)
+	}
+
+	sent, err := h.Send(ctx, &SendReq{Recipient: "player-2", Title: "补给", Body: "药水", ItemID: 2001, Quantity: 4})
+	if err != nil || sent.Code != 200 {
+		t.Fatalf("friend attach: %+v err=%v", sent, err)
+	}
+	stacks, err = inv.List(ctx, "player-1")
+	if err != nil || len(stacks) != 1 || stacks[0].Quantity != 6 {
+		t.Fatalf("sender after attach: %+v err=%v", stacks, err)
+	}
+	claimed, err := h.Claim(bob, &ClaimReq{ID: sent.ID})
+	if err != nil || claimed.Code != 200 || claimed.ItemID != 2001 || claimed.Quantity != 4 {
+		t.Fatalf("bob claim: %+v err=%v", claimed, err)
+	}
+	stacks, err = inv.List(ctx, "player-2")
+	if err != nil || len(stacks) != 1 || stacks[0].Quantity != 4 {
+		t.Fatalf("bob stacks: %+v err=%v", stacks, err)
+	}
+	aliceClaim, err := h.Claim(alice, &ClaimReq{ID: sent.ID})
+	if err != nil || aliceClaim.Code != 404 {
+		t.Fatalf("sender must not claim recipient mail: %+v err=%v", aliceClaim, err)
 	}
 }

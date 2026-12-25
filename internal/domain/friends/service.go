@@ -130,6 +130,26 @@ func (s *Service) Accept(ctx context.Context, playerID, fromPlayerID string) err
 	return s.repo.UpdateStatus(ctx, fromPlayerID, playerID, StatusAccepted)
 }
 
+// Accepted 判断双方是否已是接受好友（任一方向；pending 不算）。
+func (s *Service) Accepted(ctx context.Context, a, b string) (bool, error) {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	if a == "" {
+		return false, ErrEmptyPlayer
+	}
+	if b == "" {
+		return false, ErrEmptyFriend
+	}
+	if a == b {
+		return false, nil
+	}
+	row, err := s.repo.FindAcceptedPair(ctx, a, b)
+	if err != nil {
+		return false, err
+	}
+	return row != nil, nil
+}
+
 // List 列出与当前玩家相关的关系。
 func (s *Service) List(ctx context.Context, playerID string, limit int) ([]Friendship, error) {
 	playerID = strings.TrimSpace(playerID)
