@@ -160,7 +160,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 2. `connector.bind` `{"token":"..."}`（校验 JWT 后复查账户仍存在且启用；禁用、缺失或查库失败则拒绝绑定）
 3. 已绑定会话访问业务路由时再次复查账户；绑定后被禁用、账户缺失或查库 / 集群 RPC 失败则拒绝该路由
 4. `room.join` → `room.message` notify（须先 `room.join` 进大厅；未进大厅的已绑定会话不会广播。入组后取成员列表失败时，失败的 Join 会尽量退组，不得把新玩家留在大厅）
-5. 实例房：`room.create` / `room.lookup` / `room.enter` / `room.say` / `room.exit` / `room.kick`（`enter` 等按 `roomId` 查目录；`exit`/`kick` 可省略 `roomId`，改用会话当前实例房再查目录；可继续带 `serverId`，但必须与目录 owner 一致）
+5. 实例房：`room.create` / `room.lookup` / `room.enter` / `room.say` / `room.exit` / `room.kick`（`enter` 等按 `roomId` 查目录；`say` 须会话当前房绑定对准该 `roomId` 且仍在组内；`exit`/`kick` 可省略 `roomId`，改用会话当前实例房再查目录；可继续带 `serverId`，但必须与目录 owner 一致）
 6. 示例：`mailbox.send`（可选 `recipient` 发给已接受好友，缺省发给自己；可附带 `item_id`/`quantity`）/ `mailbox.list` / `mailbox.markread` / `mailbox.claim`
 7. 示例：`friends.request` / `friends.accept` / `friends.list` / `friends.remove`
 8. 示例：`inventory.grant`（非 production）/ `inventory.list` / `inventory.consume`
