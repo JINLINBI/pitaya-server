@@ -158,7 +158,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 
 1. `account.register` / `account.login` → JWT
 2. `connector.bind` `{"token":"..."}`
-3. `room.join` → `room.message` notify
+3. `room.join` → `room.message` notify（须先 `room.join` 进大厅；未进大厅的已绑定会话不会广播）
 4. 实例房：`room.create` / `room.lookup` / `room.enter` / `room.say` / `room.exit` / `room.kick`（`enter` 等可只带 `roomId`，也可继续带 `serverId`）
 5. 示例：`mailbox.send`（可选 `recipient` 发给已接受好友，缺省发给自己；可附带 `item_id`/`quantity`）/ `mailbox.list` / `mailbox.markread` / `mailbox.claim`
 6. 示例：`friends.request` / `friends.accept` / `friends.list` / `friends.remove`

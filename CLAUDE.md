@@ -118,7 +118,7 @@ CLI / 容器参数（对齐 BTA workload）：
 
 ### 客户端路由
 
-单体两段：`account.register` → `connector.bind` → `room.join` / `mailbox.*` / `friends.*` / `inventory.*` / `shop.*` / `roominvite.*` / `party.*`。
+单体两段：`account.register` → `connector.bind` → `room.join`（大厅 `room.message` 须已 join）/ `mailbox.*` / `friends.*` / `inventory.*` / `shop.*` / `roominvite.*` / `party.*`。
 
 集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`、`account.friends.*`、`account.inventory.*`、`account.shop.*`、`account.roominvite.*`、`account.party.*`；独立 `--type` 为 `<type>.<service>.*`；`connector.bind` 仍两段。
 
