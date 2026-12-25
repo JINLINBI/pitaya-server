@@ -1,7 +1,10 @@
 package room
 
 import (
+	"bytes"
 	"context"
+	"log"
+	"strings"
 	"testing"
 
 	"github.com/topfreegames/pitaya/v3/pkg/constants"
@@ -146,6 +149,87 @@ func TestRecoverCleansStaleLocatorKeys(t *testing.T) {
 	miss, err := r.Enter(guestCtx, &EnterReq{RoomID: "foreign"})
 	if err != nil || miss.Code != 404 {
 		t.Fatalf("foreign enter: %+v err=%v", miss, err)
+	}
+}
+
+func TestRecoverBadKeyDeleteErrorIsObserved(t *testing.T) {
+	app := newFakeApp("room-10")
+	loc := NewMemoryLocator()
+	r := New(app, "connector", nil)
+
+	loc.PutBinding(Binding{RoomID: "broken", ServerID: "", Owner: "alice"})
+	if err := loc.PutOwned(context.Background(), "foreign", "room-11", "dave"); err != nil {
+		t.Fatal(err)
+	}
+	if err := loc.PutOwned(context.Background(), "mine", "room-10", "alice"); err != nil {
+		t.Fatal(err)
+	}
+
+	failErr := errString("directory delete failed")
+	r.SetLocator(&failingDeleteLocator{Locator: loc, err: failErr})
+
+	var logs bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	if err := r.Recover(context.Background()); err != nil {
+		t.Fatalf("one bad-key delete failure must not abort Recover of other rooms: %v", err)
+	}
+	if !strings.Contains(logs.String(), failErr.Error()) {
+		t.Fatalf("recover must observe bad-key delete error, got %q", logs.String())
+	}
+
+	foundBroken := false
+	items, err := loc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range items {
+		if b.RoomID == "broken" {
+			foundBroken = true
+		}
+	}
+	if !foundBroken {
+		t.Fatal("failed bad-key delete must not treat the key as gone")
+	}
+	if r.owned.has("broken") {
+		t.Fatal("must not restore a bad directory key")
+	}
+	if !r.owned.has("mine") {
+		t.Fatal("own valid room should still be rebound")
+	}
+	if r.owned.has("foreign") {
+		t.Fatal("must not steal another server's room")
+	}
+	sid, found, err := loc.Lookup(context.Background(), "foreign")
+	if err != nil || !found || sid != "room-11" {
+		t.Fatalf("foreign key should stay sid=%q found=%v err=%v", sid, found, err)
+	}
+	sid, owner, found, err := loc.GetOwned(context.Background(), "mine")
+	if err != nil || !found || sid != "room-10" || owner != "alice" {
+		t.Fatalf("own room rebind catalog sid=%q owner=%q found=%v err=%v", sid, owner, found, err)
+	}
+
+	r.SetLocator(loc)
+	logs.Reset()
+	if err := r.Recover(context.Background()); err != nil {
+		t.Fatalf("later recover with working delete: %v", err)
+	}
+	if strings.Contains(logs.String(), failErr.Error()) {
+		t.Fatalf("successful recover should not log the previous delete failure, got %q", logs.String())
+	}
+	items, err = loc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range items {
+		if b.RoomID == "broken" {
+			t.Fatal("successful bad-key delete should remove the key from catalog")
+		}
+	}
+	if !r.owned.has("mine") {
+		t.Fatal("later recover should keep the restored valid room")
 	}
 }
 
