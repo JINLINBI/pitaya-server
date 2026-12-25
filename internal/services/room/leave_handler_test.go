@@ -273,3 +273,117 @@ func TestRecoveredBoundMemberCanSayWithoutUIDRoom(t *testing.T) {
 		t.Fatalf("bound group members must still say after owner recover, broadcasts=%d", app.broadcastCount("onMessage"))
 	}
 }
+
+func TestFailedCreateUnbindLeftoverOwnerCannotKick(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	app.membersErr = errString("group members failed")
+	app.removeMemberErr = errString("group remove failed")
+	r := New(app, "connector", nil)
+	r.SetLocator(&failingDeleteLocator{Locator: loc})
+
+	ownerCtx, ownerSess := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err == nil {
+		t.Fatalf("create should fail when GroupMembers fails after add: %+v", created)
+	}
+	if ownerSess.Get(SessionInstRoomID) != "" || ownerSess.Get(SessionInstServerID) != "" {
+		t.Fatalf("failed Create must not leave creator session bound room=%v server=%v", ownerSess.Get(SessionInstRoomID), ownerSess.Get(SessionInstServerID))
+	}
+	if rid := r.uidRoom["alice"]; rid != "" {
+		t.Fatalf("failed Create must not leave uidRoom bound, got %q", rid)
+	}
+
+	items, err := loc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("failed rollback delete should leave the directory key, got %d", len(items))
+	}
+	roomID := items[0].RoomID
+	if !r.owned.has(roomID) {
+		t.Fatal("failed directory delete during Create rollback must keep the room owned")
+	}
+	if r.owned.owner(roomID) != "alice" {
+		t.Fatalf("kept leftover room must still name the creator as owner, got %q", r.owned.owner(roomID))
+	}
+	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(roomID), "alice")
+	if err != nil || !in {
+		t.Fatalf("forced remove failure should leave leftover creator membership in=%v err=%v", in, err)
+	}
+
+	app.membersErr = nil
+	app.removeMemberErr = nil
+	bobCtx, bobSess := boundStub("bob")
+	ent, err := r.Enter(bobCtx, &EnterReq{RoomID: roomID})
+	if err != nil || ent.Code != 200 {
+		t.Fatalf("bob enter kept leftover room: %+v err=%v", ent, err)
+	}
+
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: roomID, UID: "bob"})
+	if err != nil || kicked == nil || kicked.Code == 200 {
+		t.Fatalf("unbound leftover owner must not kick after failed Create: %+v err=%v", kicked, err)
+	}
+	inBob, err := app.GroupContainsMember(context.Background(), InstanceGroup(roomID), "bob")
+	if err != nil || !inBob {
+		t.Fatalf("refused leftover kick must leave the target in the group in=%v err=%v", inBob, err)
+	}
+	if got := bobSess.Get(SessionInstRoomID); got != roomID {
+		t.Fatalf("refused leftover kick must keep the target bind, got %v", got)
+	}
+	r.Say(bobCtx, &SayReq{RoomID: roomID, Content: "still in after leftover kick refuse"})
+	if app.broadcastCount("onMessage") != 1 {
+		t.Fatalf("target must still say after refused leftover kick, broadcasts=%d", app.broadcastCount("onMessage"))
+	}
+
+	retry, err := r.Enter(ownerCtx, &EnterReq{RoomID: roomID})
+	if err != nil || retry.Code != 200 {
+		t.Fatalf("creator retry enter after leftover failed Create: %+v err=%v", retry, err)
+	}
+	if ownerSess.Get(SessionInstRoomID) != roomID {
+		t.Fatalf("successful enter must restore owner bind, got %v", ownerSess.Get(SessionInstRoomID))
+	}
+	okKick, err := r.Kick(ownerCtx, &KickReq{RoomID: roomID, UID: "bob"})
+	if err != nil || okKick.Code != 200 {
+		t.Fatalf("successfully entered bound owner must still kick: %+v err=%v", okKick, err)
+	}
+	inBob, err = app.GroupContainsMember(context.Background(), InstanceGroup(roomID), "bob")
+	if err != nil || inBob {
+		t.Fatalf("bound owner kick must remove the target in=%v err=%v", inBob, err)
+	}
+}
+
+func TestRecoveredBoundOwnerCanKickWithoutUIDRoom(t *testing.T) {
+	app := newFakeApp("room-10")
+	loc := NewMemoryLocator()
+	r1 := New(app, "connector", nil)
+	r1.SetLocator(loc)
+
+	ownerCtx, ownerSess := boundStub("alice")
+	created, err := r1.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+	bobCtx, _ := boundStub("bob")
+	if ent, err := r1.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
+		t.Fatalf("bob enter: %+v err=%v", ent, err)
+	}
+
+	r2 := New(app, "connector", nil)
+	r2.SetLocator(loc)
+	if err := r2.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rid := r2.uidRoom["alice"]; rid != "" {
+		t.Fatalf("recover must not rebuild uidRoom, got %q", rid)
+	}
+	if ownerSess.Get(SessionInstRoomID) != created.RoomID {
+		t.Fatalf("frontend session should still bind the room, got %v", ownerSess.Get(SessionInstRoomID))
+	}
+
+	kicked, err := r2.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	if err != nil || kicked.Code != 200 {
+		t.Fatalf("bound owner must still kick after recover: %+v err=%v", kicked, err)
+	}
+}
