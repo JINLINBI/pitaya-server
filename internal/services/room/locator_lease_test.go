@@ -475,6 +475,148 @@ func TestCreateRollbackFailedDeleteDoesNotDropOwnedRoom(t *testing.T) {
 	}
 }
 
+// writeThenFailPutOwnedLocator 先把目录键写入底层 locator，再返回错误。
+// 用来模拟 etcd Put 已生效但客户端看到超时/失败。
+type writeThenFailPutOwnedLocator struct {
+	Locator
+	err    error
+	roomID string
+}
+
+func (w *writeThenFailPutOwnedLocator) PutOwned(ctx context.Context, roomID, serverID, owner string) error {
+	if err := w.Locator.PutOwned(ctx, roomID, serverID, owner); err != nil {
+		return err
+	}
+	w.roomID = roomID
+	if w.err != nil {
+		return w.err
+	}
+	return errString("directory put failed after write")
+}
+
+func (w *writeThenFailPutOwnedLocator) RefreshOwner(ctx context.Context, serverID string) error {
+	if refresher, ok := w.Locator.(ownerRefresher); ok {
+		return refresher.RefreshOwner(ctx, serverID)
+	}
+	return nil
+}
+
+func TestCreatePutOwnedWriteThenFailDoesNotDropOwnedWithoutDeletingKey(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	putLoc := &writeThenFailPutOwnedLocator{Locator: loc}
+	r := New(app, "connector", nil)
+	r.SetLocator(putLoc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err == nil {
+		t.Fatalf("create should fail when PutOwned fails after write: %+v", created)
+	}
+	if putLoc.roomID == "" {
+		t.Fatal("PutOwned should have written the directory key before failing")
+	}
+
+	roomID := putLoc.roomID
+	sid, found, lookupErr := loc.Lookup(context.Background(), roomID)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
+	if found && !r.owned.has(roomID) {
+		t.Fatal("PutOwned write-then-fail must not leave lookup succeeding against a room the owner dropped")
+	}
+
+	guestCtx, _ := boundStub("bob")
+	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: roomID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.owned.has(roomID) {
+		if found || sid != "" {
+			t.Fatalf("dropped room must leave directory key gone sid=%q found=%v", sid, found)
+		}
+		if look.Code != 404 {
+			t.Fatalf("lookup after successful PutOwned cleanup: %+v", look)
+		}
+		return
+	}
+	if !found || sid != "room-10" {
+		t.Fatalf("kept room after failed delete must keep directory key sid=%q found=%v", sid, found)
+	}
+	if look.Code != 200 || look.ServerID != "room-10" {
+		t.Fatalf("lookup of kept room after PutOwned write-then-fail: %+v", look)
+	}
+}
+
+func TestCreatePutOwnedWriteThenFailDeletesDirectoryKey(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	putLoc := &writeThenFailPutOwnedLocator{Locator: loc}
+	r := New(app, "connector", nil)
+	r.SetLocator(putLoc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err == nil {
+		t.Fatalf("create should fail when PutOwned fails after write: %+v", created)
+	}
+	if putLoc.roomID == "" {
+		t.Fatal("PutOwned should have written the directory key before failing")
+	}
+
+	items, err := loc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("successful PutOwned cleanup must delete directory keys, got %+v", items)
+	}
+	if ids := r.owned.ids(); len(ids) != 0 {
+		t.Fatalf("successful PutOwned cleanup must drop owner registry, got %v", ids)
+	}
+
+	guestCtx, _ := boundStub("bob")
+	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: putLoc.roomID})
+	if err != nil || look.Code != 404 {
+		t.Fatalf("lookup after successful PutOwned cleanup: %+v err=%v", look, err)
+	}
+}
+
+func TestCreatePutOwnedWriteThenFailFailedDeleteKeepsOwnedRoom(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	putLoc := &writeThenFailPutOwnedLocator{Locator: &failingDeleteLocator{Locator: loc}}
+	r := New(app, "connector", nil)
+	r.SetLocator(putLoc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err == nil {
+		t.Fatalf("create should fail when PutOwned fails after write: %+v", created)
+	}
+	if putLoc.roomID == "" {
+		t.Fatal("PutOwned should have written the directory key before failing")
+	}
+
+	roomID := putLoc.roomID
+	sid, found, err := loc.Lookup(context.Background(), roomID)
+	if err != nil || !found || sid != "room-10" {
+		t.Fatalf("failed delete must keep directory key sid=%q found=%v err=%v", sid, found, err)
+	}
+	if found && !r.owned.has(roomID) {
+		t.Fatal("failed directory delete must not leave lookup succeeding against a room the owner dropped")
+	}
+	if !r.owned.has(roomID) {
+		t.Fatal("failed directory delete after PutOwned write-then-fail must keep the room owned")
+	}
+
+	guestCtx, _ := boundStub("bob")
+	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: roomID})
+	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
+		t.Fatalf("lookup after failed PutOwned cleanup: %+v err=%v", look, err)
+	}
+}
+
 func TestCreateRollbackDeletesDirectoryKey(t *testing.T) {
 	loc := NewMemoryLocator()
 	app := newFakeApp("room-10")
