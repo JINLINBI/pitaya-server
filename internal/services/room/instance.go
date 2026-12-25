@@ -128,7 +128,7 @@ func (r *Room) reclaimEmptyOwned(ctx context.Context) {
 	}
 }
 
-// rollbackCreatedRoom 在 Create 可能已写入目录后回滚（PutOwned 报错或入组失败）。
+// rollbackCreatedRoom 在 Create 可能已写入目录后回滚（PutOwned 报错、入组失败，或入组后取成员列表失败）。
 // 先删目录键；删除失败则保留 registry 与 Group，避免 lookup 打到本进程已丢掉的房。
 // 成功删除目录键（或键本就不存在）后才 GroupDelete 并丢掉 registry。
 func (r *Room) rollbackCreatedRoom(ctx context.Context, roomID, group string) {
@@ -139,6 +139,18 @@ func (r *Room) rollbackCreatedRoom(ctx context.Context, roomID, group string) {
 	}
 	_ = r.app.GroupDelete(ctx, group)
 	r.owned.remove(roomID)
+}
+
+// unbindCreatedCreator 清掉 Create 失败后仍绑在创建者上的会话与 uidRoom，并尽量退组。
+// 必须在 rollbackCreatedRoom 之前调用：失败响应不得让客户端收不到 roomId 却仍被 409 挡住。
+func (r *Room) unbindCreatedCreator(ctx context.Context, s session.Session, uid, roomID, group string) {
+	if r.uidRoom[uid] == roomID {
+		delete(r.uidRoom, uid)
+	}
+	_ = s.Set(SessionInstRoomID, "")
+	_ = s.Set(SessionInstServerID, "")
+	_ = s.PushToFront(ctx)
+	_ = r.app.GroupRemoveMember(ctx, group, uid)
 }
 
 // clearStaleUID 若 uidRoom 指向的房已明确不含该 uid，清掉陈旧映射（断线退组或被踢后）。
@@ -187,8 +199,8 @@ func (r *Room) lookupServerID(ctx context.Context, roomID string) (string, bool,
 
 // Create 在本进程创建实例房，创建者自动入房并成为房主。
 // 创建成功后写入 roomId → serverId 目录，供按 roomId 查找。
-// PutOwned 报错或入组失败时先删目录键；删除失败则本进程继续持有该房，不得先丢掉 registry。
-// 创建者随后断开只会退组成员，不会删空房（供他人 enter）。
+// PutOwned 报错、入组失败，或入组后 GroupMembers 失败时：先解开创建者绑定，再删目录键。
+// 删除失败则本进程继续持有该房，不得先丢掉 registry。创建者随后断开只会退组成员，不会删空房（供他人 enter）。
 func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -246,6 +258,8 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 
 	members, err := r.app.GroupMembers(ctx, group)
 	if err != nil {
+		r.unbindCreatedCreator(ctx, s, uid, roomID, group)
+		r.rollbackCreatedRoom(ctx, roomID, group)
 		return nil, err
 	}
 	_ = s.Push("onMembers", &AllMembers{Members: members})
