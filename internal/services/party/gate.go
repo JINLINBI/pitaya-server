@@ -28,6 +28,7 @@ func (g *localGate) Lookup(ctx context.Context, roomID string) (string, string, 
 }
 
 // clusterGate 集群 account：只查 etcd 目录，不连 room 内存。
+// 会话当前房绑定由 Enter 根据 connector 转发的会话快照检查；account 不迁会话、不另开权威。
 type clusterGate struct {
 	loc locator
 }
