@@ -50,9 +50,10 @@ func extractSticky(payload []byte) stickyPayload {
 }
 
 // SelectRoomServer 选择 room 副本：
-// 1. 有 serverId：粘到该副本（保持旧 sticky 路径）；
-// 2. 否则有 roomId 且配置了 lookup：按目录粘到 owner；
-// 3. 否则随机（大厅 create/join/message）。
+//  1. 有 roomId：必须查目录得到当前 owner；目录缺失或过期立刻失败，不得回退到 payload serverId。
+//     客户端 serverId 若与目录 owner 不一致则拒绝，不改写 payload。
+//  2. 无 roomId 但有 serverId：仍按该副本 sticky（无实例房可查目录）。
+//  3. 否则随机（大厅 create/join/message）。
 func SelectRoomServer(
 	ctx context.Context,
 	payload []byte,
@@ -60,14 +61,10 @@ func SelectRoomServer(
 	lookup LookupFunc,
 ) (*cluster.Server, error) {
 	p := extractSticky(payload)
-	if p.ServerID != "" {
-		sv, ok := servers[p.ServerID]
-		if !ok {
-			return nil, fmt.Errorf("room server %q not in service discovery", p.ServerID)
+	if p.RoomID != "" {
+		if lookup == nil {
+			return nil, fmt.Errorf("room %q not found", p.RoomID)
 		}
-		return sv, nil
-	}
-	if p.RoomID != "" && lookup != nil {
 		sid, found, err := lookup(ctx, p.RoomID)
 		if err != nil {
 			return nil, fmt.Errorf("room lookup %q: %w", p.RoomID, err)
@@ -75,9 +72,19 @@ func SelectRoomServer(
 		if !found || sid == "" {
 			return nil, fmt.Errorf("room %q not found", p.RoomID)
 		}
+		if p.ServerID != "" && p.ServerID != sid {
+			return nil, fmt.Errorf("room %q serverId %q does not match directory owner %q", p.RoomID, p.ServerID, sid)
+		}
 		sv, ok := servers[sid]
 		if !ok {
 			return nil, fmt.Errorf("room server %q not in service discovery", sid)
+		}
+		return sv, nil
+	}
+	if p.ServerID != "" {
+		sv, ok := servers[p.ServerID]
+		if !ok {
+			return nil, fmt.Errorf("room server %q not in service discovery", p.ServerID)
 		}
 		return sv, nil
 	}
@@ -88,7 +95,7 @@ func SelectRoomServer(
 }
 
 // AddStickyRoute 在 frontend 上为 room 类型注册粘性路由。
-// loc 可为 nil：此时仅 serverId sticky，无 roomId 查找（单测或不需要查找时）。
+// 有 roomId 时必须能查目录；loc 为 nil 时仅保留无 roomId 的 serverId sticky。
 // 应在 Build 之后、Start 之前调用。
 func AddStickyRoute(app pitaya.Pitaya, loc Locator) error {
 	if app == nil {

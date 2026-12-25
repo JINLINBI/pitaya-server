@@ -33,7 +33,7 @@ func (r *Room) maxRoomsPerProcess() int {
 // CreateReq 创建实例房（可空）。
 type CreateReq struct{}
 
-// CreateResponse 创建结果；serverId 仍返回，供客户端可选 sticky。
+// CreateResponse 创建结果；serverId 仍返回，客户端可一并带回，但路由以目录 owner 为准。
 type CreateResponse struct {
 	Code     int    `json:"code"`
 	Result   string `json:"result"`
@@ -41,7 +41,7 @@ type CreateResponse struct {
 	ServerID string `json:"serverId"`
 }
 
-// EnterReq 加入实例房。serverId 可选：有则 sticky；无则服务端按 roomId 查找 owner。
+// EnterReq 加入实例房。路由按 roomId 查目录；可选 serverId 须与目录 owner 一致。
 type EnterReq struct {
 	RoomID   string `json:"roomId"`
 	ServerID string `json:"serverId"`
@@ -245,7 +245,7 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 }
 
 // Lookup 按 roomId 返回 owner serverId。本进程持有该房，或目录能解析到 owner 时成功。
-// 客户端可只拿 roomId 进房；仍可用返回的 serverId 走旧 sticky 路径。
+// 客户端可只拿 roomId 进房；带回的 serverId 须与目录 owner 一致。
 func (r *Room) Lookup(ctx context.Context, req *LookupReq) (*LookupResponse, error) {
 	if _, err := sessionx.RequireSession(ctx); err != nil {
 		code, msg := sessionx.AuthReject(err)

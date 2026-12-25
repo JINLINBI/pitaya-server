@@ -68,7 +68,7 @@ modules:
 
 未知模块名或把 `account` / `connector` 写入开关也会启动失败。依赖不一致不会自动打开被关模块。关闭模块后，调用其路由应表现为未知路由。关闭模块**不会**删表，迁移仍会执行。详见 [docs/adding-a-service.md](./docs/adding-a-service.md)。
 
-多副本运营心智（何时 Memory/etcd Groups、sticky、扩 connector/room/account、双 room 限制与验收）：见 [docs/multi-replica.md](./docs/multi-replica.md)。集群实例房目录由 owner 续租，TTL **2 分钟**：同一 `serverId` 在窗口内重启仍恢复已知 `roomId`；超时未回来则目录键删除，按 `roomId` 查找立刻失败，不再指向已下线副本。
+多副本运营心智（何时 Memory/etcd Groups、sticky、扩 connector/room/account、双 room 限制与验收）：见 [docs/multi-replica.md](./docs/multi-replica.md)。集群实例房目录由 owner 续租，TTL **2 分钟**：同一 `serverId` 在窗口内重启仍恢复已知 `roomId`；超时未回来则目录键删除，按 `roomId` 查找立刻失败，带旧 `serverId` 也不能粘到已下线副本。
 
 ## 本地单体（开发）
 
@@ -160,7 +160,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 2. `connector.bind` `{"token":"..."}`（校验 JWT 后复查账户仍存在且启用；禁用、缺失或查库失败则拒绝绑定）
 3. 已绑定会话访问业务路由时再次复查账户；绑定后被禁用、账户缺失或查库 / 集群 RPC 失败则拒绝该路由
 4. `room.join` → `room.message` notify（须先 `room.join` 进大厅；未进大厅的已绑定会话不会广播）
-5. 实例房：`room.create` / `room.lookup` / `room.enter` / `room.say` / `room.exit` / `room.kick`（`enter` 等可只带 `roomId`，也可继续带 `serverId`）
+5. 实例房：`room.create` / `room.lookup` / `room.enter` / `room.say` / `room.exit` / `room.kick`（`enter` 等按 `roomId` 查目录；可继续带 `serverId`，但必须与目录 owner 一致）
 6. 示例：`mailbox.send`（可选 `recipient` 发给已接受好友，缺省发给自己；可附带 `item_id`/`quantity`）/ `mailbox.list` / `mailbox.markread` / `mailbox.claim`
 7. 示例：`friends.request` / `friends.accept` / `friends.list` / `friends.remove`
 8. 示例：`inventory.grant`（非 production）/ `inventory.list` / `inventory.consume`
@@ -175,7 +175,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 - `connector.bind`（仍在 frontend；JWT 合法后仍复查账户启用状态）
 - 已绑定会话的业务路由再次复查账户；禁用、缺失或 CheckBind / 查库失败则拒绝
 - `room.room.join` / `room.room.message`
-- 实例房：`room.room.create` / `lookup` / `enter` / `say` / `exit` / `kick`（`enter` 等可只带 `roomId`，也可继续带 `serverId` sticky）
+- 实例房：`room.room.create` / `lookup` / `enter` / `say` / `exit` / `kick`（`enter` 等按 `roomId` 查目录；可继续带 `serverId`，但必须与目录 owner 一致）
 - `account.mailbox.*` / `account.friends.*` / `account.inventory.*` / `account.shop.*` / `account.roominvite.*` / `account.party.*`（与 account 同进程）
 
 ## BTA 应用模板

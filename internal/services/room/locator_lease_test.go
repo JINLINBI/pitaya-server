@@ -186,6 +186,15 @@ func TestRetiredRoomRouteDoesNotHangOnDeadOwner(t *testing.T) {
 			done <- errString("retired room selected server " + got.ID)
 			return
 		}
+		got, routeErr = SelectRoomServer(ctx, []byte(`{"roomId":"rid-dead","serverId":"room-10"}`), servers, loc.Lookup)
+		if routeErr == nil {
+			done <- errString("retired room with sticky serverId routed to " + got.ID)
+			return
+		}
+		if got != nil {
+			done <- errString("retired room with sticky serverId selected server " + got.ID)
+			return
+		}
 		done <- routeErr
 	}()
 
@@ -196,6 +205,29 @@ func TestRetiredRoomRouteDoesNotHangOnDeadOwner(t *testing.T) {
 		}
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("retired room route hung on dead owner")
+	}
+}
+
+func TestExpiredDirectoryFailsEvenWithStickyServerID(t *testing.T) {
+	ttl := 2 * time.Minute
+	loc, clk := newTTLLocator(t, ttl)
+	ctx := context.Background()
+	if err := loc.PutOwned(ctx, "rid-sticky", "room-10", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	servers := map[string]*cluster.Server{
+		"room-10": {ID: "room-10"},
+		"room-11": {ID: "room-11"},
+	}
+
+	sv, err := SelectRoomServer(ctx, []byte(`{"roomId":"rid-sticky","serverId":"room-10"}`), servers, loc.Lookup)
+	if err != nil || sv == nil || sv.ID != "room-10" {
+		t.Fatalf("matching sticky before expiry: sv=%v err=%v", sv, err)
+	}
+
+	clk.Advance(ttl + time.Second)
+	if _, err := SelectRoomServer(ctx, []byte(`{"roomId":"rid-sticky","serverId":"room-10"}`), servers, loc.Lookup); err == nil {
+		t.Fatal("expired directory must fail even when sticky serverId still names the old owner")
 	}
 }
 
