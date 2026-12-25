@@ -605,6 +605,9 @@ func TestCatchUpAppliesLegacySnapshotWithoutShop(t *testing.T) {
 	if m.Get().TbShop == nil || m.Get().TbShop.Len() != 0 {
 		t.Fatalf("want empty shop catalog after legacy catch-up")
 	}
+	if _, err := os.Stat(filepath.Join(dir, "tbshop.json")); !os.IsNotExist(err) {
+		t.Fatalf("legacy catch-up should drop local tbshop.json: %v", err)
+	}
 }
 
 func TestCatchUpFailClosedOnBadSnapshot(t *testing.T) {
