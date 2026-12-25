@@ -66,7 +66,8 @@ func (h *Handler) List(ctx context.Context) (*ListResp, error) {
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &ListResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &ListResp{Code: code, Msg: msg}, nil
 	}
 	cat, err := h.svc.List(ctx, uid)
 	if err != nil {
@@ -94,7 +95,8 @@ func (h *Handler) Buy(ctx context.Context, req *BuyReq) (*BuyResp, error) {
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &BuyResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &BuyResp{Code: code, Msg: msg}, nil
 	}
 	if req == nil {
 		req = &BuyReq{}

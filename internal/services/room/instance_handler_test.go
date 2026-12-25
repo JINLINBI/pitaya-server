@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	"github.com/topfreegames/pitaya/v3/pkg/constants"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
@@ -151,6 +152,7 @@ func (s *stubSession) PushToFront(context.Context) error { return nil }
 func (s *stubSession) OnClose(func()) error              { return nil }
 
 func boundStub(uid string) (context.Context, *stubSession) {
+	sessionx.SetAccountGateIfNil(sessionx.AllowAllGate{})
 	s := &stubSession{uid: uid, data: map[string]interface{}{}}
 	return context.WithValue(context.Background(), constants.SessionCtxKey, s), s
 }

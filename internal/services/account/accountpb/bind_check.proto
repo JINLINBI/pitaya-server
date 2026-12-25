@@ -4,7 +4,7 @@ package accountpb;
 
 option go_package = "github.com/JINLINBI/pitaya-server/internal/services/account/accountpb";
 
-// BindCheckReq 是 connector.bind 向 account 复查账户状态的内部 RPC 请求。
+// BindCheckReq 是 connector / 业务路由向 account 复查账户状态的内部 RPC 请求。
 message BindCheckReq {
   string player_id = 1;
 }

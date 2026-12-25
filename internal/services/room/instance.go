@@ -174,7 +174,8 @@ func (r *Room) lookupServerID(ctx context.Context, roomID string) (string, bool,
 func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
-		return &CreateResponse{Code: 401, Result: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &CreateResponse{Code: code, Result: msg}, nil
 	}
 
 	r.instMu.Lock()
@@ -247,7 +248,8 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 // 客户端可只拿 roomId 进房；仍可用返回的 serverId 走旧 sticky 路径。
 func (r *Room) Lookup(ctx context.Context, req *LookupReq) (*LookupResponse, error) {
 	if _, err := sessionx.RequireSession(ctx); err != nil {
-		return &LookupResponse{Code: 401, Result: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &LookupResponse{Code: code, Result: msg}, nil
 	}
 	roomID := ""
 	if req != nil {
@@ -278,7 +280,8 @@ func (r *Room) Lookup(ctx context.Context, req *LookupReq) (*LookupResponse, err
 func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
-		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &JoinResponse{Code: code, Result: msg}, nil
 	}
 	roomID := strings.TrimSpace(req.RoomID)
 	if roomID == "" {
@@ -351,7 +354,8 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
-		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &JoinResponse{Code: code, Result: msg}, nil
 	}
 	if r.serverMismatch(req.ServerID) {
 		return &JoinResponse{Code: 404, Result: "serverId mismatch"}, nil
@@ -409,7 +413,8 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
-		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &JoinResponse{Code: code, Result: msg}, nil
 	}
 	if req == nil {
 		return &JoinResponse{Code: 400, Result: "roomId required"}, nil

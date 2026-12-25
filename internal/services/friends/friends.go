@@ -77,7 +77,8 @@ func (h *Handler) Request(ctx context.Context, req *RequestReq) (*RequestResp, e
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &RequestResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &RequestResp{Code: code, Msg: msg}, nil
 	}
 	m, err := h.friends.Request(ctx, uid, req.FriendID)
 	if err != nil {
@@ -93,7 +94,8 @@ func (h *Handler) Accept(ctx context.Context, req *AcceptReq) (*AcceptResp, erro
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &AcceptResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &AcceptResp{Code: code, Msg: msg}, nil
 	}
 	if err := h.friends.Accept(ctx, uid, req.FromPlayerID); err != nil {
 		return mapAcceptErr(err), nil
@@ -108,7 +110,8 @@ func (h *Handler) List(ctx context.Context) (*ListResp, error) {
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &ListResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &ListResp{Code: code, Msg: msg}, nil
 	}
 	rows, err := h.friends.List(ctx, uid, 50)
 	if err != nil {
@@ -130,7 +133,8 @@ func (h *Handler) Remove(ctx context.Context, req *RemoveReq) (*RemoveResp, erro
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &RemoveResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &RemoveResp{Code: code, Msg: msg}, nil
 	}
 	if err := h.friends.Remove(ctx, uid, req.FriendID); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {

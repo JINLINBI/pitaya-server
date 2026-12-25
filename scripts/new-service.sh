@@ -367,7 +367,8 @@ func (h *Handler) Ping(ctx context.Context) (*PingResp, error) {
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &PingResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &PingResp{Code: code, Msg: msg}, nil
 	}
 	if err := h.svc.Ping(ctx, uid); err != nil {
 		return &PingResp{Code: 400, Msg: err.Error()}, nil
@@ -545,7 +546,8 @@ func (h *Handler) Init() {
 func (h *Handler) Join(ctx context.Context) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
-		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &JoinResponse{Code: code, Result: msg}, nil
 	}
 	if h.app == nil {
 		return &JoinResponse{Code: 500, Result: "unavailable"}, nil
@@ -567,7 +569,8 @@ func (h *Handler) Join(ctx context.Context) (*JoinResponse, error) {
 func (h *Handler) Leave(ctx context.Context) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
-		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &JoinResponse{Code: code, Result: msg}, nil
 	}
 	if h.app != nil {
 		_ = h.app.GroupRemoveMember(ctx, GroupName, s.UID())

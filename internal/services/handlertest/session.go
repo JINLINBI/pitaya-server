@@ -5,12 +5,14 @@ package handlertest
 import (
 	"context"
 
+	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	"github.com/topfreegames/pitaya/v3/pkg/constants"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
 // Bound 返回带已 Bind UID 的请求上下文。
 func Bound(uid string) context.Context {
+	sessionx.SetAccountGateIfNil(sessionx.AllowAllGate{})
 	pool := session.NewSessionPool()
 	s := pool.NewSession(nil, false, uid)
 	return context.WithValue(context.Background(), constants.SessionCtxKey, s)

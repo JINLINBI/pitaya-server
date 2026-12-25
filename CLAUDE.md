@@ -54,7 +54,7 @@ internal/domain/inventory     背包示例领域（读 TbItem.max_stack，无 Pi
 internal/domain/shop          商店示例领域（读 TbShop + 起始货币，购买入背包）
 internal/domain/roominvite    实例房好友邀请领域（已接受好友；无 Pitaya 依赖）
 internal/domain/party         组队示例领域（一人一队；无 Pitaya 依赖）
-internal/services/account     account.register / account.login；集群内部 RPC CheckBind 供 bind 复查
+internal/services/account     account.register / account.login；集群内部 RPC CheckBind 供 bind 与业务路由复查
 internal/services/mailbox     mailbox.send / list / markread / claim（send 可选 recipient 发给已接受好友，缺省自己；可附带背包道具）
 internal/services/friends     friends.request / accept / list / remove
 internal/services/inventory   inventory.grant（非 production）/ list / consume
@@ -62,6 +62,7 @@ internal/services/shop        shop.list / shop.buy（扣货币并入账背包；
 internal/services/roominvite  roominvite.invite / list / accept（房主或当前成员邀请好友；受邀者凭邀请取 roomId）
 internal/services/party       party.create / invite / accept / get / leave / enter（队长绑实例房；队员仍 room.enter）
 internal/services/connector   connector.bind（JWT，并复查账户仍启用）；ALLOW_DEMO_LOGIN 时 connector.login
+internal/sessionx             业务路由须已 Bind，并复查账户仍启用（禁用 / 缺失 / 查库或 RPC 失败则拒绝）
 internal/services/room        大厅聊天
 internal/health               /healthz 存活、/readyz 就绪；ADMIN_TOKEN 时 /metrics、cfg 读写、session dump 与 pprof
 internal/obs                  请求 JSON 日志与 bind/join/RPC error 计数
@@ -118,7 +119,7 @@ CLI / 容器参数（对齐 BTA workload）：
 
 ### 客户端路由
 
-单体两段：`account.register` → `connector.bind` → `room.join`（大厅 `room.message` 须已 join）/ `mailbox.*` / `friends.*` / `inventory.*` / `shop.*` / `roominvite.*` / `party.*`。
+单体两段：`account.register` → `connector.bind` → `room.join`（大厅 `room.message` 须已 join）/ `mailbox.*` / `friends.*` / `inventory.*` / `shop.*` / `roominvite.*` / `party.*`。`connector.bind` 与之后的业务路由都会复查账户仍存在且启用；查库或集群 CheckBind RPC 失败则拒绝。
 
 集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`、`account.friends.*`、`account.inventory.*`、`account.shop.*`、`account.roominvite.*`、`account.party.*`；独立 `--type` 为 `<type>.<service>.*`；`connector.bind` 仍两段。
 

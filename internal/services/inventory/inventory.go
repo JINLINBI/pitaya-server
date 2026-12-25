@@ -74,7 +74,8 @@ func (h *Handler) Grant(ctx context.Context, req *GrantReq) (*GrantResp, error) 
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &GrantResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &GrantResp{Code: code, Msg: msg}, nil
 	}
 	st, err := h.svc.Grant(ctx, uid, req.ItemID, req.Quantity)
 	if err != nil {
@@ -90,7 +91,8 @@ func (h *Handler) List(ctx context.Context) (*ListResp, error) {
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &ListResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &ListResp{Code: code, Msg: msg}, nil
 	}
 	rows, err := h.svc.List(ctx, uid)
 	if err != nil {
@@ -110,7 +112,8 @@ func (h *Handler) Consume(ctx context.Context, req *ConsumeReq) (*ConsumeResp, e
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &ConsumeResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &ConsumeResp{Code: code, Msg: msg}, nil
 	}
 	st, err := h.svc.Consume(ctx, uid, req.ItemID, req.Quantity)
 	if err != nil {

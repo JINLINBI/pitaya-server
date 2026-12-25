@@ -12,7 +12,7 @@ import (
 // ErrNotBound 会话缺失或未 Bind UID。
 var ErrNotBound = errors.New("session not bound")
 
-// RequireUID 从请求 ctx 取出已绑定的玩家 UID；未登录返回 ErrNotBound。
+// RequireUID 从请求 ctx 取出已绑定的玩家 UID，并复查账户仍启用；未登录返回 ErrNotBound。
 func RequireUID(ctx context.Context) (string, error) {
 	s, err := RequireSession(ctx)
 	if err != nil {
@@ -21,11 +21,15 @@ func RequireUID(ctx context.Context) (string, error) {
 	return s.UID(), nil
 }
 
-// RequireSession 从请求 ctx 取出已绑定会话；未登录返回 ErrNotBound。
+// RequireSession 从请求 ctx 取出已绑定会话，并复查账户仍启用；未登录返回 ErrNotBound。
+// 账户禁用、缺失或查库 / 集群 RPC 失败时拒绝该路由（fail-closed）。
 func RequireSession(ctx context.Context) (session.Session, error) {
 	s := sessionFromCtx(ctx)
 	if s == nil || s.UID() == "" {
 		return nil, ErrNotBound
+	}
+	if err := recheckAccount(ctx, s.UID()); err != nil {
+		return nil, err
 	}
 	return s, nil
 }

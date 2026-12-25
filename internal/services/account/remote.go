@@ -22,7 +22,7 @@ func NewRemote(accounts *domain.Service) *Remote {
 	return &Remote{accounts: accounts}
 }
 
-// CheckBind 供 connector.bind 复查账户是否仍可绑定。
+// CheckBind 供 connector.bind 与业务路由复查账户是否仍启用。
 func (r *Remote) CheckBind(ctx context.Context, req *accountpb.BindCheckReq) (*accountpb.BindCheckResp, error) {
 	if r.accounts == nil {
 		return nil, pitaya.Error(errors.New("account service unavailable"), "CN-ACCOUNT", nil)

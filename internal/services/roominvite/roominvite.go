@@ -85,7 +85,8 @@ func (h *Handler) Invite(ctx context.Context, req *InviteReq) (*InviteResp, erro
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &InviteResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &InviteResp{Code: code, Msg: msg}, nil
 	}
 	if req == nil {
 		return &InviteResp{Code: 400, Msg: "roomId required"}, nil
@@ -133,7 +134,8 @@ func (h *Handler) List(ctx context.Context) (*ListResp, error) {
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &ListResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &ListResp{Code: code, Msg: msg}, nil
 	}
 	rows, err := h.invites.List(ctx, uid, 50)
 	if err != nil {
@@ -153,7 +155,8 @@ func (h *Handler) Accept(ctx context.Context, req *AcceptReq) (*AcceptResp, erro
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &AcceptResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &AcceptResp{Code: code, Msg: msg}, nil
 	}
 	roomID := ""
 	if req != nil {
