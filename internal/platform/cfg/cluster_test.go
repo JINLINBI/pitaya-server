@@ -134,6 +134,177 @@ func TestApplyRemoteFailClosed(t *testing.T) {
 	}
 }
 
+func writeLeftover(t *testing.T, dir, name, raw string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertFileExists(t *testing.T, dir, name string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		t.Fatalf("want %s on disk: %v", name, err)
+	}
+}
+
+func assertFileGone(t *testing.T, dir, name string) {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(dir, name))
+	if err == nil {
+		t.Fatalf("leftover %s still on disk", name)
+	}
+	if !os.IsNotExist(err) {
+		t.Fatalf("stat %s: %v", name, err)
+	}
+}
+
+func TestApplyRemotePrunesLeftoverJSON(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	writeLeftover(t, dir, "leftover.json", `[]`)
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Get().TbShop == nil || m.Get().TbShop.Len() == 0 {
+		t.Fatal("local disk should load shop catalog")
+	}
+
+	legacy := map[string][]byte{
+		"tbglobalconfig.json": []byte(tighterCfg),
+		"tbitem.json":         []byte(goodItems),
+	}
+	snap := snapshotFromFiles("peer", legacy)
+	if err := m.ApplyRemote(snap); err != nil {
+		t.Fatal(err)
+	}
+
+	if m.Get().TbGlobalConfig.MaxFriends != 7 {
+		t.Fatalf("memory max_friends=%d", m.Get().TbGlobalConfig.MaxFriends)
+	}
+	if m.Get().TbShop == nil || m.Get().TbShop.Len() != 0 {
+		t.Fatalf("memory shop should match snapshot, len=%d", m.Get().TbShop.Len())
+	}
+	if m.Hash() != snap.Hash {
+		t.Fatalf("memory hash=%s snap=%s", m.Hash(), snap.Hash)
+	}
+
+	assertFileGone(t, dir, "tbshop.json")
+	assertFileGone(t, dir, "leftover.json")
+	assertFileExists(t, dir, "tbglobalconfig.json")
+	assertFileExists(t, dir, "tbitem.json")
+	assertFileExists(t, dir, "notes.txt")
+
+	raw, err := os.ReadFile(filepath.Join(dir, "tbglobalconfig.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != tighterCfg {
+		t.Fatalf("disk global not updated: %s", raw)
+	}
+
+	disk, err := readSnapshotFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hashFiles(disk) != snap.Hash {
+		t.Fatalf("disk hash=%s snap=%s", hashFiles(disk), snap.Hash)
+	}
+
+	if err := m.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if m.Get().TbShop == nil || m.Get().TbShop.Len() != 0 {
+		t.Fatal("reload restored leftover shop catalog")
+	}
+	if m.Get().TbGlobalConfig.MaxFriends != 7 {
+		t.Fatalf("reload changed max_friends=%d", m.Get().TbGlobalConfig.MaxFriends)
+	}
+}
+
+func TestApplyRemoteFailClosedKeepsLeftoverFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	writeLeftover(t, dir, "leftover.json", `[]`)
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bad := Snapshot{
+		Origin: "peer",
+		Files: map[string]json.RawMessage{
+			"tbglobalconfig.json": json.RawMessage(`[{"min_username_len": 10, "max_username_len": 5}]`),
+			"tbitem.json":         json.RawMessage(goodItems),
+		},
+	}
+	files := map[string][]byte{
+		"tbglobalconfig.json": []byte(`[{"min_username_len": 10, "max_username_len": 5}]`),
+		"tbitem.json":         []byte(goodItems),
+	}
+	bad.Hash = hashFiles(files)
+	if err := m.ApplyRemote(bad); err == nil {
+		t.Fatal("expected remote validation error")
+	}
+	if m.Get().TbGlobalConfig.MaxFriends != 50 {
+		t.Fatalf("bad remote mutated live cfg: %+v", m.Get().TbGlobalConfig)
+	}
+	if m.Get().TbShop == nil || m.Get().TbShop.Get("health_potion") == nil {
+		t.Fatal("bad remote mutated shop catalog")
+	}
+	assertFileExists(t, dir, "leftover.json")
+	assertFileExists(t, dir, "tbshop.json")
+	assertFileExists(t, dir, "tbglobalconfig.json")
+	raw, err := os.ReadFile(filepath.Join(dir, "tbglobalconfig.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != goodCfg {
+		t.Fatalf("bad remote wrote disk: %s", raw)
+	}
+}
+
+func TestApplyRemotePrunesLeftoverWhenHashAlreadyMatches(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	legacy := map[string][]byte{
+		"tbglobalconfig.json": []byte(goodCfg),
+		"tbitem.json":         []byte(goodItems),
+	}
+	snap := snapshotFromFiles("peer", legacy)
+	if err := m.ApplyRemote(snap); err != nil {
+		t.Fatal(err)
+	}
+	assertFileGone(t, dir, "tbshop.json")
+
+	writeShop(t, dir, goodShop)
+	writeLeftover(t, dir, "leftover.json", `[]`)
+	if err := m.ApplyRemote(snap); err != nil {
+		t.Fatal(err)
+	}
+	assertFileGone(t, dir, "tbshop.json")
+	assertFileGone(t, dir, "leftover.json")
+	if m.Get().TbShop == nil || m.Get().TbShop.Len() != 0 {
+		t.Fatal("hash-match apply restored leftover shop")
+	}
+	if err := m.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if m.Get().TbShop == nil || m.Get().TbShop.Len() != 0 {
+		t.Fatal("reload after hash-match prune restored leftover shop")
+	}
+}
+
 func TestApplyRemoteRejectsMissingHash(t *testing.T) {
 	dir := t.TempDir()
 	writeGoodTables(t, dir)

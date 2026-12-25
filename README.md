@@ -101,7 +101,7 @@ curl -sS http://127.0.0.1:8008/admin/cfg \
   -H "X-Admin-Token: $ADMIN_TOKEN"
 ```
 
-可选 `CFG_WATCH=1` 监听目录自动 Reload。集群下任一节点本地 reload 成功后会写入 etcd 并经 NATS 广播同一份快照；后加入节点启动时拉取当前快照。详见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)。
+可选 `CFG_WATCH=1` 监听目录自动 Reload。集群下任一节点本地 reload 成功后会写入 etcd 并经 NATS 广播同一份快照；peer 校验通过后写回本机 JSON，并删除快照中不存在的本地表文件。后加入节点启动时拉取当前快照。详见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)。
 
 表代码：`gen/cfg`；策划源与生成脚本见 `configs/luban`、`scripts/gen_luban.sh`（需 .NET + Luban）。
 

@@ -130,3 +130,31 @@ func writeSnapshotFiles(dataDir string, files map[string][]byte) error {
 	}
 	return nil
 }
+
+// pruneSnapshotFiles 删除 dataDir 里不在已校验快照中的本地 *.json。
+// 非 JSON 文件与子目录不动。调用方须先通过快照校验。
+func pruneSnapshotFiles(dataDir string, keep map[string][]byte) error {
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return fmt.Errorf("read cfg dir: %w", err)
+	}
+	var first error
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if filepath.Ext(name) != ".json" {
+			continue
+		}
+		if _, ok := keep[name]; ok {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dataDir, name)); err != nil && !os.IsNotExist(err) {
+			if first == nil {
+				first = fmt.Errorf("remove leftover %s: %w", name, err)
+			}
+		}
+	}
+	return first
+}

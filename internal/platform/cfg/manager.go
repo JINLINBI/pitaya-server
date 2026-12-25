@@ -332,7 +332,8 @@ func (m *Manager) noteStoreRevLocked(ctx context.Context, store SnapshotStore) {
 	}
 }
 
-// ApplyRemote 应用集群 peer 发来的快照。校验失败保留旧表；不向外再广播、不写回存储。
+// ApplyRemote 应用集群 peer 发来的快照。校验失败保留旧表与本地文件；
+// 成功后本机 JSON 与快照一致（多余 *.json 删除）。不向外再广播、不写回存储。
 func (m *Manager) ApplyRemote(snap Snapshot) error {
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
@@ -352,11 +353,20 @@ func (m *Manager) applyRemote(snap Snapshot) error {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.hash == hash {
-		return nil
+	same := m.hash == hash
+	if !same {
+		if err := writeSnapshotFiles(m.dataDir, files); err != nil {
+			log.Printf("cfg remote disk write failed (applying memory snapshot anyway): %v", err)
+			// 快照文件未全部落盘时不删本地 JSON，避免磁盘比上一份还残缺。
+		} else if err := pruneSnapshotFiles(m.dataDir, files); err != nil {
+			log.Printf("cfg remote leftover prune failed: %v", err)
+		}
+	} else if err := pruneSnapshotFiles(m.dataDir, files); err != nil {
+		// 内存哈希已与快照一致时仍清多余 JSON，避免后续本地 Reload 把残留写回 etcd。
+		log.Printf("cfg remote leftover prune failed: %v", err)
 	}
-	if err := writeSnapshotFiles(m.dataDir, files); err != nil {
-		log.Printf("cfg remote disk write failed (applying memory snapshot anyway): %v", err)
+	if same {
+		return nil
 	}
 	m.val.Store(tables)
 	m.hash = hash
