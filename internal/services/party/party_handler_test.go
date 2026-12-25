@@ -79,6 +79,29 @@ func setupParty(t *testing.T) (*Handler, *fakeGate, *fakePush) {
 	return h, gate, push
 }
 
+func TestPartyHandlerRequiresBind(t *testing.T) {
+	h, _, _ := setupParty(t)
+	unbound := handlertest.Unbound()
+	if resp, err := h.Create(unbound); err != nil || resp.Code != 401 {
+		t.Fatalf("unbound create: %+v err=%v", resp, err)
+	}
+	if resp, err := h.Invite(unbound, &InviteReq{UID: "bob"}); err != nil || resp.Code != 401 {
+		t.Fatalf("unbound invite: %+v err=%v", resp, err)
+	}
+	if resp, err := h.Accept(unbound, &AcceptReq{PartyID: "p1"}); err != nil || resp.Code != 401 {
+		t.Fatalf("unbound accept: %+v err=%v", resp, err)
+	}
+	if resp, err := h.Get(unbound); err != nil || resp.Code != 401 {
+		t.Fatalf("unbound get: %+v err=%v", resp, err)
+	}
+	if resp, err := h.Leave(unbound); err != nil || resp.Code != 401 {
+		t.Fatalf("unbound leave: %+v err=%v", resp, err)
+	}
+	if resp, err := h.Enter(unbound, &EnterReq{RoomID: "room-1"}); err != nil || resp.Code != 401 {
+		t.Fatalf("unbound enter: %+v err=%v", resp, err)
+	}
+}
+
 func TestCreateInviteAcceptEnter(t *testing.T) {
 	h, gate, push := setupParty(t)
 	unauth, err := h.Create(handlertest.Unbound())

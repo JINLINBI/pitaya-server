@@ -2,9 +2,12 @@ package sessiondump
 
 import (
 	"context"
+	"encoding/json"
 	"net"
+	"strings"
 	"testing"
 
+	"github.com/JINLINBI/pitaya-server/internal/platform/auth"
 	"github.com/topfreegames/pitaya/v3/pkg/protos"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
@@ -105,4 +108,102 @@ func TestRedactSliceOfMaps(t *testing.T) {
 	if row["password"] != "[redacted]" || row["name"] != "n" {
 		t.Fatalf("slice row: %v", row)
 	}
+}
+
+func TestRedactRenamedJWTValue(t *testing.T) {
+	tok := mustJWT(t)
+	got := redactMap(map[string]interface{}{
+		"username": "alice",
+		"cred":     tok,
+		"note":     "player",
+	})
+	if got["username"] != "alice" || got["note"] != "player" {
+		t.Fatalf("plain fields: %v", got)
+	}
+	if got["cred"] != "[redacted]" {
+		t.Fatalf("renamed jwt leaked: %v", got)
+	}
+}
+
+func TestRedactNestedJSONStringAndInnocentKeys(t *testing.T) {
+	tok := mustJWT(t)
+	payload, err := json.Marshal(map[string]any{
+		"cred": tok,
+		"role": "player",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := redactMap(map[string]interface{}{
+		"username": "bob",
+		"blob":     string(payload),
+		"meta": map[string]interface{}{
+			"hdr": "Bearer " + tok,
+			"ok":  true,
+		},
+		"items": []interface{}{tok, "keep"},
+	})
+	if got["username"] != "bob" {
+		t.Fatalf("username: %v", got)
+	}
+	blob, _ := got["blob"].(map[string]any)
+	if blob["cred"] != "[redacted]" || blob["role"] != "player" {
+		t.Fatalf("nested json: %v", got["blob"])
+	}
+	meta, _ := got["meta"].(map[string]any)
+	if meta["hdr"] != "[redacted]" || meta["ok"] != true {
+		t.Fatalf("nested bearer: %v", meta)
+	}
+	items, _ := got["items"].([]any)
+	if len(items) != 2 || items[0] != "[redacted]" || items[1] != "keep" {
+		t.Fatalf("slice jwt: %v", items)
+	}
+}
+
+func TestFromPoolRedactsRenamedAndNestedSecrets(t *testing.T) {
+	pool := session.NewSessionPool()
+	s := pool.NewSession(stubEntity{}, true)
+	tok := mustJWT(t)
+	if err := s.Set("username", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("cred", tok); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("wrap", map[string]interface{}{"inner": tok}); err != nil {
+		t.Fatal(err)
+	}
+
+	dump := FromPool(pool)
+	if dump.Count != 1 || len(dump.Sessions) != 1 {
+		t.Fatalf("dump: %+v", dump)
+	}
+	got := dump.Sessions[0]
+	raw, err := json.Marshal(got.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	if strings.Contains(body, tok) {
+		t.Fatalf("jwt leaked in dump: %s", body)
+	}
+	if got.Data["username"] != "alice" {
+		t.Fatalf("username: %v", got.Data)
+	}
+	if got.Data["cred"] != "[redacted]" {
+		t.Fatalf("cred: %v", got.Data)
+	}
+	wrap, _ := got.Data["wrap"].(map[string]any)
+	if wrap["inner"] != "[redacted]" {
+		t.Fatalf("nested: %v", wrap)
+	}
+}
+
+func mustJWT(t *testing.T) string {
+	t.Helper()
+	tok, _, err := auth.NewJWT("test-secret-16ch", 0).Issue("player-1", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
 }

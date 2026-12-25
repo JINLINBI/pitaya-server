@@ -127,13 +127,14 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 1. `account.register` / `account.login` → JWT
 2. `connector.bind` `{"token":"..."}`
 3. `room.join` → `room.message` notify
-4. 示例：`mailbox.send`（可选 `recipient` 发给已接受好友，缺省发给自己；可附带 `item_id`/`quantity`）/ `mailbox.list` / `mailbox.markread` / `mailbox.claim`
-5. 示例：`friends.request` / `friends.accept` / `friends.list` / `friends.remove`
-6. 示例：`inventory.grant`（非 production）/ `inventory.list` / `inventory.consume`
-7. 示例：`shop.list` / `shop.buy`（扣 Luban 起始货币并入账背包；无生产发币路由）
-8. 示例：`roominvite.invite` / `roominvite.list` / `roominvite.accept`（房主或当前成员邀请已接受好友；受邀者凭邀请取 `roomId` 后仍走 `room.enter`）
-9. 示例：`party.create` / `party.invite` / `party.accept` / `party.get` / `party.leave` / `party.enter`（一人一队；队长把队伍绑到自己的实例房后，队员拿到同一 `roomId`/`serverId` 仍走 `room.enter`）
-10. Push：`onMessage` / `onNewUser` / `onMembers` / `onRoomInvite` / `onPartyInvite` / `onPartyRoom`
+4. 实例房：`room.create` / `room.lookup` / `room.enter` / `room.say` / `room.exit` / `room.kick`（`enter` 等可只带 `roomId`，也可继续带 `serverId`）
+5. 示例：`mailbox.send`（可选 `recipient` 发给已接受好友，缺省发给自己；可附带 `item_id`/`quantity`）/ `mailbox.list` / `mailbox.markread` / `mailbox.claim`
+6. 示例：`friends.request` / `friends.accept` / `friends.list` / `friends.remove`
+7. 示例：`inventory.grant`（非 production）/ `inventory.list` / `inventory.consume`
+8. 示例：`shop.list` / `shop.buy`（扣 Luban 起始货币并入账背包；无生产发币路由）
+9. 示例：`roominvite.invite` / `roominvite.list` / `roominvite.accept`（房主或当前成员邀请已接受好友；受邀者凭邀请取 `roomId` 后仍走 `room.enter`）
+10. 示例：`party.create` / `party.invite` / `party.accept` / `party.get` / `party.leave` / `party.enter`（一人一队；队长把队伍绑到自己的实例房后，队员拿到同一 `roomId`/`serverId` 仍走 `room.enter`）
+11. Push：`onMessage` / `onNewUser` / `onMembers` / `onKicked` / `onRoomInvite` / `onPartyInvite` / `onPartyRoom`
 
 集群（CLI 加 `--cluster`，映射为三元组 `serverType.service.method`）：
 

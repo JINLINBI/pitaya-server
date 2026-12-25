@@ -107,6 +107,20 @@ func befriendHandler(t *testing.T, fr *friendsdomain.Service, a, b string) {
 	}
 }
 
+func TestRoomInviteHandlerRequiresBind(t *testing.T) {
+	h, _, _, _ := setupInvite(t)
+	unbound := handlertest.Unbound()
+	if resp, err := h.Invite(unbound, &InviteReq{RoomID: "room-1", UID: "carol"}); err != nil || resp.Code != 401 {
+		t.Fatalf("unbound invite: %+v err=%v", resp, err)
+	}
+	if resp, err := h.List(unbound); err != nil || resp.Code != 401 {
+		t.Fatalf("unbound list: %+v err=%v", resp, err)
+	}
+	if resp, err := h.Accept(unbound, &AcceptReq{RoomID: "room-1"}); err != nil || resp.Code != 401 {
+		t.Fatalf("unbound accept: %+v err=%v", resp, err)
+	}
+}
+
 func TestInviteAcceptEnterPath(t *testing.T) {
 	h, fr, gate, push := setupInvite(t)
 	gate.put("room-1", "room-10", "alice", "alice", "bob")
