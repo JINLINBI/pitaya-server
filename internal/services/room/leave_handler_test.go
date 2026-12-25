@@ -387,3 +387,195 @@ func TestRecoveredBoundOwnerCanKickWithoutUIDRoom(t *testing.T) {
 		t.Fatalf("bound owner must still kick after recover: %+v err=%v", kicked, err)
 	}
 }
+
+func TestFailedEnterUnbindLeftoverMemberCannotExit(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+
+	ownerCtx, ownerSess := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 || created.RoomID == "" {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	app.membersErr = errString("group members failed")
+	app.membersFailIfPresent = "bob"
+	app.removeMemberErr = errString("group remove failed")
+	joinerCtx, joinerSess := boundStub("bob")
+	ent, err := r.Enter(joinerCtx, &EnterReq{RoomID: created.RoomID})
+	if err == nil {
+		t.Fatalf("enter should fail when GroupMembers fails after add: %+v", ent)
+	}
+	if joinerSess.Get(SessionInstRoomID) != "" || joinerSess.Get(SessionInstServerID) != "" {
+		t.Fatalf("failed Enter must not leave joiner session bound room=%v server=%v", joinerSess.Get(SessionInstRoomID), joinerSess.Get(SessionInstServerID))
+	}
+	if rid := r.uidRoom["bob"]; rid != "" {
+		t.Fatalf("failed Enter must not leave joiner uidRoom bound, got %q", rid)
+	}
+	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	if err != nil || !in {
+		t.Fatalf("forced remove failure should leave leftover membership in=%v err=%v", in, err)
+	}
+
+	app.membersErr = nil
+	app.membersFailIfPresent = ""
+	app.removeMemberErr = nil
+	left, err := r.Exit(joinerCtx, &ExitReq{RoomID: created.RoomID})
+	if err != nil || left == nil || left.Code == 200 {
+		t.Fatalf("unbound leftover joiner must not exit by roomId after failed Enter: %+v err=%v", left, err)
+	}
+	in, err = app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	if err != nil || !in {
+		t.Fatalf("refused leftover exit must leave leftover membership in=%v err=%v", in, err)
+	}
+	if !r.owned.has(created.RoomID) {
+		t.Fatal("refused leftover exit must not drop a room that still has members")
+	}
+	if ownerSess.Get(SessionInstRoomID) != created.RoomID {
+		t.Fatalf("existing owner must stay bound, got %v", ownerSess.Get(SessionInstRoomID))
+	}
+	r.Say(ownerCtx, &SayReq{RoomID: created.RoomID, Content: "owner still in after leftover exit refuse"})
+	if app.broadcastCount("onMessage") != 1 {
+		t.Fatalf("bound owner must still say after refused leftover exit, broadcasts=%d", app.broadcastCount("onMessage"))
+	}
+
+	retry, err := r.Enter(joinerCtx, &EnterReq{RoomID: created.RoomID})
+	if err != nil || retry.Code != 200 {
+		t.Fatalf("joiner retry after leftover failed Enter: %+v err=%v", retry, err)
+	}
+	okExit, err := r.Exit(joinerCtx, &ExitReq{RoomID: created.RoomID})
+	if err != nil || okExit.Code != 200 {
+		t.Fatalf("successfully entered bound joiner must still exit: %+v err=%v", okExit, err)
+	}
+	in, err = app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	if err != nil || in {
+		t.Fatalf("bound joiner exit must remove membership in=%v err=%v", in, err)
+	}
+}
+
+func TestFailedCreateUnbindLeftoverMemberCannotExit(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	app.membersErr = errString("group members failed")
+	app.removeMemberErr = errString("group remove failed")
+	r := New(app, "connector", nil)
+	r.SetLocator(&failingDeleteLocator{Locator: loc})
+
+	ownerCtx, ownerSess := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err == nil {
+		t.Fatalf("create should fail when GroupMembers fails after add: %+v", created)
+	}
+	if ownerSess.Get(SessionInstRoomID) != "" || ownerSess.Get(SessionInstServerID) != "" {
+		t.Fatalf("failed Create must not leave creator session bound room=%v server=%v", ownerSess.Get(SessionInstRoomID), ownerSess.Get(SessionInstServerID))
+	}
+	if rid := r.uidRoom["alice"]; rid != "" {
+		t.Fatalf("failed Create must not leave uidRoom bound, got %q", rid)
+	}
+
+	items, err := loc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("failed rollback delete should leave the directory key, got %d", len(items))
+	}
+	roomID := items[0].RoomID
+	if !r.owned.has(roomID) {
+		t.Fatal("failed directory delete during Create rollback must keep the room owned")
+	}
+	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(roomID), "alice")
+	if err != nil || !in {
+		t.Fatalf("forced remove failure should leave leftover creator membership in=%v err=%v", in, err)
+	}
+
+	app.membersErr = nil
+	app.removeMemberErr = nil
+	left, err := r.Exit(ownerCtx, &ExitReq{RoomID: roomID})
+	if err != nil || left == nil || left.Code == 200 {
+		t.Fatalf("unbound leftover creator must not exit by roomId after failed Create: %+v err=%v", left, err)
+	}
+	in, err = app.GroupContainsMember(context.Background(), InstanceGroup(roomID), "alice")
+	if err != nil || !in {
+		t.Fatalf("refused leftover exit must leave leftover membership in=%v err=%v", in, err)
+	}
+	if !r.owned.has(roomID) {
+		t.Fatal("refused leftover exit must not reclaim the kept empty room")
+	}
+	look, err := r.Lookup(guestLookupCtx(), &LookupReq{RoomID: roomID})
+	if err != nil || look.Code != 200 {
+		t.Fatalf("kept leftover room must still lookup after refused exit: %+v err=%v", look, err)
+	}
+
+	r.SetLocator(loc)
+	retry, err := r.Enter(ownerCtx, &EnterReq{RoomID: roomID})
+	if err != nil || retry.Code != 200 {
+		t.Fatalf("creator retry enter after leftover failed Create: %+v err=%v", retry, err)
+	}
+	if ownerSess.Get(SessionInstRoomID) != roomID {
+		t.Fatalf("successful enter must restore owner bind, got %v", ownerSess.Get(SessionInstRoomID))
+	}
+	okExit, err := r.Exit(ownerCtx, &ExitReq{RoomID: roomID})
+	if err != nil || okExit.Code != 200 {
+		t.Fatalf("successfully entered bound owner must still exit: %+v err=%v", okExit, err)
+	}
+	gone, err := r.Lookup(guestLookupCtx(), &LookupReq{RoomID: roomID})
+	if err != nil || gone.Code != 404 {
+		t.Fatalf("bound owner exit of empty room must reclaim: %+v err=%v", gone, err)
+	}
+}
+
+func TestRecoveredBoundMemberCanExitWithoutUIDRoom(t *testing.T) {
+	app := newFakeApp("room-10")
+	loc := NewMemoryLocator()
+	r1 := New(app, "connector", nil)
+	r1.SetLocator(loc)
+
+	ownerCtx, ownerSess := boundStub("alice")
+	created, err := r1.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+	bobCtx, bobSess := boundStub("bob")
+	if ent, err := r1.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
+		t.Fatalf("bob enter: %+v err=%v", ent, err)
+	}
+
+	r2 := New(app, "connector", nil)
+	r2.SetLocator(loc)
+	if err := r2.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rid := r2.uidRoom["alice"]; rid != "" {
+		t.Fatalf("recover must not rebuild uidRoom, got %q", rid)
+	}
+	if rid := r2.uidRoom["bob"]; rid != "" {
+		t.Fatalf("recover must not rebuild uidRoom, got %q", rid)
+	}
+	if ownerSess.Get(SessionInstRoomID) != created.RoomID || bobSess.Get(SessionInstRoomID) != created.RoomID {
+		t.Fatalf("frontend sessions should still bind the room owner=%v bob=%v", ownerSess.Get(SessionInstRoomID), bobSess.Get(SessionInstRoomID))
+	}
+
+	left, err := r2.Exit(bobCtx, &ExitReq{RoomID: created.RoomID})
+	if err != nil || left.Code != 200 {
+		t.Fatalf("bound member must still exit after recover without uidRoom: %+v err=%v", left, err)
+	}
+	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	if err != nil || in {
+		t.Fatalf("recovered bound exit must remove membership in=%v err=%v", in, err)
+	}
+	if bobSess.Get(SessionInstRoomID) != "" {
+		t.Fatalf("recovered bound exit must clear session bind, got %v", bobSess.Get(SessionInstRoomID))
+	}
+
+	omitted, err := r2.Exit(ownerCtx, &ExitReq{})
+	if err != nil || omitted.Code != 200 {
+		t.Fatalf("bound owner omitting roomId must still exit after recover: %+v err=%v", omitted, err)
+	}
+	gone, err := r2.Lookup(guestLookupCtx(), &LookupReq{RoomID: created.RoomID})
+	if err != nil || gone.Code != 404 {
+		t.Fatalf("last recovered bound exit must reclaim empty room: %+v err=%v", gone, err)
+	}
+}
