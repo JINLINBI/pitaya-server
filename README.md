@@ -64,9 +64,9 @@ modules:
 | `party` | `room` |
 | `mailbox` | 无启动依赖。可与关闭的 `inventory` / `friends` 同时开启 |
 
-`mailbox` 在 `inventory` 关闭时仍注册：无附件 send / list / markread 可用；附件 send 与 claim 失败（`inventory unavailable`）。`friends` 关闭时仍可发给自己；发给其他玩家拒绝（`friends unavailable`）。集群 `--type room` 在 `room` 关闭时启动失败。
+`mailbox` 在 `inventory` 关闭时仍注册：无附件 send / list / markread 可用；附件 send 与 claim 失败（`inventory unavailable`）。`friends` 关闭时仍可发给自己；发给其他玩家拒绝（`friends unavailable`）。集群 `--type room` 在 `room` 关闭时启动失败。独立 `--type` 在其应当服务的模块全部关闭时同样启动失败，避免空健康进程。`account` / `connector` / `monolith` 在样例模块全关时仍可启动，因为账户、绑会话与平台口始终开启。
 
-未知模块名或把 `account` / `connector` 写入开关也会启动失败。关闭模块后，调用其路由应表现为未知路由。关闭模块**不会**删表，迁移仍会执行。详见 [docs/adding-a-service.md](./docs/adding-a-service.md)。
+未知模块名或把 `account` / `connector` 写入开关也会启动失败。依赖不一致不会自动打开被关模块。关闭模块后，调用其路由应表现为未知路由。关闭模块**不会**删表，迁移仍会执行。详见 [docs/adding-a-service.md](./docs/adding-a-service.md)。
 
 多副本运营心智（何时 Memory/etcd Groups、sticky、扩 connector/room/account、双 room 限制与验收）：见 [docs/multi-replica.md](./docs/multi-replica.md)。集群实例房目录由 owner 续租，TTL **2 分钟**：同一 `serverId` 在窗口内重启仍恢复已知 `roomId`；超时未回来则目录键删除，按 `roomId` 查找立刻失败，不再指向已下线副本。
 

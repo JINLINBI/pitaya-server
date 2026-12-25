@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/JINLINBI/pitaya-server/internal/servertypes"
 )
 
 // Set 启动时解析后的模块开关。nil 视为全部开启（与缺省配置一致）。
@@ -83,17 +85,78 @@ func (s *Set) Validate() error {
 	return fmt.Errorf("%s", b.String())
 }
 
+// hostOf 该模块在集群中由哪个 --type 注册。
+func hostOf(spec Spec) string {
+	if h := normalize(spec.Host); h != "" {
+		return h
+	}
+	name := normalize(spec.Name)
+	if name == "room" {
+		return "room"
+	}
+	if servertypes.IsExtraBackend(name) {
+		return name
+	}
+	return "account"
+}
+
+// modulesServedBy 该进程角色应当注册的模块（含始终开启的平台能力）。
+func modulesServedBy(serverType string) []string {
+	t := normalize(serverType)
+	if t == "standalone" {
+		t = "monolith"
+	}
+	switch t {
+	case "connector":
+		return []string{"connector"}
+	case "account":
+		out := []string{"account"}
+		for _, spec := range Catalog() {
+			if hostOf(spec) == "account" {
+				out = append(out, normalize(spec.Name))
+			}
+		}
+		return out
+	case "monolith":
+		out := []string{"account", "connector"}
+		for _, spec := range Catalog() {
+			out = append(out, normalize(spec.Name))
+		}
+		return out
+	case "room":
+		return []string{"room"}
+	default:
+		var out []string
+		for _, spec := range Catalog() {
+			if hostOf(spec) == t {
+				out = append(out, normalize(spec.Name))
+			}
+		}
+		return out
+	}
+}
+
 // ValidateProcess 进程角色与模块开关是否匹配。
-// 集群 --type room 在 room 关闭时必须启动失败，避免进程看起来健康却没有任何房间路由。
+// 集群 --type room 在 room 关闭时必须启动失败。
+// 任一进程角色若没有任何该角色应当服务的已开启模块，也启动失败，避免空健康进程。
+// 不自动打开已关闭的模块。
 func ValidateProcess(serverType string, s *Set) error {
 	if s == nil {
 		s = AllOn()
 	}
 	t := normalize(serverType)
+	if t == "standalone" {
+		t = "monolith"
+	}
 	if t == "room" && !s.Enabled("room") {
 		return fmt.Errorf("invalid module config:\n  - --type room requires module room to be enabled")
 	}
-	return nil
+	for _, name := range modulesServedBy(t) {
+		if s.Enabled(name) {
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid module config:\n  - --type %s has no enabled module to serve", t)
 }
 
 // Summary 日志用摘要：开启与关闭的模块名。

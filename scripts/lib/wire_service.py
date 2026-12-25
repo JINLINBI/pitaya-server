@@ -594,10 +594,12 @@ def wire_server_group(root: Path, name: str, pkg: str, pascal: str, backend_type
     return path, before, text, any_changed
 
 
-def wire_modules(root: Path, name: str) -> tuple[Path, str, str, bool]:
+def wire_modules(root: Path, name: str, host: str) -> tuple[Path, str, str, bool]:
     path = root / "internal/modules/extra.go"
     before = read(path)
-    text, ch = append_line_to_blocks(before, "modules", f'{{Name: "{name}"}},', path)
+    text, ch = append_line_to_blocks(
+        before, "modules", f'{{Name: "{name}", Host: "{host}"}},', path
+    )
     return path, before, text, ch
 
 
@@ -656,7 +658,7 @@ def main() -> None:
             wire_server_group(root, name, pkg, pascal, backend_type),
             wire_client(root, name, backend_type),
             wire_servertypes(root, backend_type, need_db=False),
-            wire_modules(root, name),
+            wire_modules(root, name, backend_type),
         ]
     else:
         results = [
@@ -665,7 +667,7 @@ def main() -> None:
             wire_server(root, name, pkg, pascal, backend_type),
             wire_client(root, name, backend_type),
             wire_servertypes(root, backend_type, need_db=True),
-            wire_modules(root, name),
+            wire_modules(root, name, backend_type),
         ]
 
     any_changed = False

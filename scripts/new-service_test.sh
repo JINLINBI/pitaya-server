@@ -102,6 +102,7 @@ grep -q "NewService(st.${PASCAL}, cfg.Get)" internal/bootstrap/bootstrap.go
 grep -q "register${PASCAL}" cmd/server/main.go
 grep -q "p.ModuleOn(\"${PROBE}\")" internal/bootstrap/bootstrap.go
 grep -q "Name: \"${PROBE}\"" internal/modules/extra.go
+grep -q "Host: \"account\"" internal/modules/extra.go
 grep -q "\"${PROBE}\"" cmd/client/main.go
 echo "  resume ok"
 
@@ -136,6 +137,7 @@ grep -q "NeedDB: true" internal/servertypes/types.go
 grep -q "if svType == \"${TYPE_PROBE}\"" cmd/server/main.go
 grep -q "registerXzbackend(app, platform)" cmd/server/main.go
 grep -q "Name: \"${TYPE_PROBE}\"" internal/modules/extra.go
+grep -q "Host: \"${TYPE_PROBE}\"" internal/modules/extra.go
 grep -q "{\"${TYPE_PROBE}\", \"${TYPE_PROBE}\"}" cmd/client/main.go
 if grep -A20 "scaffold:account-services:begin" cmd/client/main.go | grep -q "\"${TYPE_PROBE}\""; then
   echo "错误: 独立 type 不应写入 accountColocated" >&2
@@ -164,6 +166,7 @@ grep -q "if svType == \"${GROUP_PROBE}\"" cmd/server/main.go
 grep -q "${GROUP_PROBE}.AddStickyRoute" cmd/server/main.go
 grep -q "${GROUP_PROBE}.AttachFrontendLeaveHook" cmd/server/main.go
 grep -q "Name: \"${GROUP_PROBE}\"" internal/modules/extra.go
+grep -q "Host: \"${GROUP_PROBE}\"" internal/modules/extra.go
 grep -q "platform.ModuleOn(\"${GROUP_PROBE}\")" cmd/server/main.go
 if grep -A20 "scaffold:account-services:begin" cmd/client/main.go | grep -q "\"${GROUP_PROBE}\""; then
   echo "错误: group 模板不应写入 accountColocated" >&2
