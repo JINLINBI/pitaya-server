@@ -23,6 +23,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/services/friends"
 	"github.com/JINLINBI/pitaya-server/internal/services/inventory"
 	"github.com/JINLINBI/pitaya-server/internal/services/mailbox"
+	"github.com/JINLINBI/pitaya-server/internal/services/party"
 	"github.com/JINLINBI/pitaya-server/internal/services/roominvite"
 	"github.com/JINLINBI/pitaya-server/internal/services/shop"
 	// scaffold:service-imports:end
@@ -167,6 +168,15 @@ func roomInviteDeps(p *bootstrap.Platform, rooms roominvite.RoomGate, push roomi
 	}
 }
 
+func partyDeps(p *bootstrap.Platform, rooms party.RoomGate, push party.Pusher) party.Deps {
+	return party.Deps{
+		Party:        p.Parties,
+		Rooms:        rooms,
+		Push:         push,
+		FrontendType: "connector",
+	}
+}
+
 // scaffold:deps:end
 
 func attachSessionDump(hs *health.Server, pool session.SessionPool) {
@@ -229,6 +239,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	// scaffold:monolith-extra-handlers:end
 	rm := registerRoom(app, "connector", platform, nil)
 	registerRoomInvite(app, platform, roominvite.NewLocalGate(rm), app)
+	registerParty(app, platform, party.NewLocalGate(rm), app)
 
 	hs.SetReady(true)
 	log.Printf("monolith listening tcp :%d server_id=%s groups=memory", port, sid)
@@ -308,6 +319,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 		}
 		defer roomLoc.Close()
 		registerRoomInvite(app, platform, roominvite.NewClusterGate(app, roomLoc), app)
+		registerParty(app, platform, party.NewClusterGate(roomLoc), app)
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	case "room":
@@ -381,6 +393,14 @@ func registerRoomInvite(app pitaya.Pitaya, platform *bootstrap.Platform, rooms r
 	h := roominvite.New(roomInviteDeps(platform, rooms, push))
 	app.Register(h,
 		component.WithName("roominvite"),
+		component.WithNameFunc(strings.ToLower),
+	)
+}
+
+func registerParty(app pitaya.Pitaya, platform *bootstrap.Platform, rooms party.RoomGate, push party.Pusher) {
+	h := party.New(partyDeps(platform, rooms, push))
+	app.Register(h,
+		component.WithName("party"),
 		component.WithNameFunc(strings.ToLower),
 	)
 }

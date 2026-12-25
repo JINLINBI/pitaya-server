@@ -8,6 +8,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	"github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	"github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
+	"github.com/JINLINBI/pitaya-server/internal/domain/party"
 	"github.com/JINLINBI/pitaya-server/internal/domain/roominvite"
 	"github.com/JINLINBI/pitaya-server/internal/domain/shop"
 	// scaffold:domain-imports:end
@@ -27,6 +28,7 @@ type Store struct {
 	Inventory   *inventory.Repository
 	Shop        *shop.Repository
 	RoomInvites *roominvite.Repository
+	Parties     *party.Repository
 	// scaffold:repo-fields:end
 }
 
@@ -44,6 +46,9 @@ func Models() []any {
 		&shop.StockSold{},
 		&shop.Purchase{},
 		&roominvite.Invite{},
+		&party.Party{},
+		&party.Member{},
+		&party.Invite{},
 		// scaffold:models:end
 	}
 }
@@ -79,6 +84,7 @@ func fromDB(gdb *gorm.DB, driver string) (*Store, error) {
 		Inventory:   inventory.NewRepository(gdb),
 		Shop:        shop.NewRepository(gdb),
 		RoomInvites: roominvite.NewRepository(gdb),
+		Parties:     party.NewRepository(gdb),
 		// scaffold:repos:end
 	}, nil
 }

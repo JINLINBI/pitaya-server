@@ -11,6 +11,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	"github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	"github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
+	"github.com/JINLINBI/pitaya-server/internal/domain/party"
 	"github.com/JINLINBI/pitaya-server/internal/domain/roominvite"
 	"github.com/JINLINBI/pitaya-server/internal/domain/shop"
 	// scaffold:domain-imports:end
@@ -36,6 +37,7 @@ type Platform struct {
 	Inventory   *inventory.Service
 	Shop        *shop.Service
 	RoomInvites *roominvite.Service
+	Parties     *party.Service
 	// scaffold:services:end
 	RegisterLimit *ratelimit.Limiter
 	LoginLimit    *ratelimit.Limiter
@@ -107,6 +109,7 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get, p.Inventory, p.Friends)
 		p.Shop = shop.NewService(st.Shop, cfg.Get, p.Inventory)
 		p.RoomInvites = roominvite.NewService(st.RoomInvites, p.Friends)
+		p.Parties = party.NewService(st.Parties, cfg.Get)
 		// scaffold:new-service:end
 	}
 	return p, nil
