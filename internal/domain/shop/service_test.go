@@ -220,6 +220,38 @@ func TestBuyOverflowRollsBack(t *testing.T) {
 	assertUnchanged(t, svc, inv, "p1", 100, 0, 2)
 }
 
+func TestListBuyOnLegacySnapshotWithoutShop(t *testing.T) {
+	tables, err := gencfg.NewTablesFromFiles(map[string][]byte{
+		"tbglobalconfig.json": []byte(`[
+  {
+    "min_username_len": 3, "max_username_len": 32, "max_friends": 50,
+    "max_mailbox_title_len": 64, "max_mailbox_body_len": 1024, "max_mailbox_messages": 100,
+    "default_list_limit": 50, "max_lobby_members": 200, "max_chat_message_len": 256,
+    "max_instance_members": 8, "max_rooms_per_process": 64
+  }
+]`),
+		"tbitem.json": []byte(`[{"id": 2001, "name": "health_potion", "max_stack": 99}]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ptr atomic.Pointer[gencfg.Tables]
+	ptr.Store(tables)
+	svc, _ := openSvc(t, ptr.Load)
+	ctx := context.Background()
+
+	cat, err := svc.List(ctx, "p1")
+	if err != nil {
+		t.Fatalf("list must not panic/fail: %v", err)
+	}
+	if cat.Balance != 0 || len(cat.Offers) != 0 {
+		t.Fatalf("empty catalog: %+v", cat)
+	}
+	if _, err := svc.Buy(ctx, "p1", "health_potion", 1); err != ErrUnknownSKU {
+		t.Fatalf("buy want unknown sku got %v", err)
+	}
+}
+
 func TestBuyUnknownSKU(t *testing.T) {
 	dir := writeCfgDir(t, `,
     "starting_currency": 100`, defaultItems(), `[

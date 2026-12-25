@@ -15,7 +15,7 @@ func NewTablesFromFiles(files map[string][]byte) (*Tables, error) {
 		if raw, ok := files[table]; ok {
 			return raw, nil
 		}
-		return nil, fmt.Errorf("missing %s.json", table)
+		return nil, fmt.Errorf("missing %s.json: %w", table, errMissingTable)
 	}
 	return newTablesFromLoader(loader)
 }

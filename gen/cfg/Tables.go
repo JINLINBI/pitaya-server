@@ -2,11 +2,15 @@ package cfg
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+// errMissingTable 某张 JSON 表在快照/目录中不存在（升级前集群快照可能缺新表）。
+var errMissingTable = errors.New("missing table")
 
 // Tables Luban 聚合根。
 type Tables struct {
@@ -90,9 +94,19 @@ func loadItems(loader func(string) ([]byte, error)) (*ItemTable, error) {
 	return t, nil
 }
 
+func emptyShopTable() *ShopTable {
+	return &ShopTable{
+		list:  make([]*ShopConfig, 0),
+		bySKU: make(map[string]*ShopConfig),
+	}
+}
+
 func loadShop(loader func(string) ([]byte, error)) (*ShopTable, error) {
 	raw, err := loader("tbshop")
 	if err != nil {
+		if errors.Is(err, errMissingTable) {
+			return emptyShopTable(), nil
+		}
 		return nil, fmt.Errorf("load tbshop: %w", err)
 	}
 	var rows []ShopConfig
@@ -141,6 +155,13 @@ func jsonLoader(dataDir string) func(string) ([]byte, error) {
 	return func(table string) ([]byte, error) {
 		name := table + ".json"
 		path := filepath.Join(dataDir, name)
-		return os.ReadFile(path)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil, fmt.Errorf("missing %s.json: %w", table, errMissingTable)
+			}
+			return nil, err
+		}
+		return raw, nil
 	}
 }

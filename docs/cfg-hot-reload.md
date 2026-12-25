@@ -37,7 +37,7 @@ Luban JSON 落在 `data/cfg`（`LUBAN_DATA_DIR`），运行时由 `internal/plat
 | `stock` | 全服库存上限；与持久化已售计数一起判定售罄 |
 | `buy_limit` | 每玩家限购；与持久化已购计数一起判定超额 |
 
-加载时各表 `Validate()`：**任一字段非法或整表为空则拒绝**；`Manager.Reload` 失败时**保留旧表**（fail-closed）。`summary` 含 `item_count`、`shop_count` 与实例房上限，便于核对目录行数。
+加载时各表 `Validate()`：**任一字段非法或整表为空则拒绝**；`Manager.Reload` 失败时**保留旧表**（fail-closed）。**缺省** `tbshop.json`（升级前集群快照只有 global + item）视为空商店目录，不 fail-closed；文件存在但空/非法仍拒绝。`summary` 含 `item_count`、`shop_count` 与实例房上限，便于核对目录行数。
 
 扩表：改 `data/cfg/*.json` + `gen/cfg`（有 Luban 时跑 `scripts/gen_luban.sh`），并补校验与域读取。
 
