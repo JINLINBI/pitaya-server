@@ -305,6 +305,64 @@ func TestKickRemovesMemberAndBlocksSay(t *testing.T) {
 	}
 }
 
+func TestKickRemoveFailDoesNotReportSuccess(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.SetLocator(NewMemoryLocator())
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 || created.RoomID == "" {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+	bobCtx, bobSess := boundStub("bob")
+	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
+		t.Fatalf("enter: %+v err=%v", ent, err)
+	}
+
+	r.Say(bobCtx, &SayReq{RoomID: created.RoomID, Content: "before failed kick"})
+	if app.broadcastCount("onMessage") != 1 {
+		t.Fatalf("say before kick broadcasts=%d", app.broadcastCount("onMessage"))
+	}
+
+	app.removeMemberErr = errString("group remove failed")
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	if err == nil && (kicked == nil || kicked.Code == 200) {
+		t.Fatalf("failed GroupRemoveMember must not report a successful kick: %+v err=%v", kicked, err)
+	}
+	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	if err != nil || !in {
+		t.Fatalf("failed kick should leave target in the instance group in=%v err=%v", in, err)
+	}
+	if rid := r.uidRoom["bob"]; rid != created.RoomID {
+		t.Fatalf("failed kick must keep target uidRoom, got %q", rid)
+	}
+	if got := bobSess.Get(SessionInstRoomID); got != created.RoomID {
+		t.Fatalf("failed kick must keep target session room id, got %v", got)
+	}
+	if app.broadcastCount("onKicked") != 0 {
+		t.Fatalf("failed kick must not broadcast onKicked, got %d", app.broadcastCount("onKicked"))
+	}
+	r.Say(bobCtx, &SayReq{RoomID: created.RoomID, Content: "still in after failed kick"})
+	if app.broadcastCount("onMessage") != 2 {
+		t.Fatalf("target still in the group after failed kick should still say, broadcasts=%d", app.broadcastCount("onMessage"))
+	}
+
+	app.removeMemberErr = nil
+	retry, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	if err != nil || retry.Code != 200 {
+		t.Fatalf("retry kick after groups recover: %+v err=%v", retry, err)
+	}
+	in, err = app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	if err != nil || in {
+		t.Fatalf("successful retry must remove target from the group in=%v err=%v", in, err)
+	}
+	r.Say(bobCtx, &SayReq{RoomID: created.RoomID, Content: "after successful kick"})
+	if app.broadcastCount("onMessage") != 2 {
+		t.Fatalf("kicked say should not broadcast, got %d", app.broadcastCount("onMessage"))
+	}
+}
+
 func guestLookupCtx() context.Context {
 	ctx, _ := boundStub("lookup-guest")
 	return ctx

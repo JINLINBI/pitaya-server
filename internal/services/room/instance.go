@@ -478,6 +478,7 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 }
 
 // Kick 房主将成员移出实例房。被踢者离开 Group，之后 say 不会再广播。
+// GroupRemoveMember 失败时不得报成功、不得清 uidRoom、不得推 onKicked，以便房主重试；目标会话仍绑在该房，断线仍可按会话 roomId 退组。
 // 空房回收与人数上限不变：踢人后若仍有成员则保留房间。
 func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
@@ -534,7 +535,9 @@ func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 		return &JoinResponse{Code: 404, Result: "member not in room"}, nil
 	}
 
-	_ = r.app.GroupRemoveMember(ctx, group, target)
+	if err := r.app.GroupRemoveMember(ctx, group, target); err != nil {
+		return nil, err
+	}
 	if r.uidRoom[target] == roomID {
 		delete(r.uidRoom, target)
 	}
