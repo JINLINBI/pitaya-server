@@ -122,6 +122,17 @@ func clearSessionLeavePending(s session.Session, roomID string) {
 	}
 }
 
+// clearStaleLeaveMarkerAfterBind 成功 Create/Enter 后清掉上一次失败回滚留下的断线补退标记。
+// 当前房已写入 SessionInstRoomID，同房标记清掉后断线仍按当前绑定退组。
+// 失败回滚仍由 unbindInstanceMember 留下 SessionInstLeaveRoomID，不得走这条路径。
+func clearStaleLeaveMarkerAfterBind(ctx context.Context, s session.Session) {
+	if s == nil || sessionInstLeaveRoomID(s) == "" {
+		return
+	}
+	_ = s.Set(SessionInstLeaveRoomID, "")
+	_ = s.PushToFront(ctx)
+}
+
 func (r *Room) serverMismatch(want string) bool {
 	want = strings.TrimSpace(want)
 	return want != "" && want != r.app.GetServerID()
@@ -231,9 +242,10 @@ func (r *Room) lookupServerID(ctx context.Context, roomID string) (string, bool,
 }
 
 // Create 在本进程创建实例房，创建者自动入房并成为房主。
-// 创建成功后写入 roomId → serverId 目录，供按 roomId 查找。
+// 创建成功后写入 roomId → serverId 目录，供按 roomId 查找，并清掉上一次失败回滚留下的断线补退标记。
 // PutOwned 报错、入组失败，或入组后 GroupMembers 失败时：先解开创建者绑定，再删目录键。
 // 删除失败则本进程继续持有该房，不得先丢掉 registry。创建者随后断开只会退组成员，不会删空房（供他人 enter）。
+// 失败回滚若退组也失败，仍留下 SessionInstLeaveRoomID 供断线补退。
 func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -295,6 +307,7 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 		r.rollbackCreatedRoom(ctx, roomID, group)
 		return nil, err
 	}
+	clearStaleLeaveMarkerAfterBind(ctx, s)
 	_ = s.Push("onMembers", &AllMembers{Members: members})
 	return &CreateResponse{
 		Code:     200,
@@ -337,8 +350,10 @@ func (r *Room) Lookup(ctx context.Context, req *LookupReq) (*LookupResponse, err
 }
 
 // Enter 加入已有实例房。带 serverId 且与本进程不符时 404；不带 serverId 时本进程须持有该 roomId。
+// 进房成功后清掉上一次失败回滚留下的断线补退标记；当前房绑定仍留给断线退组。
 // 新加入者已入组并绑定后若 GroupMembers 失败：解开该加入者绑定并尽量退组，失败响应不得留下未成功返回的进房绑定。
 // 只回滚该加入者；房间与既有成员保持。退组失败时也不丢掉 registry，lookup 仍须对准本进程持有的房间。
+// 失败回滚若退组也失败，仍留下 SessionInstLeaveRoomID 供断线补退。
 func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -408,6 +423,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 		}
 		return nil, err
 	}
+	clearStaleLeaveMarkerAfterBind(ctx, s)
 	_ = s.Push("onMembers", &AllMembers{Members: members})
 	_ = r.app.GroupBroadcast(ctx, r.frontendType, group, "onNewUser", &NewUser{
 		Content: fmt.Sprintf("New user: %s", uid),
