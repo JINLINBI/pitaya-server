@@ -18,6 +18,7 @@ func TestNewTablesFromFiles(t *testing.T) {
 			"max_rooms_per_process": 64
 		}]`),
 		"tbitem.json": []byte(`[{"id": 2001, "name": "health_potion", "max_stack": 3}]`),
+		"tbshop.json": []byte(`[{"sku":"health_potion","item_id":2001,"price":10,"stock":20,"buy_limit":5}]`),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +28,9 @@ func TestNewTablesFromFiles(t *testing.T) {
 	}
 	if tables.TbItem.Get(2001).MaxStack != 3 {
 		t.Fatalf("max_stack=%d", tables.TbItem.Get(2001).MaxStack)
+	}
+	if tables.TbShop.Get("health_potion").Price != 10 {
+		t.Fatalf("shop price=%d", tables.TbShop.Get("health_potion").Price)
 	}
 }
 

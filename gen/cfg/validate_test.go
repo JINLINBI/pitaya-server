@@ -36,6 +36,11 @@ func TestGlobalConfigValidate(t *testing.T) {
 	if err := bad4.Validate(); err == nil {
 		t.Fatal("expected max_rooms_per_process error")
 	}
+	bad5 := *ok
+	bad5.StartingCurrency = -1
+	if err := bad5.Validate(); err == nil {
+		t.Fatal("expected starting_currency error")
+	}
 }
 
 func TestItemConfigValidate(t *testing.T) {
@@ -65,6 +70,7 @@ func TestNewTablesLoadsItemCatalog(t *testing.T) {
     "max_instance_members": 8, "max_rooms_per_process": 64
   }]`)
 	write("tbitem.json", `[{"id": 9, "name": "gem", "max_stack": 20}]`)
+	write("tbshop.json", `[{"sku":"gem","item_id":9,"price":5,"stock":10,"buy_limit":2}]`)
 	tables, err := NewTables(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +79,39 @@ func TestNewTablesLoadsItemCatalog(t *testing.T) {
 	if it == nil || it.Name != "gem" || it.MaxStack != 20 {
 		t.Fatalf("item: %+v", it)
 	}
-	if tables.Summary()["item_count"] != 1 {
-		t.Fatalf("summary: %v", tables.Summary())
+	sk := tables.TbShop.Get("gem")
+	if sk == nil || sk.Price != 5 || sk.Stock != 10 || sk.BuyLimit != 2 {
+		t.Fatalf("shop: %+v", sk)
+	}
+	sum := tables.Summary()
+	if sum["item_count"] != 1 || sum["shop_count"] != 1 {
+		t.Fatalf("summary: %v", sum)
+	}
+}
+
+func TestShopConfigValidate(t *testing.T) {
+	ok := &ShopConfig{SKU: "potion", ItemID: 1, Price: 10, Stock: 5, BuyLimit: 2}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := *ok
+	bad.SKU = "  "
+	if err := bad.Validate(); err == nil {
+		t.Fatal("expected sku error")
+	}
+	bad2 := *ok
+	bad2.Price = 0
+	if err := bad2.Validate(); err == nil {
+		t.Fatal("expected price error")
+	}
+	bad3 := *ok
+	bad3.Stock = 0
+	if err := bad3.Validate(); err == nil {
+		t.Fatal("expected stock error")
+	}
+	bad4 := *ok
+	bad4.BuyLimit = 0
+	if err := bad4.Validate(); err == nil {
+		t.Fatal("expected buy_limit error")
 	}
 }

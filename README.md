@@ -2,7 +2,7 @@
 
 个人游戏服务器框架（[Pitaya](https://github.com/topfreegames/pitaya) + GORM + Luban 配置热更）。
 
-提供：**账户注册/登录（JWT）**、**connector 绑会话**、大厅聊天、**邮箱示例玩法**，以及单体 / 集群（connector × N + account + room）部署。
+提供：**账户注册/登录（JWT）**、**connector 绑会话**、大厅聊天、**邮箱 / 好友 / 背包 / 商店示例玩法**，以及单体 / 集群（connector × N + account + room）部署。
 
 约定见 [CLAUDE.md](./CLAUDE.md)。新增业务照抄 [docs/adding-a-service.md](./docs/adding-a-service.md)。
 
@@ -60,7 +60,7 @@ go run ./cmd/client --addr 127.0.0.1:3250 --user alice
 
 ## 配置热更（Luban JSON）
 
-数据目录默认 `data/cfg`（`LUBAN_DATA_DIR` 可改）。`TbGlobalConfig` 含账号长度与好友/邮箱/大厅限额；域通过 `cfg.Get` 读快照。修改 JSON 后：
+数据目录默认 `data/cfg`（`LUBAN_DATA_DIR` 可改）。`TbGlobalConfig` 含账号长度、好友/邮箱/大厅限额与商店起始货币；`TbShop` 为商店目录。域通过 `cfg.Get` 读快照。修改 JSON 后：
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8008/admin/cfg/reload \
@@ -129,7 +129,9 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 3. `room.join` → `room.message` notify
 4. 示例：`mailbox.send`（可选 `recipient` 发给已接受好友，缺省发给自己；可附带 `item_id`/`quantity`）/ `mailbox.list` / `mailbox.markread` / `mailbox.claim`
 5. 示例：`friends.request` / `friends.accept` / `friends.list` / `friends.remove`
-6. Push：`onMessage` / `onNewUser` / `onMembers`
+6. 示例：`inventory.grant`（非 production）/ `inventory.list` / `inventory.consume`
+7. 示例：`shop.list` / `shop.buy`（扣 Luban 起始货币并入账背包；无生产发币路由）
+8. Push：`onMessage` / `onNewUser` / `onMembers`
 
 集群（CLI 加 `--cluster`，映射为三元组 `serverType.service.method`）：
 
@@ -137,7 +139,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 - `connector.bind`（仍在 frontend）
 - `room.room.join` / `room.room.message`
 - 实例房：`room.room.create` / `lookup` / `enter` / `say` / `exit` / `kick`（`enter` 等可只带 `roomId`，也可继续带 `serverId` sticky）
-- `account.mailbox.*` / `account.friends.*`（与 account 同进程）
+- `account.mailbox.*` / `account.friends.*` / `account.inventory.*` / `account.shop.*`（与 account 同进程）
 
 ## BTA 应用模板
 

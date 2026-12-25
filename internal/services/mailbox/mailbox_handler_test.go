@@ -73,6 +73,9 @@ func handlerWithInv(t *testing.T) (*Handler, *invdomain.Service) {
 	if err := os.WriteFile(filepath.Join(dir, "tbitem.json"), []byte(`[{"id": 2001, "name": "health_potion", "max_stack": 99}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "tbshop.json"), []byte(`[{"sku":"health_potion","item_id":2001,"price":10,"stock":100,"buy_limit":5}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	tables, err := gencfg.NewTables(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -163,6 +166,9 @@ func handlerWithFriendsInv(t *testing.T) (*Handler, *invdomain.Service, *friends
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "tbitem.json"), []byte(`[{"id": 2001, "name": "health_potion", "max_stack": 99}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tbshop.json"), []byte(`[{"sku":"health_potion","item_id":2001,"price":10,"stock":100,"buy_limit":5}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	tables, err := gencfg.NewTables(dir)

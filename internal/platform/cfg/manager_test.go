@@ -22,6 +22,13 @@ func writeItems(t *testing.T, dir string, raw string) {
 	}
 }
 
+func writeShop(t *testing.T, dir string, raw string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "tbshop.json"), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const goodCfg = `[
   {
     "min_username_len": 3,
@@ -43,10 +50,15 @@ const goodItems = `[
   {"id": 2001, "name": "health_potion", "max_stack": 99}
 ]`
 
+const goodShop = `[
+  {"sku": "health_potion", "item_id": 2001, "price": 10, "stock": 100, "buy_limit": 5}
+]`
+
 func writeGoodTables(t *testing.T, dir string) {
 	t.Helper()
 	writeGlobal(t, dir, goodCfg)
 	writeItems(t, dir, goodItems)
+	writeShop(t, dir, goodShop)
 }
 
 func TestManagerReloadChangesBehavior(t *testing.T) {

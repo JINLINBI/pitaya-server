@@ -17,7 +17,7 @@ func TestOpenMemoryRepos(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenMemory: %v", err)
 	}
-	if s.DB == nil || s.Accounts == nil || s.Mailbox == nil || s.Friends == nil {
+	if s.DB == nil || s.Accounts == nil || s.Mailbox == nil || s.Friends == nil || s.Shop == nil {
 		t.Fatalf("nil fields: %+v", s)
 	}
 
@@ -135,6 +135,9 @@ CREATE TABLE IF NOT EXISTS inventory_stacks (
 	if !s.DB.Migrator().HasColumn("mailbox_messages", "attach_item_id") {
 		t.Fatal("002 should add attach_item_id on legacy sqlite")
 	}
+	if !s.DB.Migrator().HasTable("shop_wallets") {
+		t.Fatal("003 should add shop_wallets on legacy sqlite")
+	}
 }
 
 func TestV1SQLiteGainsAttachColumns(t *testing.T) {
@@ -181,6 +184,9 @@ func TestV1SQLiteGainsAttachColumns(t *testing.T) {
 	}
 	if !s.DB.Migrator().HasColumn("mailbox_messages", "attach_item_id") {
 		t.Fatal("002 should add attach columns")
+	}
+	if !s.DB.Migrator().HasTable("shop_wallets") {
+		t.Fatal("003 should add shop tables on v1 sqlite")
 	}
 	list, err := s.Mailbox.ListByPlayer(context.Background(), "1", 10)
 	if err != nil || len(list) != 1 || list[0].AttachItemID != 0 {

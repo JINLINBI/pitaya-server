@@ -1,0 +1,27 @@
+CREATE TABLE IF NOT EXISTS shop_wallets (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  player_id VARCHAR(64) NOT NULL,
+  balance INT NOT NULL DEFAULT 0,
+  updated_at DATETIME(3) NULL,
+  created_at DATETIME(3) NULL,
+  UNIQUE KEY idx_shop_wallets_player (player_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS shop_stock_sold (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  sku VARCHAR(64) NOT NULL,
+  sold INT NOT NULL DEFAULT 0,
+  updated_at DATETIME(3) NULL,
+  created_at DATETIME(3) NULL,
+  UNIQUE KEY idx_shop_stock_sold_sku (sku)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS shop_purchases (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  player_id VARCHAR(64) NOT NULL,
+  sku VARCHAR(64) NOT NULL,
+  quantity INT NOT NULL DEFAULT 0,
+  updated_at DATETIME(3) NULL,
+  created_at DATETIME(3) NULL,
+  UNIQUE KEY idx_shop_player_sku (player_id, sku)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

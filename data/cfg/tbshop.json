@@ -1,0 +1,16 @@
+[
+  {
+    "sku": "health_potion",
+    "item_id": 2001,
+    "price": 10,
+    "stock": 100,
+    "buy_limit": 5
+  },
+  {
+    "sku": "mana_potion",
+    "item_id": 2002,
+    "price": 15,
+    "stock": 50,
+    "buy_limit": 3
+  }
+]

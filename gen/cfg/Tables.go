@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Tables Luban 聚合根。
 type Tables struct {
 	TbGlobalConfig *GlobalConfig
 	TbItem         *ItemTable
+	TbShop         *ShopTable
 }
 
 // NewTables 从 data 目录加载 JSON 表（与 Luban data_json 布局一致）。
@@ -28,7 +30,14 @@ func newTablesFromLoader(loader func(string) ([]byte, error)) (*Tables, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Tables{TbGlobalConfig: g, TbItem: items}, nil
+	shop, err := loadShop(loader)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateShopItems(items, shop); err != nil {
+		return nil, err
+	}
+	return &Tables{TbGlobalConfig: g, TbItem: items, TbShop: shop}, nil
 }
 
 func loadGlobal(loader func(string) ([]byte, error)) (*GlobalConfig, error) {
@@ -79,6 +88,53 @@ func loadItems(loader func(string) ([]byte, error)) (*ItemTable, error) {
 		t.byID[row.ID] = &cp
 	}
 	return t, nil
+}
+
+func loadShop(loader func(string) ([]byte, error)) (*ShopTable, error) {
+	raw, err := loader("tbshop")
+	if err != nil {
+		return nil, fmt.Errorf("load tbshop: %w", err)
+	}
+	var rows []ShopConfig
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, fmt.Errorf("parse tbshop: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, fmt.Errorf("tbshop: empty")
+	}
+	t := &ShopTable{
+		list:  make([]*ShopConfig, 0, len(rows)),
+		bySKU: make(map[string]*ShopConfig, len(rows)),
+	}
+	for i := range rows {
+		row := rows[i]
+		row.SKU = strings.TrimSpace(row.SKU)
+		if err := row.Validate(); err != nil {
+			return nil, fmt.Errorf("tbshop[%d]: %w", i, err)
+		}
+		if _, dup := t.bySKU[row.SKU]; dup {
+			return nil, fmt.Errorf("tbshop: duplicate sku %s", row.SKU)
+		}
+		cp := row
+		t.list = append(t.list, &cp)
+		t.bySKU[row.SKU] = &cp
+	}
+	return t, nil
+}
+
+func validateShopItems(items *ItemTable, shop *ShopTable) error {
+	if shop == nil {
+		return nil
+	}
+	for i, row := range shop.List() {
+		if row == nil {
+			continue
+		}
+		if items == nil || items.Get(row.ItemID) == nil {
+			return fmt.Errorf("tbshop[%d] sku %s: unknown item_id %d", i, row.SKU, row.ItemID)
+		}
+	}
+	return nil
 }
 
 func jsonLoader(dataDir string) func(string) ([]byte, error) {

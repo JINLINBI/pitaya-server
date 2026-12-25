@@ -5,4 +5,4 @@
 
 当前仓库已 **检入** `gen/cfg` 与 `data/cfg` 示例，便于无 Luban 环境直接 `go build`。修改表后请重新生成并提交。
 
-运行时热更、校验与集群快照（NATS 广播 + etcd 持久化，后加入节点会拉取当前快照）：见 [docs/cfg-hot-reload.md](../../docs/cfg-hot-reload.md)。`TbGlobalConfig` 除用户名长度外还含好友/邮箱/大厅/实例房限额，改字段须同步 `Validate` 与域读取。
+运行时热更、校验与集群快照（NATS 广播 + etcd 持久化，后加入节点会拉取当前快照）：见 [docs/cfg-hot-reload.md](../../docs/cfg-hot-reload.md)。`TbGlobalConfig` 除用户名长度外还含好友/邮箱/大厅/实例房限额与商店起始货币；`TbShop` 为商店目录。改字段须同步 `Validate` 与域读取。
