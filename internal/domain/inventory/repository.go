@@ -21,6 +21,17 @@ func NewRepository(db *gorm.DB) *Repository {
 	return &Repository{db: db}
 }
 
+// WithDB 返回使用同一连接/事务的仓储副本（跨域附件扣发）。
+func (r *Repository) WithDB(db *gorm.DB) *Repository {
+	if r == nil {
+		return nil
+	}
+	if db == nil {
+		return r
+	}
+	return &Repository{db: db}
+}
+
 // FindStack 按玩家+道具查堆叠。
 func (r *Repository) FindStack(ctx context.Context, playerID string, itemID int32) (*Stack, error) {
 	return findStack(r.db.WithContext(ctx), playerID, itemID)

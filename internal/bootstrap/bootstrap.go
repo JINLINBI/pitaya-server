@@ -98,9 +98,9 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		p.DB = st.DB
 		p.Accounts = account.NewService(st.Accounts, p.JWT, cfg.Get)
 		// scaffold:new-service:begin
-		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get)
 		p.Friends = friends.NewService(st.Friends, cfg.Get)
 		p.Inventory = inventory.NewService(st.Inventory, cfg.Get)
+		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get, p.Inventory)
 		// scaffold:new-service:end
 	}
 	return p, nil

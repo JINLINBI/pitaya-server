@@ -24,7 +24,7 @@ Luban JSON 落在 `data/cfg`（`LUBAN_DATA_DIR`），运行时由 `internal/plat
 |------|------|
 | `id` | 道具 id（唯一） |
 | `name` | 展示名 |
-| `max_stack` | `inventory` 发放时堆叠上限 |
+| `max_stack` | `inventory` 发放时堆叠上限；邮件附件数量也受此约束 |
 
 加载时各表 `Validate()`：**任一字段非法或整表为空则拒绝**；`Manager.Reload` 失败时**保留旧表**（fail-closed）。`summary` 含 `item_count` 与实例房上限，便于核对目录行数。
 

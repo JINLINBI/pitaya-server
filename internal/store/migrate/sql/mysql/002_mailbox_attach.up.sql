@@ -1,0 +1,4 @@
+ALTER TABLE mailbox_messages
+  ADD COLUMN attach_item_id INT NOT NULL DEFAULT 0,
+  ADD COLUMN attach_qty INT NOT NULL DEFAULT 0,
+  ADD COLUMN attach_claimed TINYINT(1) NOT NULL DEFAULT 0;
