@@ -1,7 +1,10 @@
 package room
 
 import (
+	"bytes"
 	"context"
+	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -286,6 +289,74 @@ func (g *gatedPutLocator) RefreshOwner(ctx context.Context, serverID string) err
 		return refresher.RefreshOwner(ctx, serverID)
 	}
 	return nil
+}
+
+// failingKeepAlivePutLocator 让续租回写目录失败，键仍留在底层 locator。
+type failingKeepAlivePutLocator struct {
+	Locator
+	err error
+}
+
+func (f *failingKeepAlivePutLocator) PutOwned(context.Context, string, string, string) error {
+	if f.err != nil {
+		return f.err
+	}
+	return errString("directory keepalive put failed")
+}
+
+func (f *failingKeepAlivePutLocator) RefreshOwner(ctx context.Context, serverID string) error {
+	if refresher, ok := f.Locator.(ownerRefresher); ok {
+		return refresher.RefreshOwner(ctx, serverID)
+	}
+	return nil
+}
+
+func TestLocatorKeepAliveTickLogsAndReturnsPutOwnedError(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	failErr := errString("directory keepalive put failed")
+	r.SetLocator(&failingKeepAlivePutLocator{Locator: loc, err: failErr})
+
+	var logs bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(prev) })
+
+	keepErr := r.keepLocatorAliveTick()
+	if keepErr == nil {
+		t.Fatal("keepalive tick must not discard KeepLocatorAlive error")
+	}
+	if keepErr.Error() != failErr.Error() {
+		t.Fatalf("keepalive tick err=%v want %v", keepErr, failErr)
+	}
+	if !strings.Contains(logs.String(), failErr.Error()) {
+		t.Fatalf("keepalive tick must log the failure, got %q", logs.String())
+	}
+	if !r.owned.has(created.RoomID) {
+		t.Fatal("failed keepalive must keep the live room in owner registry")
+	}
+
+	r.SetLocator(loc)
+	logs.Reset()
+	if err := r.keepLocatorAliveTick(); err != nil {
+		t.Fatalf("later keepalive tick should refresh remaining registry rooms: %v", err)
+	}
+	if strings.Contains(logs.String(), failErr.Error()) {
+		t.Fatalf("successful keepalive tick should not log the previous failure, got %q", logs.String())
+	}
+	sid, found, err := loc.Lookup(context.Background(), created.RoomID)
+	if err != nil || !found || sid != "room-10" {
+		t.Fatalf("later keepalive must refresh live room key sid=%q found=%v err=%v", sid, found, err)
+	}
 }
 
 func TestReclaimRacingKeepAliveLeavesDirectoryKeyGone(t *testing.T) {

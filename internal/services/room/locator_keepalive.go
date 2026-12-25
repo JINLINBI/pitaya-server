@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 )
@@ -64,6 +65,20 @@ func (r *Room) locatorKeepAliveLoop() {
 	ticker := time.NewTicker(LocatorRefreshInterval)
 	defer ticker.Stop()
 	for range ticker.C {
-		_ = r.KeepLocatorAlive(context.Background())
+		// 单拍失败只记日志；循环继续，后续成功仍回写剩余 registry 房间。
+		_ = r.keepLocatorAliveTick()
 	}
+}
+
+// keepLocatorAliveTick 是续租循环每拍调用。KeepLocatorAlive 失败时记下错误并返回给调用方，不吞掉。
+// 已回收的 roomId 仍由 KeepLocatorAlive 只回写 registry 内房间，不会把已删目录键写回。
+func (r *Room) keepLocatorAliveTick() error {
+	if r == nil {
+		return nil
+	}
+	if err := r.KeepLocatorAlive(context.Background()); err != nil {
+		log.Printf("locator keepalive failed: %v", err)
+		return err
+	}
+	return nil
 }
