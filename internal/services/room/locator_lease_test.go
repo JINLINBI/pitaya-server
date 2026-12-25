@@ -229,6 +229,14 @@ func TestExpiredDirectoryFailsEvenWithStickyServerID(t *testing.T) {
 	if _, err := SelectRoomServer(ctx, []byte(`{"roomId":"rid-sticky","serverId":"room-10"}`), servers, loc.Lookup); err == nil {
 		t.Fatal("expired directory must fail even when sticky serverId still names the old owner")
 	}
+
+	sessCtx := sessionRoomCtx("rid-sticky")
+	if _, err := SelectRoomServerForRoute(sessCtx, "exit", []byte(`{"serverId":"room-10"}`), servers, loc.Lookup); err == nil {
+		t.Fatal("expired session room must fail even when sticky serverId still names the old owner")
+	}
+	if _, err := SelectRoomServerForRoute(sessCtx, "kick", []byte(`{"serverId":"room-10"}`), servers, loc.Lookup); err == nil {
+		t.Fatal("expired session room kick must fail even when sticky serverId still names the old owner")
+	}
 }
 
 func TestOwnerDowntimeKeepsDirectoryUntilExpiry(t *testing.T) {

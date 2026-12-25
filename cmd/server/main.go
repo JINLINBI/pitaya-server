@@ -296,7 +296,7 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	attachAccountGate(app, platform)
 
 	registerFrontend(app, platform)
-	// 实例房：有 roomId 则查 etcd 目录再粘到 owner；payload serverId 不得绕过目录；大厅仍随机。
+	// 实例房：有 roomId 或 exit/kick 会话实例房则查 etcd 目录再粘到 owner；payload serverId 不得绕过目录；大厅仍随机。
 	if platform.ModuleOn("room") {
 		roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
 		if err != nil {
