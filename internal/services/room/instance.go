@@ -487,8 +487,9 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 
 // Kick 房主将成员移出实例房。须会话当前房绑定对准该 roomId，且调用者仍是房主并在组内。
 // 失败的 Create/Enter 会解开绑定；退组失败且目录删除失败时，创建者可能仍是目录房主并留在 Group 里，不得仅凭房主 uid 或成员关系踢人。
-// 被踢者离开 Group，之后 say 不会再广播。
-// GroupRemoveMember 失败时不得报成功、不得清 uidRoom、不得推 onKicked，以便房主重试；目标会话仍绑在该房，断线仍可按会话 roomId 退组。
+// 被踢者离开 Group，之后 say 不会再广播。成功 kick 后须清掉目标 SessionInstRoomID：单体改本进程 frontend 会话；集群绑定在 connector，走内部 RPC。清绑定失败不得报成功。
+// GroupRemoveMember 失败时不得报成功、不得清 uidRoom、不得解开目标绑定、不得推 onKicked，以便房主重试；目标会话仍绑在该房，断线仍可按会话 roomId 退组。
+// 成功退组后若 GroupMembers 失败，仍向房主返回该错误（成员已离开）；此时目标绑定应已清掉。
 // 空房回收与人数上限不变：踢人后若仍有成员则保留房间。owner 进程重启后 uidRoom 不重建，仍绑在该房的房主可以继续 kick。
 func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
@@ -553,6 +554,9 @@ func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 	}
 	if r.uidRoom[target] == roomID {
 		delete(r.uidRoom, target)
+	}
+	if err := r.clearKickedTargetBind(ctx, target, roomID); err != nil {
+		return nil, err
 	}
 	_, _ = r.app.SendPushToUsers("onKicked", &KickedPush{RoomID: roomID, UID: target}, []string{target}, r.frontendType)
 	members, err := r.app.GroupMembers(ctx, group)
