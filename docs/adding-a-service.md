@@ -2,7 +2,7 @@
 
 本仓库分层约定：**domain 无 Pitaya 依赖** → **services 薄适配** → **bootstrap 装配 Deps** → **cmd/server 按 `--type` 注册**。
 
-邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）；背包（`inventory`）是读多行表 `TbItem.max_stack` 的配置消费样例。商店（`shop`）读 `TbShop` 目录购买，扣起始货币并入账背包（同一事务）。邮件附件是跨域样例：`mailbox.NewService` 注入背包，`send` 扣发与插信同一事务，`claim` 入账收件人背包。新服务优先用脚手架生成骨架并自动挂载，再填业务。
+邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）；背包（`inventory`）是读多行表 `TbItem.max_stack` 的配置消费样例。商店（`shop`）读 `TbShop` 目录购买，扣起始货币并入账背包（同一事务）。邮件附件是跨域样例：`mailbox.NewService` 注入背包，`send` 扣发与插信同一事务，`claim` 入账收件人背包。好友邀请进房（`roominvite`）挂在 `account`：校验已接受好友，房间是否存在与房主/成员由 Room/Groups/目录判断；受邀者 `accept` 后仍走原来的 `room.enter`。新服务优先用脚手架生成骨架并自动挂载，再填业务。
 
 ## 0. 脚手架（推荐）
 
@@ -186,7 +186,7 @@ DB 边界见 [db-load-layer.md](./db-load-layer.md)。启动走版本化迁移�
 
 `cmd/server` 标记块：`scaffold:service-imports` / `deps` / `account-handlers`（monolith 与 account 各一处）/ `monolith-extra-handlers` / `typed-handlers` / `register-funcs`。
 
-路由名 = 组件名 + 方法名小写，如 `mailbox.send` / `mailbox.claim` / `friends.request` / `shop.buy`；占位骨架为 `<name>.ping`。
+路由名 = 组件名 + 方法名小写，如 `mailbox.send` / `mailbox.claim` / `friends.request` / `shop.buy` / `roominvite.invite`；占位骨架为 `<name>.ping`。
 
 ## 5. 清单
 

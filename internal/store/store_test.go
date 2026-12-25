@@ -138,6 +138,9 @@ CREATE TABLE IF NOT EXISTS inventory_stacks (
 	if !s.DB.Migrator().HasTable("shop_wallets") {
 		t.Fatal("003 should add shop_wallets on legacy sqlite")
 	}
+	if !s.DB.Migrator().HasTable("room_invites") {
+		t.Fatal("004 should add room_invites on legacy sqlite")
+	}
 }
 
 func TestV1SQLiteGainsAttachColumns(t *testing.T) {
@@ -187,6 +190,9 @@ func TestV1SQLiteGainsAttachColumns(t *testing.T) {
 	}
 	if !s.DB.Migrator().HasTable("shop_wallets") {
 		t.Fatal("003 should add shop tables on v1 sqlite")
+	}
+	if !s.DB.Migrator().HasTable("room_invites") {
+		t.Fatal("004 should add room_invites on v1 sqlite")
 	}
 	list, err := s.Mailbox.ListByPlayer(context.Background(), "1", 10)
 	if err != nil || len(list) != 1 || list[0].AttachItemID != 0 {

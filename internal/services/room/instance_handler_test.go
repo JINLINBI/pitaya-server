@@ -287,3 +287,25 @@ func guestLookupCtx() context.Context {
 	ctx, _ := boundStub("lookup-guest")
 	return ctx
 }
+
+func TestLookupInstanceAndMembership(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+	sid, owner, found, err := r.LookupInstance(context.Background(), created.RoomID)
+	if err != nil || !found || sid != "room-10" || owner != "alice" {
+		t.Fatalf("lookup instance: sid=%s owner=%s found=%v err=%v", sid, owner, found, err)
+	}
+	in, err := r.IsInstanceMember(context.Background(), created.RoomID, "alice")
+	if err != nil || !in {
+		t.Fatalf("owner member: in=%v err=%v", in, err)
+	}
+	in, err = r.IsInstanceMember(context.Background(), created.RoomID, "bob")
+	if err != nil || in {
+		t.Fatalf("bob should not be member: in=%v err=%v", in, err)
+	}
+}
