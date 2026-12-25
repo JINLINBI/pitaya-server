@@ -23,6 +23,7 @@ make new-service NAME=inventory
 | `internal/bootstrap/bootstrap.go` | `Platform` 字段 + `NewService(..., cfg.Get)` |
 | `cmd/server/main.go` | `registerX` + monolith；默认再挂 `account` |
 | `cmd/client/main.go` | 默认集群 `accountColocated` 前缀（短路由 → `account.<name>.*`） |
+| `internal/modules/extra.go` | 登记可开关模块名；缺省开启 |
 
 常用标志：
 
@@ -117,6 +118,40 @@ go run ./cmd/server --type arena --node_id 30 --health_port 18087
 
 BTA / compose 本切片不加该 workload。
 
+## 模块开关
+
+样例与脚手架服务都走同一套启动开关（静态构建，无热插拔）。缺省全部开启。关闭后不注册该模块的路由、Push 与后台任务；调用其路由表现为未知路由。库表迁移仍执行，不删表。
+
+配置写在 `configs/pitaya.yaml` 的 `modules:` 段，或环境变量 `PITAYA_MODULE_<NAME>`（如 `PITAYA_MODULE_QUEST=0`）。未知名字、非法布尔值、或依赖不一致时启动失败。`account` 与 `connector` 不可关闭。
+
+内置依赖：
+
+- `shop` 需要 `inventory`
+- `roominvite` 需要 `room` 和 `friends`
+- `party` 需要 `room`
+- `mailbox` 无启动依赖。`inventory` 关闭时仍可无附件邮件；附件 send / claim 失败。`friends` 关闭时仍可发给自己，发给他人拒绝。集群 `--type room` 要求 `room` 开启
+
+`make new-service` 会：
+
+1. 把服务名写入 `internal/modules/extra.go`（缺省开启）
+2. 在 bootstrap 里用 `p.ModuleOn("<name>")` 包住 `NewService`
+3. 在 `register<Name>` 开头若模块关闭则直接返回（group 模板还会按开关挂 leave hook / sticky）
+
+若新服务依赖其他模块，在 `extra.go` 对应项补 `Requires: []string{"friends"}` 等。调用方开启而依赖关闭时启动失败，**不要**在代码里自动打开依赖。手工加服务时按同样三处改；漏登记名字时，YAML/环境变量写该名字会因未知模块启动失败。
+
+运维关闭商店 / 邮件 / 房间样例：
+
+```yaml
+modules:
+  shop: false
+  mailbox: false
+  room: false
+  roominvite: false
+  party: false
+```
+
+可以关掉 `shop` / `inventory` / `friends` 仍保留 `mailbox`。关 `inventory` 时必须同时关 `shop`。关 `friends` 时必须同时关 `roominvite`。关 `room` 时必须同时关 `roominvite` 与 `party`；集群 `--type room` 不能在 `room` 关闭时启动。关 `shop` 不必关 `inventory`。
+
 ## 1. Domain（`internal/domain/<name>/`）
 
 ```text
@@ -195,6 +230,7 @@ DB 边界见 [db-load-layer.md](./db-load-layer.md)。启动走版本化迁移�
 - [ ] handler 集成测（`internal/services/<name>/*_handler_test.go`，用 `handlertest`）
 - [ ] 新表已写入三套 driver 的版本化迁移（勿只靠 AutoMigrate；`--kind group` 无表）
 - [ ] handler 使用 `sessionx.RequireUID` / `RequireSession`
+- [ ] 模块已登记到 `internal/modules/extra.go`；有依赖则写 `Requires`（脚手架默认已登记、无依赖）
 - [ ] 限额读 `cfg` / `TbGlobalConfig`（需要时）
 - [ ] `go test ./...`
 - [ ] 单体：`AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250`

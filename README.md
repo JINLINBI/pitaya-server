@@ -2,7 +2,7 @@
 
 个人游戏服务器框架（[Pitaya](https://github.com/topfreegames/pitaya) + GORM + Luban 配置热更）。
 
-提供：**账户注册/登录（JWT）**、**connector 绑会话**、大厅聊天、**邮箱 / 好友 / 背包 / 商店 / 好友邀请进房 / 组队示例玩法**，以及单体 / 集群（connector × N + account + room）部署。
+提供：**账户注册/登录（JWT）**、**connector 绑会话**、大厅聊天、**邮箱 / 好友 / 背包 / 商店 / 好友邀请进房 / 组队示例玩法**，以及单体 / 集群（connector × N + account + room）部署。样例玩法可用运行时配置关闭，缺省全部开启。
 
 约定见 [CLAUDE.md](./CLAUDE.md)。新增业务照抄 [docs/adding-a-service.md](./docs/adding-a-service.md)。
 
@@ -36,6 +36,37 @@ make verify
 | `make clean` | down -v + 清理 bin |
 
 可选：复制 `.env.example` 为 `.env`，统一改 `AUTH_JWT_SECRET`（所有服务必须一致）。
+
+## 模块开关
+
+商店、邮箱、好友、背包、房间等样例可按配置关闭。代码仍在静态二进制里，启动时决定是否注册路由；没有热插拔或 `.so` 插件。
+
+缺省（配置段或环境变量都不写）保持当前行为：全部样例开启。`account`、`connector.bind`、JWT、配置热更、`/healthz` `/readyz` 与 admin 始终开启。
+
+在 [`configs/pitaya.yaml`](./configs/pitaya.yaml) 写：
+
+```yaml
+modules:
+  shop: false
+  mailbox: false
+```
+
+也可用环境变量覆盖 YAML，例如 `PITAYA_MODULE_SHOP=0`。当前镜像未打包该 YAML 时，用 `PITAYA_MODULE_*` 即可。集群各进程必须使用同一套开关。
+
+可关闭模块：`mailbox`、`friends`、`inventory`、`shop`、`roominvite`、`party`、`room`（大厅聊天 + 实例房）。`make new-service` 生成的服务会登记进同一套开关，缺省开启。
+
+依赖（调用方开启而依赖关闭则**启动失败**，不会悄悄打开依赖）：
+
+| 模块 | 需要 |
+|------|------|
+| `shop` | `inventory` |
+| `roominvite` | `room` 与 `friends` |
+| `party` | `room` |
+| `mailbox` | 无启动依赖。可与关闭的 `inventory` / `friends` 同时开启 |
+
+`mailbox` 在 `inventory` 关闭时仍注册：无附件 send / list / markread 可用；附件 send 与 claim 失败（`inventory unavailable`）。`friends` 关闭时仍可发给自己；发给其他玩家拒绝（`friends unavailable`）。集群 `--type room` 在 `room` 关闭时启动失败。
+
+未知模块名或把 `account` / `connector` 写入开关也会启动失败。关闭模块后，调用其路由应表现为未知路由。关闭模块**不会**删表，迁移仍会执行。详见 [docs/adding-a-service.md](./docs/adding-a-service.md)。
 
 多副本运营心智（何时 Memory/etcd Groups、sticky、扩 connector/room/account、双 room 限制与验收）：见 [docs/multi-replica.md](./docs/multi-replica.md)。
 
@@ -116,6 +147,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 | `CFG_WATCH` | `1` 时监听配置目录 JSON 变更并自动 Reload |
 | `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload`、`GET /admin/cfg`、`GET /admin/sessions`、`GET /metrics` 与 `/debug/pprof/`；生产缺省不设更安全 |
 | `PITAYA_CONFIG` | Pitaya YAML 路径；文件内默认值可被 `PITAYA_ETCD_ENDPOINTS` / `PITAYA_NATS_URL` 与启动参数覆盖 |
+| `PITAYA_MODULE_<NAME>` | 覆盖 YAML 模块开关，如 `PITAYA_MODULE_SHOP=0`；未知 `<NAME>` 启动失败 |
 | `ALLOW_DEMO_LOGIN` | `1` 时允许无密码 `connector.login` |
 
 启动失败时 bootstrap 会打印多行 `invalid runtime config:` 说明缺哪项；server ID / Groups 误配也会在启动期 `log.Fatal`。

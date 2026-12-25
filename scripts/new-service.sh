@@ -35,6 +35,7 @@ usage() {
   internal/bootstrap/bootstrap.go
   cmd/server/main.go（monolith + account；--type 时改挂独立 backend）
   cmd/client/main.go（默认 account 同进程前缀；--type 时写独立前缀）
+  internal/modules/extra.go（登记可开关模块，缺省开启）
 
 --kind group 生成无库 Group / sticky 骨架（对照 room），默认独立 --type=<name>，NeedDB=false。
 默认 make new-service 仍把需库业务挂在 account。

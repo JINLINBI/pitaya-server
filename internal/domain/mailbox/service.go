@@ -23,6 +23,7 @@ var (
 	ErrNoAttachment         = errors.New("no attachment")
 	ErrAlreadyClaimed       = errors.New("attachment already claimed")
 	ErrInventoryUnavailable = errors.New("inventory unavailable")
+	ErrFriendsUnavailable   = errors.New("friends unavailable")
 	ErrNotFriend            = errors.New("not friends")
 )
 
@@ -108,9 +109,25 @@ type SendInput struct {
 	Quantity int32
 }
 
+// SendFromPlayer 玩家 mailbox.send。发给自己不需要好友模块。
+// 发给他人时必须注入 friends；friends 为 nil 表示好友模块关闭，直接拒绝。
+// 不可把 nil friends 交给 Send：那条路径把 nil 当成系统投递并跳过好友校验。
+func (s *Service) SendFromPlayer(ctx context.Context, in SendInput) (*Message, error) {
+	senderID := strings.TrimSpace(in.SenderID)
+	recipientID := strings.TrimSpace(in.PlayerID)
+	if senderID == "" {
+		senderID = recipientID
+	}
+	if senderID != "" && recipientID != "" && senderID != recipientID && s.friends == nil {
+		return nil, ErrFriendsUnavailable
+	}
+	return s.Send(ctx, in)
+}
+
 // Send 向玩家邮箱投递一条消息（示例：可由系统或其它玩法调用）。
 // 带 ItemID/Quantity 时从 SenderID（缺省为 PlayerID）背包扣除，与插信同一事务；插信失败则道具回滚。
 // 注入 friends 后，发给他人须为已接受好友；发给自己始终允许。nil friends 视为系统投递，不校验。
+// 玩家入口请用 SendFromPlayer。
 func (s *Service) Send(ctx context.Context, in SendInput) (*Message, error) {
 	playerID := strings.TrimSpace(in.PlayerID)
 	title := strings.TrimSpace(in.Title)

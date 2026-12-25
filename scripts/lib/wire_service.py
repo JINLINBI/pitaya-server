@@ -442,11 +442,17 @@ def wire_bootstrap(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, 
     text, ch = append_line_to_blocks(text, "services", f"{pascal} *{pkg}.Service", path)
     any_changed |= ch
 
-    text, ch = append_line_to_blocks(
+    boot_snippet = (
+        f'\t\tif p.ModuleOn("{name}") {{\n'
+        f"\t\t\tp.{pascal} = {pkg}.NewService(st.{pascal}, cfg.Get)\n"
+        f"\t\t}}\n"
+    )
+    text, ch = append_snippet_to_blocks(
         text,
         "new-service",
-        f"p.{pascal} = {pkg}.NewService(st.{pascal}, cfg.Get)",
+        boot_snippet,
         path,
+        f'p.ModuleOn("{name}")',
     )
     any_changed |= ch
 
@@ -492,6 +498,9 @@ def wire_server(root: Path, name: str, pkg: str, pascal: str, backend_type: str)
 
     reg_snippet = (
         f"func register{pascal}(app pitaya.Pitaya, platform *bootstrap.Platform) {{\n"
+        f'\tif !platform.ModuleOn("{name}") {{\n'
+        f"\t\treturn\n"
+        f"\t}}\n"
         f"\th := {pkg}.New({deps_fn}(platform))\n"
         f"\tapp.Register(h,\n"
         f'\t\tcomponent.WithName("{name}"),\n'
@@ -543,13 +552,21 @@ def wire_server_group(root: Path, name: str, pkg: str, pascal: str, backend_type
     )
     any_changed |= ch
 
-    leave_line = f"{pkg}.AttachFrontendLeaveHook(builder.SessionPool, &app)"
-    text, ch = append_line_to_blocks(text, "frontend-leave", leave_line, path)
+    leave_snippet = (
+        f'\tif platform.ModuleOn("{name}") {{\n'
+        f"\t\t{pkg}.AttachFrontendLeaveHook(builder.SessionPool, &app)\n"
+        f"\t}}\n"
+    )
+    text, ch = append_snippet_to_blocks(
+        text, "frontend-leave", leave_snippet, path, f'platform.ModuleOn("{name}")'
+    )
     any_changed |= ch
 
     sticky_snippet = (
-        f"\tif err := {pkg}.AddStickyRoute(app); err != nil {{\n"
-        f'\t\tlog.Fatalf("{name} sticky route: %v", err)\n'
+        f'\tif platform.ModuleOn("{name}") {{\n'
+        f"\t\tif err := {pkg}.AddStickyRoute(app); err != nil {{\n"
+        f'\t\t\tlog.Fatalf("{name} sticky route: %v", err)\n'
+        f"\t\t}}\n"
         f"\t}}\n"
     )
     text, ch = append_snippet_to_blocks(
@@ -559,7 +576,9 @@ def wire_server_group(root: Path, name: str, pkg: str, pascal: str, backend_type
 
     reg_snippet = (
         f"func register{pascal}(app pitaya.Pitaya, platform *bootstrap.Platform) {{\n"
-        f"\t_ = platform\n"
+        f'\tif !platform.ModuleOn("{name}") {{\n'
+        f"\t\treturn\n"
+        f"\t}}\n"
         f'\th := {pkg}.New({pkg}.Deps{{App: app, FrontendType: "connector"}})\n'
         f"\tapp.Register(h,\n"
         f'\t\tcomponent.WithName("{name}"),\n'
@@ -573,6 +592,13 @@ def wire_server_group(root: Path, name: str, pkg: str, pascal: str, backend_type
     any_changed |= ch
 
     return path, before, text, any_changed
+
+
+def wire_modules(root: Path, name: str) -> tuple[Path, str, str, bool]:
+    path = root / "internal/modules/extra.go"
+    before = read(path)
+    text, ch = append_line_to_blocks(before, "modules", f'{{Name: "{name}"}},', path)
+    return path, before, text, ch
 
 
 def wire_servertypes(root: Path, backend_type: str, need_db: bool = True) -> tuple[Path, str, str, bool]:
@@ -630,6 +656,7 @@ def main() -> None:
             wire_server_group(root, name, pkg, pascal, backend_type),
             wire_client(root, name, backend_type),
             wire_servertypes(root, backend_type, need_db=False),
+            wire_modules(root, name),
         ]
     else:
         results = [
@@ -638,6 +665,7 @@ def main() -> None:
             wire_server(root, name, pkg, pascal, backend_type),
             wire_client(root, name, backend_type),
             wire_servertypes(root, backend_type, need_db=True),
+            wire_modules(root, name),
         ]
 
     any_changed = False

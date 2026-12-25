@@ -29,6 +29,25 @@ func openMailFriends(t *testing.T) (*Service, *friends.Service, *inventory.Servi
 	return mail, fr, inv
 }
 
+func TestSendFromPlayerRejectsWhenFriendsMissing(t *testing.T) {
+	mail, _, _ := openMailFriends(t)
+	mail.friends = nil
+	ctx := context.Background()
+
+	self, err := mail.SendFromPlayer(ctx, SendInput{PlayerID: "p1", SenderID: "p1", Title: "自测", Body: "给自己"})
+	if err != nil || self.PlayerID != "p1" {
+		t.Fatalf("self send: %+v err=%v", self, err)
+	}
+	if _, err := mail.SendFromPlayer(ctx, SendInput{PlayerID: "p2", SenderID: "p1", Title: "他人", Body: "x"}); err != ErrFriendsUnavailable {
+		t.Fatalf("player send to other without friends want ErrFriendsUnavailable got %v", err)
+	}
+	// 系统投递仍走 Send：nil friends 不校验好友。
+	sys, err := mail.Send(ctx, SendInput{PlayerID: "p2", SenderID: "system", Title: "系统", Body: "x"})
+	if err != nil || sys.PlayerID != "p2" {
+		t.Fatalf("system send: %+v err=%v", sys, err)
+	}
+}
+
 func TestSendSelfAndFriendGate(t *testing.T) {
 	mail, fr, _ := openMailFriends(t)
 	ctx := context.Background()
