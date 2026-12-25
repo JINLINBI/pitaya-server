@@ -16,4 +16,5 @@ type GlobalConfig struct {
 	MaxChatMessageLen  int32 `json:"max_chat_message_len"`
 	MaxInstanceMembers int32 `json:"max_instance_members"`
 	MaxRoomsPerProcess int32 `json:"max_rooms_per_process"`
+	StartingCurrency   int32 `json:"starting_currency"`
 }

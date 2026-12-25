@@ -47,6 +47,10 @@ func writeCfgDir(t *testing.T, itemJSON string) string {
 	if err := os.WriteFile(filepath.Join(dir, "tbitem.json"), []byte(itemJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	shop := `[{"sku":"health_potion","item_id":2001,"price":10,"stock":100,"buy_limit":5}]`
+	if err := os.WriteFile(filepath.Join(dir, "tbshop.json"), []byte(shop), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 

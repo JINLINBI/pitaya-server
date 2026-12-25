@@ -23,6 +23,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/services/friends"
 	"github.com/JINLINBI/pitaya-server/internal/services/inventory"
 	"github.com/JINLINBI/pitaya-server/internal/services/mailbox"
+	"github.com/JINLINBI/pitaya-server/internal/services/shop"
 	// scaffold:service-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/services/room"
 	"github.com/JINLINBI/pitaya-server/internal/sessiondump"
@@ -152,6 +153,10 @@ func inventoryDeps(p *bootstrap.Platform) inventory.Deps {
 	}
 }
 
+func shopDeps(p *bootstrap.Platform) shop.Deps {
+	return shop.Deps{Shop: p.Shop}
+}
+
 // scaffold:deps:end
 
 func attachSessionDump(hs *health.Server, pool session.SessionPool) {
@@ -208,6 +213,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	registerMailbox(app, platform)
 	registerFriends(app, platform)
 	registerInventory(app, platform)
+	registerShop(app, platform)
 	// scaffold:account-handlers:end
 	// scaffold:monolith-extra-handlers:begin
 	// scaffold:monolith-extra-handlers:end
@@ -283,6 +289,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 		registerMailbox(app, platform)
 		registerFriends(app, platform)
 		registerInventory(app, platform)
+		registerShop(app, platform)
 		// scaffold:account-handlers:end
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
@@ -341,6 +348,14 @@ func registerInventory(app pitaya.Pitaya, platform *bootstrap.Platform) {
 	h := inventory.New(inventoryDeps(platform))
 	app.Register(h,
 		component.WithName("inventory"),
+		component.WithNameFunc(strings.ToLower),
+	)
+}
+
+func registerShop(app pitaya.Pitaya, platform *bootstrap.Platform) {
+	h := shop.New(shopDeps(platform))
+	app.Register(h,
+		component.WithName("shop"),
 		component.WithNameFunc(strings.ToLower),
 	)
 }

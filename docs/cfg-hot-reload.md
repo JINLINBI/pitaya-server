@@ -17,6 +17,7 @@ Luban JSON 落在 `data/cfg`（`LUBAN_DATA_DIR`），运行时由 `internal/plat
 | `max_chat_message_len` | 大厅 / 实例房聊天内容长度 |
 | `max_instance_members` | 实例房人数上限（默认 8） |
 | `max_rooms_per_process` | 单进程实例房数量上限（默认 64） |
+| `starting_currency` | 新玩家商店钱包起始余额（已有钱包不改） |
 
 ### `tbitem`（多行 `TbItem`）
 
@@ -26,7 +27,17 @@ Luban JSON 落在 `data/cfg`（`LUBAN_DATA_DIR`），运行时由 `internal/plat
 | `name` | 展示名 |
 | `max_stack` | `inventory` 发放时堆叠上限；邮件附件数量也受此约束 |
 
-加载时各表 `Validate()`：**任一字段非法或整表为空则拒绝**；`Manager.Reload` 失败时**保留旧表**（fail-closed）。`summary` 含 `item_count` 与实例房上限，便于核对目录行数。
+### `tbshop`（多行 `TbShop`）
+
+| 字段 | 用途 |
+|------|------|
+| `sku` | 商品 sku（唯一） |
+| `item_id` | 对应 `TbItem.id`；加载时未知 id 则拒绝 |
+| `price` | `shop.buy` 扣费；热更后下一单立即用新价 |
+| `stock` | 全服库存上限；与持久化已售计数一起判定售罄 |
+| `buy_limit` | 每玩家限购；与持久化已购计数一起判定超额 |
+
+加载时各表 `Validate()`：**任一字段非法或整表为空则拒绝**；`Manager.Reload` 失败时**保留旧表**（fail-closed）。**缺省** `tbshop.json`（升级前集群快照只有 global + item）视为空商店目录，不 fail-closed；文件存在但空/非法仍拒绝。`summary` 含 `item_count`、`shop_count` 与实例房上限，便于核对目录行数。
 
 扩表：改 `data/cfg/*.json` + `gen/cfg`（有 Luban 时跑 `scripts/gen_luban.sh`），并补校验与域读取。
 
@@ -84,8 +95,8 @@ curl -sS "http://127.0.0.1:8008/admin/cfg" \
 
 ## 域如何读 cfg
 
-对照 `account.NewService(..., cfg.Get)`：构造注入 `func() *gencfg.Tables`，用例内每次调用取快照。`friends` / `mailbox` / `room` / `inventory`（读 `TbItem`）同模式。domain **不** import Pitaya，也**不**直接读环境变量。
+对照 `account.NewService(..., cfg.Get)`：构造注入 `func() *gencfg.Tables`，用例内每次调用取快照。`friends` / `mailbox` / `room` / `inventory`（读 `TbItem`）/ `shop`（读 `TbShop` 与 `starting_currency`）同模式。domain **不** import Pitaya，也**不**直接读环境变量。
 
 单测：给 `atomic.Pointer[Tables]` 换指针即可模拟热更（见 `cfg_limits_test.go`、`inventory` 的 `TestGrantRespectsReloadMaxStack`）。集群通知的单元证明见 `internal/platform/cfg` 的 `TestClusterNotifyAppliesSameSnapshot`；后加入节点拉取见 `TestCatchUpAppliesStoredSnapshot`；空存储首启种子见 `TestSeedIfEmptyPublishesLocalSnapshot`；运行中追上更新快照见 `TestRuntimeWatchCatchUpAppliesNewerSnapshot`；watch 关闭后仍追上见 `TestRuntimeCatchUpContinuesAfterWatchClosed`（内存存储，不依赖真 NATS / etcd）。
 
-业务 smoke（单体，已 bind，非 `PITAYA_ENV=production`）：`inventory.grant` → `inventory.list` → `inventory.consume`；热更抬高 `max_stack` 后可再 grant。生产环境客户端 `grant` 返回 403，正式奖励应服务端调 `domain/inventory.Grant`。
+业务 smoke（单体，已 bind，非 `PITAYA_ENV=production`）：`inventory.grant` → `inventory.list` → `inventory.consume`；热更抬高 `max_stack` 后可再 grant。生产环境客户端 `grant` 返回 403，正式奖励应服务端调 `domain/inventory.Grant`。商店：`shop.list` → `shop.buy`（新玩家用 `starting_currency`，无生产发币路由）；热更改价后下一单按新价扣费，已购记录保留。

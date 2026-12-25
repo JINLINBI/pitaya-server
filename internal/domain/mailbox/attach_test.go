@@ -42,6 +42,10 @@ func writeAttachCfg(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(dir, "tbitem.json"), []byte(items), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	shop := `[{"sku":"health_potion","item_id":2001,"price":10,"stock":100,"buy_limit":5}]`
+	if err := os.WriteFile(filepath.Join(dir, "tbshop.json"), []byte(shop), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 

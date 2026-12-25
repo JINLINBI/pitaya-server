@@ -40,6 +40,9 @@ func (g *GlobalConfig) Validate() error {
 	if g.MaxRoomsPerProcess <= 0 {
 		return fmt.Errorf("max_rooms_per_process must be > 0")
 	}
+	if g.StartingCurrency < 0 {
+		return fmt.Errorf("starting_currency must be >= 0")
+	}
 	return nil
 }
 
@@ -60,6 +63,7 @@ func (g *GlobalConfig) Summary() map[string]int32 {
 		"max_chat_message_len":  g.MaxChatMessageLen,
 		"max_instance_members":  g.MaxInstanceMembers,
 		"max_rooms_per_process": g.MaxRoomsPerProcess,
+		"starting_currency":     g.StartingCurrency,
 	}
 }
 
@@ -80,6 +84,29 @@ func (it *ItemConfig) Validate() error {
 	return nil
 }
 
+// Validate 校验商店行。
+func (it *ShopConfig) Validate() error {
+	if it == nil {
+		return fmt.Errorf("nil")
+	}
+	if strings.TrimSpace(it.SKU) == "" {
+		return fmt.Errorf("sku required")
+	}
+	if it.ItemID <= 0 {
+		return fmt.Errorf("item_id must be > 0")
+	}
+	if it.Price <= 0 {
+		return fmt.Errorf("price must be > 0")
+	}
+	if it.Stock <= 0 {
+		return fmt.Errorf("stock must be > 0")
+	}
+	if it.BuyLimit <= 0 {
+		return fmt.Errorf("buy_limit must be > 0")
+	}
+	return nil
+}
+
 // Summary 合并全局限额与道具表规模（admin reload）。
 func (t *Tables) Summary() map[string]int32 {
 	if t == nil {
@@ -93,6 +120,9 @@ func (t *Tables) Summary() map[string]int32 {
 	}
 	if t.TbItem != nil {
 		out["item_count"] = int32(t.TbItem.Len())
+	}
+	if t.TbShop != nil {
+		out["shop_count"] = int32(t.TbShop.Len())
 	}
 	return out
 }
