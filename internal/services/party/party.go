@@ -123,7 +123,8 @@ func (h *Handler) Create(ctx context.Context) (*CreateResp, error) {
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &CreateResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &CreateResp{Code: code, Msg: msg}, nil
 	}
 	view, err := h.svc.Create(ctx, uid)
 	if err != nil {
@@ -139,7 +140,8 @@ func (h *Handler) Invite(ctx context.Context, req *InviteReq) (*InviteResp, erro
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &InviteResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &InviteResp{Code: code, Msg: msg}, nil
 	}
 	target := ""
 	if req != nil {
@@ -167,7 +169,8 @@ func (h *Handler) Accept(ctx context.Context, req *AcceptReq) (*AcceptResp, erro
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &AcceptResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &AcceptResp{Code: code, Msg: msg}, nil
 	}
 	partyID := ""
 	if req != nil {
@@ -190,7 +193,8 @@ func (h *Handler) Get(ctx context.Context) (*GetResp, error) {
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &GetResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &GetResp{Code: code, Msg: msg}, nil
 	}
 	view, err := h.svc.Get(ctx, uid)
 	if err != nil {
@@ -206,7 +210,8 @@ func (h *Handler) Leave(ctx context.Context) (*LeaveResp, error) {
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &LeaveResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &LeaveResp{Code: code, Msg: msg}, nil
 	}
 	disbanded, err := h.svc.Leave(ctx, uid)
 	if err != nil {
@@ -222,7 +227,8 @@ func (h *Handler) Enter(ctx context.Context, req *EnterReq) (*EnterResp, error) 
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &EnterResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &EnterResp{Code: code, Msg: msg}, nil
 	}
 	roomID := ""
 	if req != nil {

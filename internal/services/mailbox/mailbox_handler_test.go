@@ -8,10 +8,13 @@ import (
 	"testing"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	acctdomain "github.com/JINLINBI/pitaya-server/internal/domain/account"
 	friendsdomain "github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	invdomain "github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
+	"github.com/JINLINBI/pitaya-server/internal/platform/auth"
 	"github.com/JINLINBI/pitaya-server/internal/services/handlertest"
+	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	"github.com/JINLINBI/pitaya-server/internal/store"
 )
 
@@ -377,5 +380,90 @@ func TestMailboxHandlerWithoutFriends(t *testing.T) {
 	bob, err := h.List(handlertest.Bound("player-2"))
 	if err != nil || bob.Code != 200 || len(bob.Messages) != 0 {
 		t.Fatalf("rejected send must not deliver: %+v err=%v", bob, err)
+	}
+}
+
+type failAccountGate struct{}
+
+func (failAccountGate) EnsureBindable(context.Context, string) error {
+	return acctdomain.ErrAccountLookup
+}
+
+func mailboxAccountFixture(t *testing.T) (*Handler, *acctdomain.Service, *store.Store) {
+	t.Helper()
+	st, err := store.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts := acctdomain.NewService(st.Accounts, auth.NewJWT("test-secret-16ch", 0), func() *gencfg.Tables { return nil })
+	sessionx.SetAccountGate(sessionx.LocalAccounts{Accounts: accounts})
+	t.Cleanup(func() { sessionx.SetAccountGate(nil) })
+	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, nil, nil, nil)})
+	return h, accounts, st
+}
+
+func TestMailboxListBoundThenDisabledRejected(t *testing.T) {
+	h, accounts, st := mailboxAccountFixture(t)
+	reg, err := accounts.Register(context.Background(), "alice", "secret1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := handlertest.Bound(reg.PlayerID)
+	ok, err := h.List(ctx)
+	if err != nil || ok.Code != 200 {
+		t.Fatalf("enabled list: %+v err=%v", ok, err)
+	}
+	if err := st.DB.Model(&acctdomain.Entity{}).Where("id = ?", reg.PlayerID).Update("status", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	denied, err := h.List(ctx)
+	if err != nil || denied.Code != 403 || denied.Msg != "account disabled" {
+		t.Fatalf("bound then disabled: %+v err=%v", denied, err)
+	}
+}
+
+func TestMailboxListBoundThenMissingRejected(t *testing.T) {
+	h, accounts, st := mailboxAccountFixture(t)
+	reg, err := accounts.Register(context.Background(), "alice", "secret1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := handlertest.Bound(reg.PlayerID)
+	ok, err := h.List(ctx)
+	if err != nil || ok.Code != 200 {
+		t.Fatalf("enabled list: %+v err=%v", ok, err)
+	}
+	if err := st.DB.Where("id = ?", reg.PlayerID).Delete(&acctdomain.Entity{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	denied, err := h.List(ctx)
+	if err != nil || denied.Code != 401 || denied.Msg != "account not found" {
+		t.Fatalf("bound then missing: %+v err=%v", denied, err)
+	}
+}
+
+func TestMailboxListLookupFailureRejected(t *testing.T) {
+	st, err := store.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionx.SetAccountGate(failAccountGate{})
+	t.Cleanup(func() { sessionx.SetAccountGate(nil) })
+	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, nil, nil, nil)})
+	denied, err := h.List(handlertest.Bound("1"))
+	if err != nil || denied.Code != 503 || denied.Msg != "account lookup failed" {
+		t.Fatalf("lookup failure: %+v err=%v", denied, err)
+	}
+}
+
+func TestMailboxListEnabledAccountAllowed(t *testing.T) {
+	h, accounts, _ := mailboxAccountFixture(t)
+	reg, err := accounts.Register(context.Background(), "alice", "secret1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := h.List(handlertest.Bound(reg.PlayerID))
+	if err != nil || list.Code != 200 {
+		t.Fatalf("enabled account: %+v err=%v", list, err)
 	}
 }

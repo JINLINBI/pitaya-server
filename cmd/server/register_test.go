@@ -16,6 +16,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/services/party"
 	"github.com/JINLINBI/pitaya-server/internal/services/room"
 	"github.com/JINLINBI/pitaya-server/internal/services/roominvite"
+	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	"github.com/sirupsen/logrus"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/acceptor"
@@ -79,6 +80,7 @@ func startLiveMonolith(t *testing.T, platform *bootstrap.Platform) *liveMonolith
 		room.AttachFrontendLeaveHook(builder.SessionPool, &app)
 	}
 	app = builder.Build()
+	sessionx.SetAccountGate(connDeps(app, platform).Accounts)
 	registerFrontend(app, platform)
 	registerAccount(app, platform)
 	registerMailbox(app, platform)

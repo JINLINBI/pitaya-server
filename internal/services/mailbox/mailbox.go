@@ -90,7 +90,8 @@ func (h *Handler) Send(ctx context.Context, req *SendReq) (*SendResp, error) {
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &SendResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &SendResp{Code: code, Msg: msg}, nil
 	}
 	recipient := strings.TrimSpace(req.Recipient)
 	if recipient == "" {
@@ -117,7 +118,8 @@ func (h *Handler) List(ctx context.Context) (*ListResp, error) {
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &ListResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &ListResp{Code: code, Msg: msg}, nil
 	}
 	rows, err := h.mailbox.List(ctx, uid, 50)
 	if err != nil {
@@ -140,7 +142,8 @@ func (h *Handler) MarkRead(ctx context.Context, req *MarkReadReq) (*MarkReadResp
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &MarkReadResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &MarkReadResp{Code: code, Msg: msg}, nil
 	}
 	if err := h.mailbox.MarkRead(ctx, uid, req.ID); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
@@ -158,7 +161,8 @@ func (h *Handler) Claim(ctx context.Context, req *ClaimReq) (*ClaimResp, error) 
 	}
 	uid, err := sessionx.RequireUID(ctx)
 	if err != nil {
-		return &ClaimResp{Code: 401, Msg: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &ClaimResp{Code: code, Msg: msg}, nil
 	}
 	got, err := h.mailbox.Claim(ctx, uid, req.ID)
 	if err != nil {

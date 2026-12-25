@@ -152,7 +152,8 @@ func (r *Room) Init() {
 func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
-		return &JoinResponse{Code: 401, Result: "not logged in"}, nil
+		code, msg := sessionx.AuthReject(err)
+		return &JoinResponse{Code: code, Result: msg}, nil
 	}
 	uid := s.UID()
 

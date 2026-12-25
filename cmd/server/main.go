@@ -30,6 +30,7 @@ import (
 	// scaffold:service-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/services/room"
 	"github.com/JINLINBI/pitaya-server/internal/sessiondump"
+	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/acceptor"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
@@ -140,6 +141,10 @@ func connDeps(app pitaya.Pitaya, p *bootstrap.Platform) connector.Deps {
 	return d
 }
 
+func attachAccountGate(app pitaya.Pitaya, p *bootstrap.Platform) {
+	sessionx.SetAccountGate(connDeps(app, p).Accounts)
+}
+
 func acctDeps(p *bootstrap.Platform) account.Deps {
 	return account.Deps{Accounts: p.Accounts, RegisterLimit: p.RegisterLimit, LoginLimit: p.LoginLimit}
 }
@@ -243,6 +248,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	defer app.Shutdown()
 	registerDrain(app, gate, acc, builder.SessionPool)
 	attachSessionDump(hs, builder.SessionPool)
+	attachAccountGate(app, platform)
 
 	registerFrontend(app, platform)
 	registerAccount(app, platform)
@@ -287,6 +293,7 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	defer app.Shutdown()
 	registerDrain(app, gate, acc, builder.SessionPool)
 	attachSessionDump(hs, builder.SessionPool)
+	attachAccountGate(app, platform)
 
 	registerFrontend(app, platform)
 	// 实例房：有 serverId 则 sticky；仅 roomId 时查 etcd 目录再粘到 owner；大厅仍随机。
@@ -323,6 +330,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 	defer app.Shutdown()
 	registerDrain(app, gate, nil, builder.SessionPool)
 	attachSessionDump(hs, builder.SessionPool)
+	attachAccountGate(app, platform)
 
 	switch svType {
 	case "account":
