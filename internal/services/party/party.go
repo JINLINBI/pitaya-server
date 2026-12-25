@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/party"
+	"github.com/JINLINBI/pitaya-server/internal/services/room"
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
@@ -220,16 +221,20 @@ func (h *Handler) Leave(ctx context.Context) (*LeaveResp, error) {
 	return &LeaveResp{Code: 200, Disbanded: disbanded, Msg: "ok"}, nil
 }
 
-// Enter 队长把队伍放到自己创建的实例房；队员拿到同一 roomId/serverId 后仍走 room.enter。
+// Enter 队长把队伍放到自己创建的实例房；须会话当前房绑定对准该 roomId。
+// 失败的 Create 会解开绑定；目录删除失败时创建者可能仍是目录房主，不得仅凭 owner uid 把队伍绑到该房。
+// 集群 account 从 connector 转发的会话快照读取该绑定，不迁会话。
+// 队员拿到同一 roomId/serverId 后仍走 room.enter。owner 重启后 uidRoom 不重建，仍绑定的房主可以 party.enter。
 func (h *Handler) Enter(ctx context.Context, req *EnterReq) (*EnterResp, error) {
 	if h.svc == nil {
 		return nil, h.unavailable()
 	}
-	uid, err := sessionx.RequireUID(ctx)
+	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
 		code, msg := sessionx.AuthReject(err)
 		return &EnterResp{Code: code, Msg: msg}, nil
 	}
+	uid := s.UID()
 	roomID := ""
 	if req != nil {
 		roomID = strings.TrimSpace(req.RoomID)
@@ -243,6 +248,9 @@ func (h *Handler) Enter(ctx context.Context, req *EnterReq) (*EnterResp, error) 
 	}
 	if !found {
 		return &EnterResp{Code: 404, Msg: "room not found"}, nil
+	}
+	if sessionInstRoomID(s) != roomID {
+		return &EnterResp{Code: 403, Msg: "not in room"}, nil
 	}
 	if strings.TrimSpace(owner) == "" || owner != uid {
 		return &EnterResp{Code: 403, Msg: "not room owner"}, nil
@@ -272,6 +280,18 @@ func (h *Handler) lookupRoom(ctx context.Context, roomID string) (string, string
 		return "", "", false, errors.New("room gate unavailable")
 	}
 	return h.rooms.Lookup(ctx, roomID)
+}
+
+func sessionInstRoomID(s interface{ Get(string) interface{} }) string {
+	if s == nil {
+		return ""
+	}
+	if v := s.Get(room.SessionInstRoomID); v != nil {
+		if id, ok := v.(string); ok {
+			return strings.TrimSpace(id)
+		}
+	}
+	return ""
 }
 
 func (h *Handler) viewOf(ctx context.Context, view *domain.View) PartyView {

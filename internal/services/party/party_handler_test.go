@@ -7,8 +7,20 @@ import (
 
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/party"
 	"github.com/JINLINBI/pitaya-server/internal/services/handlertest"
+	"github.com/JINLINBI/pitaya-server/internal/services/room"
 	"github.com/JINLINBI/pitaya-server/internal/store"
+	"github.com/topfreegames/pitaya/v3/pkg/constants"
+	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
+
+func boundInRoom(uid, roomID string) context.Context {
+	ctx := handlertest.Bound(uid)
+	s, _ := ctx.Value(constants.SessionCtxKey).(session.Session)
+	if s != nil {
+		_ = s.Set(room.SessionInstRoomID, roomID)
+	}
+	return ctx
+}
 
 type fakeGate struct {
 	mu    sync.Mutex
@@ -135,7 +147,7 @@ func TestCreateInviteAcceptEnter(t *testing.T) {
 	}
 
 	gate.put("room-1", "room-10", "alice")
-	ent, err := h.Enter(alice, &EnterReq{RoomID: "room-1"})
+	ent, err := h.Enter(boundInRoom("alice", "room-1"), &EnterReq{RoomID: "room-1"})
 	if err != nil || ent.Code != 200 || ent.RoomID != "room-1" || ent.ServerID != "room-10" {
 		t.Fatalf("enter: %+v err=%v", ent, err)
 	}
@@ -203,7 +215,7 @@ func TestPartyRejects(t *testing.T) {
 	}
 
 	gate.put("room-1", "room-10", "other")
-	notOwner, err := h.Enter(alice, &EnterReq{RoomID: "room-1"})
+	notOwner, err := h.Enter(boundInRoom("alice", "room-1"), &EnterReq{RoomID: "room-1"})
 	if err != nil || notOwner.Code != 403 || notOwner.Msg != "not room owner" {
 		t.Fatalf("not owner: %+v err=%v", notOwner, err)
 	}

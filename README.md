@@ -166,7 +166,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 8. 示例：`inventory.grant`（非 production）/ `inventory.list` / `inventory.consume`
 9. 示例：`shop.list` / `shop.buy`（扣 Luban 起始货币并入账背包；无生产发币路由）
 10. 示例：`roominvite.invite` / `roominvite.list` / `roominvite.accept`（房主或当前成员邀请已接受好友；须会话当前房绑定对准该 `roomId`。失败回滚解绑后的 leftover 成员不得仅凭 Group 成员或目录房主邀请。受邀者凭邀请取 `roomId` 后仍走 `room.enter`）
-11. 示例：`party.create` / `party.invite` / `party.accept` / `party.get` / `party.leave` / `party.enter`（一人一队；队长把队伍绑到自己的实例房后，队员拿到同一 `roomId`/`serverId` 仍走 `room.enter`）
+11. 示例：`party.create` / `party.invite` / `party.accept` / `party.get` / `party.leave` / `party.enter`（一人一队；队长把队伍绑到自己的实例房须会话当前房绑定对准该 `roomId`。失败回滚解绑后的 leftover 房主不得仅凭目录房主 uid 进房。队员拿到同一 `roomId`/`serverId` 仍走 `room.enter`）
 12. Push：`onMessage` / `onNewUser` / `onMembers` / `onKicked` / `onRoomInvite` / `onPartyInvite` / `onPartyRoom`
 
 集群（CLI 加 `--cluster`，映射为三元组 `serverType.service.method`）：
