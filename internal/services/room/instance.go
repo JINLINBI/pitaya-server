@@ -141,9 +141,10 @@ func (r *Room) rollbackCreatedRoom(ctx context.Context, roomID, group string) {
 	r.owned.remove(roomID)
 }
 
-// unbindCreatedCreator 清掉 Create 失败后仍绑在创建者上的会话与 uidRoom，并尽量退组。
-// 必须在 rollbackCreatedRoom 之前调用：失败响应不得让客户端收不到 roomId 却仍被 409 挡住。
-func (r *Room) unbindCreatedCreator(ctx context.Context, s session.Session, uid, roomID, group string) {
+// unbindInstanceMember 清掉失败的 Create/Enter 后仍绑在该玩家上的会话与 uidRoom，并尽量退组。
+// Create 必须在 rollbackCreatedRoom 之前调用：失败响应不得让客户端收不到 roomId 却仍被 409 挡住。
+// Enter 只退该加入者，不删仍有既有成员的房间。退组失败时仍清本地绑定，房间继续由本进程持有。
+func (r *Room) unbindInstanceMember(ctx context.Context, s session.Session, uid, roomID, group string) {
 	if r.uidRoom[uid] == roomID {
 		delete(r.uidRoom, uid)
 	}
@@ -258,7 +259,7 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 
 	members, err := r.app.GroupMembers(ctx, group)
 	if err != nil {
-		r.unbindCreatedCreator(ctx, s, uid, roomID, group)
+		r.unbindInstanceMember(ctx, s, uid, roomID, group)
 		r.rollbackCreatedRoom(ctx, roomID, group)
 		return nil, err
 	}
@@ -304,6 +305,8 @@ func (r *Room) Lookup(ctx context.Context, req *LookupReq) (*LookupResponse, err
 }
 
 // Enter 加入已有实例房。带 serverId 且与本进程不符时 404；不带 serverId 时本进程须持有该 roomId。
+// 新加入者已入组并绑定后若 GroupMembers 失败：解开该加入者绑定并尽量退组，失败响应不得留下未成功返回的进房绑定。
+// 只回滚该加入者；房间与既有成员保持。退组失败时也不丢掉 registry，lookup 仍须对准本进程持有的房间。
 func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -367,6 +370,10 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 
 	members, err = r.app.GroupMembers(ctx, group)
 	if err != nil {
+		// 原先已在房内的再进不回滚：他们本来就是成员。只解开本次新加入且未成功返回的加入者。
+		if !already {
+			r.unbindInstanceMember(ctx, s, uid, roomID, group)
+		}
 		return nil, err
 	}
 	_ = s.Push("onMembers", &AllMembers{Members: members})
