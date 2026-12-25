@@ -8,8 +8,20 @@ import (
 	friendsdomain "github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/roominvite"
 	"github.com/JINLINBI/pitaya-server/internal/services/handlertest"
+	"github.com/JINLINBI/pitaya-server/internal/services/room"
 	"github.com/JINLINBI/pitaya-server/internal/store"
+	"github.com/topfreegames/pitaya/v3/pkg/constants"
+	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
+
+func boundInRoom(uid, roomID string) context.Context {
+	ctx := handlertest.Bound(uid)
+	s, _ := ctx.Value(constants.SessionCtxKey).(session.Session)
+	if s != nil {
+		_ = s.Set(room.SessionInstRoomID, roomID)
+	}
+	return ctx
+}
 
 type fakeGate struct {
 	mu      sync.Mutex
@@ -131,7 +143,7 @@ func TestInviteAcceptEnterPath(t *testing.T) {
 		t.Fatalf("unbound: %+v err=%v", unauth, err)
 	}
 
-	alice := handlertest.Bound("alice")
+	alice := boundInRoom("alice", "room-1")
 	inv, err := h.Invite(alice, &InviteReq{RoomID: "room-1", UID: "carol"})
 	if err != nil || inv.Code != 200 || inv.RoomID != "room-1" || inv.ServerID != "room-10" {
 		t.Fatalf("owner invite: %+v err=%v", inv, err)
@@ -153,7 +165,7 @@ func TestInviteAcceptEnterPath(t *testing.T) {
 
 	// 成员也可邀请。
 	befriendHandler(t, fr, "bob", "dave")
-	bobInv, err := h.Invite(handlertest.Bound("bob"), &InviteReq{RoomID: "room-1", UID: "dave"})
+	bobInv, err := h.Invite(boundInRoom("bob", "room-1"), &InviteReq{RoomID: "room-1", UID: "dave"})
 	if err != nil || bobInv.Code != 200 {
 		t.Fatalf("member invite: %+v err=%v", bobInv, err)
 	}
@@ -162,7 +174,7 @@ func TestInviteAcceptEnterPath(t *testing.T) {
 func TestInviteRejects(t *testing.T) {
 	h, fr, gate, _ := setupInvite(t)
 	gate.put("room-1", "room-10", "alice", "alice")
-	alice := handlertest.Bound("alice")
+	alice := boundInRoom("alice", "room-1")
 
 	stranger, err := h.Invite(alice, &InviteReq{RoomID: "room-1", UID: "erin"})
 	if err != nil || stranger.Code != 403 || stranger.Msg != "not friends" {
@@ -198,7 +210,7 @@ func TestAcceptRejectsGoneRoom(t *testing.T) {
 	h, fr, gate, _ := setupInvite(t)
 	gate.put("room-1", "room-10", "alice", "alice")
 	befriendHandler(t, fr, "alice", "carol")
-	if inv, err := h.Invite(handlertest.Bound("alice"), &InviteReq{RoomID: "room-1", UID: "carol"}); err != nil || inv.Code != 200 {
+	if inv, err := h.Invite(boundInRoom("alice", "room-1"), &InviteReq{RoomID: "room-1", UID: "carol"}); err != nil || inv.Code != 200 {
 		t.Fatalf("invite: %+v err=%v", inv, err)
 	}
 	gate.drop("room-1")

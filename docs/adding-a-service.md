@@ -2,7 +2,7 @@
 
 本仓库分层约定：**domain 无 Pitaya 依赖** → **services 薄适配** → **bootstrap 装配 Deps** → **cmd/server 按 `--type` 注册**。
 
-邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）；背包（`inventory`）是读多行表 `TbItem.max_stack` 的配置消费样例。商店（`shop`）读 `TbShop` 目录购买，扣起始货币并入账背包（同一事务）。邮件附件是跨域样例：`mailbox.NewService` 注入背包，`send` 扣发与插信同一事务，`claim` 入账收件人背包。`mailbox.send` 还可带可选 `recipient`：缺省发给自己，发给他人须为已接受好友。好友邀请进房（`roominvite`）挂在 `account`：校验已接受好友，房间是否存在与房主/成员由 Room/Groups/目录判断；受邀者 `accept` 后仍走原来的 `room.enter`。组队（`party`）同样挂在 `account`：一人一队，队长把队伍绑到自己的实例房，队员拿到 `roomId`/`serverId` 后仍走 `room.enter`。新服务优先用脚手架生成骨架并自动挂载，再填业务。
+邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）；背包（`inventory`）是读多行表 `TbItem.max_stack` 的配置消费样例。商店（`shop`）读 `TbShop` 目录购买，扣起始货币并入账背包（同一事务）。邮件附件是跨域样例：`mailbox.NewService` 注入背包，`send` 扣发与插信同一事务，`claim` 入账收件人背包。`mailbox.send` 还可带可选 `recipient`：缺省发给自己，发给他人须为已接受好友。好友邀请进房（`roominvite`）挂在 `account`：校验已接受好友，房间是否存在与房主/成员由 Room/Groups/目录判断，邀请还须调用者会话当前房绑定对准该 `roomId`；受邀者 `accept` 后仍走原来的 `room.enter`。组队（`party`）同样挂在 `account`：一人一队，队长把队伍绑到自己的实例房，队员拿到 `roomId`/`serverId` 后仍走 `room.enter`。新服务优先用脚手架生成骨架并自动挂载，再填业务。
 
 ## 0. 脚手架（推荐）
 
