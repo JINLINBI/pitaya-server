@@ -239,6 +239,125 @@ func TestExpiredDirectoryFailsEvenWithStickyServerID(t *testing.T) {
 	}
 }
 
+func TestKeepAliveKeepsLiveRoomDirectoryKey(t *testing.T) {
+	ttl := 2 * time.Minute
+	loc, clk := newTTLLocator(t, ttl)
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	clk.Advance(ttl / 2)
+	if err := r.KeepLocatorAlive(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sid, found, err := loc.Lookup(context.Background(), created.RoomID)
+	if err != nil || !found || sid != "room-10" {
+		t.Fatalf("live room key sid=%q found=%v err=%v", sid, found, err)
+	}
+	if !r.owned.has(created.RoomID) {
+		t.Fatal("live room must stay in owner registry")
+	}
+}
+
+// gatedPutLocator 在首次 PutOwned 卡住，用来把续租回写与空房回收叠在同一窗口。
+type gatedPutLocator struct {
+	Locator
+	entered chan struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (g *gatedPutLocator) PutOwned(ctx context.Context, roomID, serverID, owner string) error {
+	g.once.Do(func() { close(g.entered) })
+	<-g.release
+	return g.Locator.PutOwned(ctx, roomID, serverID, owner)
+}
+
+func (g *gatedPutLocator) RefreshOwner(ctx context.Context, serverID string) error {
+	if refresher, ok := g.Locator.(ownerRefresher); ok {
+		return refresher.RefreshOwner(ctx, serverID)
+	}
+	return nil
+}
+
+func TestReclaimRacingKeepAliveLeavesDirectoryKeyGone(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	r.SetLocator(&gatedPutLocator{Locator: loc, entered: entered, release: release})
+
+	keepErr := make(chan error, 1)
+	go func() {
+		keepErr <- r.KeepLocatorAlive(context.Background())
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("keepalive did not rewrite directory")
+	}
+
+	exitDone := make(chan error, 1)
+	go func() {
+		_, exitErr := r.Exit(ownerCtx, &ExitReq{RoomID: created.RoomID})
+		exitDone <- exitErr
+	}()
+
+	// 旧实现会在快照后放开 instMu，exit 能在 Put 完成前删掉目录键。
+	select {
+	case err := <-exitDone:
+		if err != nil {
+			t.Fatalf("exit during gated keepalive: %v", err)
+		}
+		exitDone = nil
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	close(release)
+
+	if err := <-keepErr; err != nil {
+		t.Fatal(err)
+	}
+	if exitDone != nil {
+		if err := <-exitDone; err != nil {
+			t.Fatalf("exit after keepalive: %v", err)
+		}
+	}
+
+	if err := r.KeepLocatorAlive(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sid, found, err := loc.Lookup(context.Background(), created.RoomID)
+	if err != nil || found || sid != "" {
+		t.Fatalf("reclaimed key rewritten sid=%q found=%v err=%v", sid, found, err)
+	}
+	if r.owned.has(created.RoomID) {
+		t.Fatal("reclaimed room must leave owner registry")
+	}
+
+	guestCtx, _ := boundStub("bob")
+	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: created.RoomID})
+	if err != nil || look.Code != 404 {
+		t.Fatalf("lookup after reclaim race: %+v err=%v", look, err)
+	}
+}
+
 func TestOwnerDowntimeKeepsDirectoryUntilExpiry(t *testing.T) {
 	ttl := 2 * time.Minute
 	loc, clk := newTTLLocator(t, ttl)
