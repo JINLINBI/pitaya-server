@@ -49,7 +49,7 @@ Pitaya 官方 cluster demo 常用 Memory Groups；**本仓刻意不用**，否�
 
 ### account
 
-- 持有 SQLite 卷；第二副本抢同一文件或不共享数据 → **禁止**。
+- 持有 SQLite 卷；第二副本抢同一文件或不共享数据 → **禁止**。账户、邮箱（附件与好友邮件）、好友、背包、商店、好友邀请进房与组队都挂在这个进程。
 - 扩展前：`DATABASE_DRIVER` + 共享 DSN（Postgres/MySQL，见 `make up-postgres` / `make up-mysql` 与 [db-load-layer.md](./db-load-layer.md)），再考虑多副本。库表用版本化迁移，不要再靠 AutoMigrate。
 
 ## 第二台 room 今天会怎样

@@ -2,7 +2,7 @@
 
 本仓库分层约定：**domain 无 Pitaya 依赖** → **services 薄适配** → **bootstrap 装配 Deps** → **cmd/server 按 `--type` 注册**。
 
-邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）；背包（`inventory`）是读多行表 `TbItem.max_stack` 的配置消费样例。商店（`shop`）读 `TbShop` 目录购买，扣起始货币并入账背包（同一事务）。邮件附件是跨域样例：`mailbox.NewService` 注入背包，`send` 扣发与插信同一事务，`claim` 入账收件人背包。好友邀请进房（`roominvite`）挂在 `account`：校验已接受好友，房间是否存在与房主/成员由 Room/Groups/目录判断；受邀者 `accept` 后仍走原来的 `room.enter`。组队（`party`）同样挂在 `account`：一人一队，队长把队伍绑到自己的实例房，队员拿到 `roomId`/`serverId` 后仍走 `room.enter`。新服务优先用脚手架生成骨架并自动挂载，再填业务。
+邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）；背包（`inventory`）是读多行表 `TbItem.max_stack` 的配置消费样例。商店（`shop`）读 `TbShop` 目录购买，扣起始货币并入账背包（同一事务）。邮件附件是跨域样例：`mailbox.NewService` 注入背包，`send` 扣发与插信同一事务，`claim` 入账收件人背包。`mailbox.send` 还可带可选 `recipient`：缺省发给自己，发给他人须为已接受好友。好友邀请进房（`roominvite`）挂在 `account`：校验已接受好友，房间是否存在与房主/成员由 Room/Groups/目录判断；受邀者 `accept` 后仍走原来的 `room.enter`。组队（`party`）同样挂在 `account`：一人一队，队长把队伍绑到自己的实例房，队员拿到 `roomId`/`serverId` 后仍走 `room.enter`。新服务优先用脚手架生成骨架并自动挂载，再填业务。
 
 ## 0. 脚手架（推荐）
 
@@ -127,7 +127,7 @@ service_test.go
 ```
 
 - 错误用包级 `var ErrXxx = errors.New(...)`
-- 不读 `os.Getenv`；配置经构造注入：`NewService(repo, cfg func() *gencfg.Tables)`（脚手架已写入；对照 `friends` / `inventory`）。跨域样例 `mailbox.NewService(repo, cfg, inv)` 额外注入背包，供附件扣发/领取。
+- 不读 `os.Getenv`；配置经构造注入：`NewService(repo, cfg func() *gencfg.Tables)`（脚手架已写入；对照 `friends` / `inventory`）。跨域样例 `mailbox.NewService(repo, cfg, inv, friends)` 额外注入背包与好友，供附件扣发/领取，以及发给已接受好友。
 - 限额类规则读 `TbGlobalConfig` 快照（`s.global()`）；多行目录读 `TbItem`（对照 `inventory`）或 `TbShop`（对照 `shop`），便于 `POST /admin/cfg/reload` 后立即生效（见 [cfg-hot-reload.md](./cfg-hot-reload.md)）
 
 ## 2. Service handler（`internal/services/<name>/`）
@@ -138,7 +138,7 @@ deps.go                 # type Deps struct { ... }  — 不依赖 bootstrap
 <name>_handler_test.go  # handler 集成测模板（不启完整 Pitaya）
 ```
 
-Handler 集成测模板在 `internal/services/handlertest`：`Bound(uid)` / `Unbound()` 构造会话 ctx。金样：`internal/services/mailbox/mailbox_handler_test.go`（未登录 401、绑定后 send/list、另一玩家看不到邮件）。脚手架会生成 `<name>_handler_test.go`，实现业务后把断言换成真实路由。
+Handler 集成测模板在 `internal/services/handlertest`：`Bound(uid)` / `Unbound()` 构造会话 ctx。金样：`internal/services/mailbox/mailbox_handler_test.go`（未登录 401、绑定后 send/list、另一玩家看不到邮件）。`friends` / `inventory` / `shop` / `roominvite` / `party` 与大厅 `room.join` 同样有绑定/未绑定覆盖。脚手架会生成 `<name>_handler_test.go`，实现业务后把断言换成真实路由。
 
 ```go
 type Deps struct {
@@ -161,7 +161,7 @@ if err != nil {
 ```
 
 需要 session 对象（Push / OnClose / Get）时用 `sessionx.RequireSession(ctx)`。  
-`room`、`mailbox` 与 `friends` 已按此模式接入；不要再手写 `GetSessionFromCtx` + 空 UID 判断。
+`room`、`mailbox`、`friends`、`inventory`、`shop`、`roominvite` 与 `party` 已按此模式接入；不要再手写 `GetSessionFromCtx` + 空 UID 判断。
 
 ## 3. Store + Bootstrap（通常已由脚手架挂载）
 

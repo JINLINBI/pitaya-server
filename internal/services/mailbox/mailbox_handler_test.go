@@ -50,6 +50,19 @@ func TestMailboxHandlerSendListRequiresBind(t *testing.T) {
 	if err != nil || missing.Code != 401 {
 		t.Fatalf("missing session: %+v err=%v", missing, err)
 	}
+
+	unread, err := h.MarkRead(handlertest.Unbound(), &MarkReadReq{ID: sent.ID})
+	if err != nil || unread.Code != 401 {
+		t.Fatalf("unbound markread: %+v err=%v", unread, err)
+	}
+	marked, err := h.MarkRead(ctx, &MarkReadReq{ID: sent.ID})
+	if err != nil || marked.Code != 200 {
+		t.Fatalf("markread: %+v err=%v", marked, err)
+	}
+	after, err := h.List(ctx)
+	if err != nil || after.Code != 200 || len(after.Messages) != 1 || !after.Messages[0].Read {
+		t.Fatalf("list after markread: %+v err=%v", after, err)
+	}
 }
 
 func handlerWithInv(t *testing.T) (*Handler, *invdomain.Service) {

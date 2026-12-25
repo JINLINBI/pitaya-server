@@ -63,6 +63,6 @@ curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/metrics
 curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/debug/pprof/
 ```
 
-会话 dump 含 `id` / `uid` / `remote_addr` 与会话 data；键名含 token / password / secret / jwt 等的字段会替换为 `[redacted]`。集群 backend 通常没有玩家 TCP 会话，列表可能为空。
+会话 dump 含 `id` / `uid` / `remote_addr` 与会话 data。`GET /admin/sessions` 仍须 `ADMIN_TOKEN`。脱敏不只看键名：键名含 token / password / secret / jwt 等会替换为 `[redacted]`；键被改名或嵌套时，形如 JWT、`Bearer ` 前缀、bcrypt 哈希或 PEM 私钥的值同样替换。嵌套 map / 切片，以及看起来像 JSON 对象或数组的字符串，会继续往里扫。集群 backend 通常没有玩家 TCP 会话，列表可能为空。
 
-Pitaya `SessionPool` **没有**列出全部会话的公开方法。dump 使用公开的 `GetSessionCount` + `GetSessionByID` 按递增 ID 扫描（关闭的 ID 会留空洞）。这依赖当前实现里 frontend 会话 ID 从 1 递增；若 Pitaya 以后改分配策略，列表可能不全。脱敏规则保持按键名过滤，不因扫描方式而放松。
+Pitaya `SessionPool` **没有**列出全部会话的公开方法。dump 使用公开的 `GetSessionCount` + `GetSessionByID` 按递增 ID 扫描（关闭的 ID 会留空洞）。这依赖当前实现里 frontend 会话 ID 从 1 递增；若 Pitaya 以后改分配策略，列表可能不全。扫描方式不放松脱敏。

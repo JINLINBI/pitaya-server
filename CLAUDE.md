@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 个人 **Pitaya 游戏服务器框架**起步仓库。当前阶段提供：
 
-- GORM 账户（注册/登录 JWT）+ connector 绑会话 + 大厅聊天 + 商店 / 好友邀请进房 / 组队样例；库表走版本化迁移（默认仍 SQLite）
+- GORM 账户（注册/登录 JWT）+ connector 绑会话 + 大厅聊天 + 邮箱（附件 / 好友邮件）/ 好友 / 背包 / 商店 / 好友邀请进房 / 组队样例；库表走版本化迁移（默认仍 SQLite）
 - Luban 服务端配置（`gen/cfg` + `data/cfg`）与 HTTP 热重载
 - TCP connector（可多实例）+ room 后端
 - CLI 客户端，可指定不同 `--addr` 验证多容器 hostPort 暴露
@@ -24,7 +24,7 @@ make verify
 # 双 room 验收（compose 叠加 + 第二 room 健康口 18085）
 make verify-dual-room
 
-# 单体（同进程 connector + account + mailbox + shop + roominvite + party + room）
+# 单体（同进程 connector + account + mailbox + friends + inventory + shop + roominvite + party + room）
 AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250
 go run ./cmd/client --addr 127.0.0.1:3250 --user alice --password secret --register
 

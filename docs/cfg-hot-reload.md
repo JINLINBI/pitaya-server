@@ -99,4 +99,4 @@ curl -sS "http://127.0.0.1:8008/admin/cfg" \
 
 单测：给 `atomic.Pointer[Tables]` 换指针即可模拟热更（见 `cfg_limits_test.go`、`inventory` 的 `TestGrantRespectsReloadMaxStack`）。集群通知的单元证明见 `internal/platform/cfg` 的 `TestClusterNotifyAppliesSameSnapshot`；后加入节点拉取见 `TestCatchUpAppliesStoredSnapshot`；空存储首启种子见 `TestSeedIfEmptyPublishesLocalSnapshot`；运行中追上更新快照见 `TestRuntimeWatchCatchUpAppliesNewerSnapshot`；watch 关闭后仍追上见 `TestRuntimeCatchUpContinuesAfterWatchClosed`（内存存储，不依赖真 NATS / etcd）。
 
-业务 smoke（单体，已 bind，非 `PITAYA_ENV=production`）：`inventory.grant` → `inventory.list` → `inventory.consume`；热更抬高 `max_stack` 后可再 grant。生产环境客户端 `grant` 返回 403，正式奖励应服务端调 `domain/inventory.Grant`。商店：`shop.list` → `shop.buy`（新玩家用 `starting_currency`，无生产发币路由）；热更改价后下一单按新价扣费，已购记录保留。
+业务 smoke（单体，已 bind，非 `PITAYA_ENV=production`）：`inventory.grant` → `inventory.list` → `inventory.consume`；热更抬高 `max_stack` 后可再 grant。生产环境客户端 `grant` 返回 403，正式奖励应服务端调 `domain/inventory.Grant`。商店：`shop.list` → `shop.buy`（新玩家用 `starting_currency`，无生产发币路由）；热更改价后下一单按新价扣费，已购记录保留。邮箱：`mailbox.send` 可附带背包道具（`item_id`/`quantity`），收件人 `mailbox.claim` 入账；可选 `recipient` 发给已接受好友，缺省仍发给自己。好友邀请进房与组队路由见 README 客户端路由。
