@@ -104,6 +104,70 @@ func TestLobbyMessageSucceedsWhenJoined(t *testing.T) {
 	}
 }
 
+func TestLobbyJoinGroupMembersFailDoesNotLeaveMember(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.Init()
+
+	ctx, _ := boundStub("alice")
+	app.membersErr = errString("group members failed")
+	app.membersFailIfPresent = "alice"
+	joined, err := r.Join(ctx)
+	if err == nil {
+		t.Fatalf("join should fail when GroupMembers fails after add: %+v", joined)
+	}
+	in, err := app.GroupContainsMember(context.Background(), LobbyGroup, "alice")
+	if err != nil || in {
+		t.Fatalf("failed Join must not leave the player in the lobby in=%v err=%v", in, err)
+	}
+
+	app.membersErr = nil
+	app.membersFailIfPresent = ""
+	retry, err := r.Join(ctx)
+	if err != nil || retry.Code != 200 {
+		t.Fatalf("retry join after failed Join: %+v err=%v", retry, err)
+	}
+	in, err = app.GroupContainsMember(context.Background(), LobbyGroup, "alice")
+	if err != nil || !in {
+		t.Fatalf("successful retry must join lobby in=%v err=%v", in, err)
+	}
+
+	r.Message(ctx, &UserMessage{Content: "after retry"})
+	if app.broadcastCount("onMessage") != 1 {
+		t.Fatalf("joined message broadcasts=%d", app.broadcastCount("onMessage"))
+	}
+}
+
+func TestLobbyJoinGroupMembersFailKeepsExistingMember(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.Init()
+
+	ctx, _ := boundStub("alice")
+	joined, err := r.Join(ctx)
+	if err != nil || joined.Code != 200 {
+		t.Fatalf("join: %+v err=%v", joined, err)
+	}
+
+	app.membersErr = errString("group members failed")
+	app.membersFailIfPresent = "alice"
+	again, err := r.Join(ctx)
+	if err == nil {
+		t.Fatalf("rejoin should fail when GroupMembers fails after add: %+v", again)
+	}
+	in, err := app.GroupContainsMember(context.Background(), LobbyGroup, "alice")
+	if err != nil || !in {
+		t.Fatalf("failed rejoin must not remove an existing lobby member in=%v err=%v", in, err)
+	}
+
+	app.membersErr = nil
+	app.membersFailIfPresent = ""
+	r.Message(ctx, &UserMessage{Content: "still in lobby"})
+	if app.broadcastCount("onMessage") != 1 {
+		t.Fatalf("existing member should still broadcast, got %d", app.broadcastCount("onMessage"))
+	}
+}
+
 func TestInstanceRoutesRequireBind(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
