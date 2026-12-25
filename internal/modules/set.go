@@ -83,6 +83,19 @@ func (s *Set) Validate() error {
 	return fmt.Errorf("%s", b.String())
 }
 
+// ValidateProcess 进程角色与模块开关是否匹配。
+// 集群 --type room 在 room 关闭时必须启动失败，避免进程看起来健康却没有任何房间路由。
+func ValidateProcess(serverType string, s *Set) error {
+	if s == nil {
+		s = AllOn()
+	}
+	t := normalize(serverType)
+	if t == "room" && !s.Enabled("room") {
+		return fmt.Errorf("invalid module config:\n  - --type room requires module room to be enabled")
+	}
+	return nil
+}
+
 // Summary 日志用摘要：开启与关闭的模块名。
 func (s *Set) Summary() string {
 	if s == nil {

@@ -19,7 +19,7 @@ var alwaysOn = map[string]struct{}{
 var builtins = []Spec{
 	{Name: "inventory"},
 	{Name: "friends"},
-	{Name: "mailbox", Requires: []string{"inventory", "friends"}},
+	{Name: "mailbox"},
 	{Name: "shop", Requires: []string{"inventory"}},
 	{Name: "room"},
 	{Name: "roominvite", Requires: []string{"room", "friends"}},

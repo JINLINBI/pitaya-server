@@ -96,7 +96,7 @@ func (h *Handler) Send(ctx context.Context, req *SendReq) (*SendResp, error) {
 	if recipient == "" {
 		recipient = uid
 	}
-	m, err := h.mailbox.Send(ctx, domain.SendInput{
+	m, err := h.mailbox.SendFromPlayer(ctx, domain.SendInput{
 		PlayerID: recipient,
 		SenderID: uid,
 		Title:    req.Title,
@@ -170,7 +170,8 @@ func (h *Handler) Claim(ctx context.Context, req *ClaimReq) (*ClaimResp, error) 
 func mapSendErr(err error) int {
 	switch {
 	case errors.Is(err, domain.ErrMailboxFull),
-		errors.Is(err, domain.ErrNotFriend):
+		errors.Is(err, domain.ErrNotFriend),
+		errors.Is(err, domain.ErrFriendsUnavailable):
 		return 403
 	case errors.Is(err, invdomain.ErrUnknownItem):
 		return 404
@@ -187,6 +188,8 @@ func sendMsg(err error) string {
 		return "mailbox full"
 	case errors.Is(err, domain.ErrNotFriend):
 		return "not friends"
+	case errors.Is(err, domain.ErrFriendsUnavailable):
+		return "friends unavailable"
 	default:
 		return err.Error()
 	}

@@ -307,6 +307,57 @@ func TestClaimOverflowKeepsUnclaimed(t *testing.T) {
 	}
 }
 
+func TestPlainMailWithoutInventoryAttachClaimFail(t *testing.T) {
+	gdb, err := db.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(gdb, &Message{}); err != nil {
+		t.Fatal(err)
+	}
+	mail := NewService(NewRepository(gdb), nil, nil, nil)
+	ctx := context.Background()
+
+	plain, err := mail.SendFromPlayer(ctx, SendInput{PlayerID: "p1", SenderID: "p1", Title: "通知", Body: "无附件"})
+	if err != nil || plain.ID == 0 {
+		t.Fatalf("plain send: %+v err=%v", plain, err)
+	}
+	list, err := mail.List(ctx, "p1", 10)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list: %+v err=%v", list, err)
+	}
+	if err := mail.MarkRead(ctx, "p1", plain.ID); err != nil {
+		t.Fatalf("markread: %v", err)
+	}
+
+	if _, err := mail.SendFromPlayer(ctx, SendInput{
+		PlayerID: "p1", SenderID: "p1", Title: "补给", Body: "药水",
+		ItemID: potionID, Quantity: 1,
+	}); !errors.Is(err, ErrInventoryUnavailable) {
+		t.Fatalf("attach send want ErrInventoryUnavailable got %v", err)
+	}
+	if _, err := mail.Claim(ctx, "p1", plain.ID); !errors.Is(err, ErrInventoryUnavailable) {
+		t.Fatalf("claim without inventory want ErrInventoryUnavailable got %v", err)
+	}
+
+	// 已有附件邮件在背包关闭后领取也必须失败，不得当成成功。
+	withInv, inv, _ := openMailInv(t)
+	if _, err := inv.Grant(ctx, "p1", potionID, 1); err != nil {
+		t.Fatal(err)
+	}
+	attached, err := withInv.SendFromPlayer(ctx, SendInput{
+		PlayerID: "p1", SenderID: "p1", Title: "补给", Body: "药水",
+		ItemID: potionID, Quantity: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withInv.inv = nil
+	if _, err := withInv.Claim(ctx, "p1", attached.ID); !errors.Is(err, ErrInventoryUnavailable) {
+		t.Fatalf("attach claim without inventory want ErrInventoryUnavailable got %v", err)
+	}
+}
+
 func TestConcurrentClaimOnlyOnce(t *testing.T) {
 	mail, inv, _ := openMailInv(t)
 	ctx := context.Background()

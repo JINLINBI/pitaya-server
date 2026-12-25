@@ -60,9 +60,11 @@ modules:
 | 模块 | 需要 |
 |------|------|
 | `shop` | `inventory` |
-| `mailbox` | `inventory`（附件）与 `friends`（好友邮件） |
 | `roominvite` | `room` 与 `friends` |
 | `party` | `room` |
+| `mailbox` | 无启动依赖。可与关闭的 `inventory` / `friends` 同时开启 |
+
+`mailbox` 在 `inventory` 关闭时仍注册：无附件 send / list / markread 可用；附件 send 与 claim 失败（`inventory unavailable`）。`friends` 关闭时仍可发给自己；发给其他玩家拒绝（`friends unavailable`）。集群 `--type room` 在 `room` 关闭时启动失败。
 
 未知模块名或把 `account` / `connector` 写入开关也会启动失败。关闭模块后，调用其路由应表现为未知路由。关闭模块**不会**删表，迁移仍会执行。详见 [docs/adding-a-service.md](./docs/adding-a-service.md)。
 

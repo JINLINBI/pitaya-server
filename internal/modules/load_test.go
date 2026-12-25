@@ -101,23 +101,55 @@ func TestLoadDependencyMismatchFails(t *testing.T) {
 	}
 }
 
-func TestLoadMailboxNeedsFriendsAndInventory(t *testing.T) {
+func TestLoadMailboxStaysOnWithoutInventoryOrFriends(t *testing.T) {
+	path := writeYAML(t, "modules:\n  inventory: false\n  shop: false\n  mailbox: true\n")
+	s, err := Load(path)
+	if err != nil {
+		t.Fatalf("mailbox on + inventory/shop off should start: %v", err)
+	}
+	if !s.Enabled("mailbox") || s.Enabled("inventory") || s.Enabled("shop") {
+		t.Fatalf("mailbox=%v inventory=%v shop=%v", s.Enabled("mailbox"), s.Enabled("inventory"), s.Enabled("shop"))
+	}
+
+	path = writeYAML(t, "modules:\n  friends: false\n  roominvite: false\n  mailbox: true\n")
+	s, err = Load(path)
+	if err != nil {
+		t.Fatalf("mailbox on + friends/roominvite off should start: %v", err)
+	}
+	if !s.Enabled("mailbox") || s.Enabled("friends") || s.Enabled("roominvite") {
+		t.Fatalf("mailbox=%v friends=%v roominvite=%v", s.Enabled("mailbox"), s.Enabled("friends"), s.Enabled("roominvite"))
+	}
+}
+
+func TestLoadRoominviteStillNeedsFriends(t *testing.T) {
 	path := writeYAML(t, "modules:\n  friends: false\n")
 	_, err := Load(path)
 	if err == nil {
-		t.Fatal("mailbox on + friends off should fail")
+		t.Fatal("roominvite on + friends off should fail")
 	}
-	if !strings.Contains(err.Error(), "module mailbox requires friends") {
+	if !strings.Contains(err.Error(), "module roominvite requires friends") {
 		t.Fatalf("error: %v", err)
 	}
+}
 
-	path = writeYAML(t, "modules:\n  inventory: false\n  shop: false\n  mailbox: true\n")
-	_, err = Load(path)
-	if err == nil {
-		t.Fatal("mailbox on + inventory off should fail")
-	}
-	if !strings.Contains(err.Error(), "module mailbox requires inventory") {
+func TestValidateProcessRoomTypeRequiresRoom(t *testing.T) {
+	off := AllOn()
+	off.enabled["room"] = false
+	off.enabled["roominvite"] = false
+	off.enabled["party"] = false
+	if err := ValidateProcess("room", off); err == nil {
+		t.Fatal("--type room with room off should fail")
+	} else if !strings.Contains(err.Error(), "--type room requires module room") {
 		t.Fatalf("error: %v", err)
+	}
+	if err := ValidateProcess("account", off); err != nil {
+		t.Fatalf("account may run with room off: %v", err)
+	}
+	if err := ValidateProcess("monolith", off); err != nil {
+		t.Fatalf("monolith may run with room off: %v", err)
+	}
+	if err := ValidateProcess("room", AllOn()); err != nil {
+		t.Fatalf("room on: %v", err)
 	}
 }
 

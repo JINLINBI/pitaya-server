@@ -58,6 +58,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("modules: %v", err)
 	}
+	if err := modules.ValidateProcess(mode, mods); err != nil {
+		log.Fatalf("modules: %v", err)
+	}
 
 	platform, err := bootstrap.Init(mode, cluster, mods)
 	if err != nil {
@@ -337,14 +340,15 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	case "room":
-		if platform.ModuleOn("room") {
-			roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
-			if err != nil {
-				log.Fatalf("room locator: %v", err)
-			}
-			defer roomLoc.Close()
-			registerRoom(app, "connector", platform, roomLoc)
+		if !platform.ModuleOn("room") {
+			log.Fatal("modules: invalid module config:\n  - --type room requires module room to be enabled")
 		}
+		roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
+		if err != nil {
+			log.Fatalf("room locator: %v", err)
+		}
+		defer roomLoc.Close()
+		registerRoom(app, "connector", platform, roomLoc)
 		log.Printf("room backend started server_id=%s groups=etcd etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	default:

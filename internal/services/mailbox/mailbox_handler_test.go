@@ -270,3 +270,112 @@ func TestMailboxHandlerSendToFriend(t *testing.T) {
 		t.Fatalf("sender must not claim recipient mail: %+v err=%v", aliceClaim, err)
 	}
 }
+
+func TestMailboxHandlerWithoutInventory(t *testing.T) {
+	st, err := store.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, nil, nil, nil)})
+	ctx := handlertest.Bound("player-1")
+
+	sent, err := h.Send(ctx, &SendReq{Title: "通知", Body: "无附件"})
+	if err != nil || sent.Code != 200 || sent.ID == 0 {
+		t.Fatalf("plain send: %+v err=%v", sent, err)
+	}
+	list, err := h.List(ctx)
+	if err != nil || list.Code != 200 || len(list.Messages) != 1 {
+		t.Fatalf("list: %+v err=%v", list, err)
+	}
+	marked, err := h.MarkRead(ctx, &MarkReadReq{ID: sent.ID})
+	if err != nil || marked.Code != 200 {
+		t.Fatalf("markread: %+v err=%v", marked, err)
+	}
+
+	attach, err := h.Send(ctx, &SendReq{Title: "补给", Body: "药水", ItemID: 2001, Quantity: 1})
+	if err != nil || attach.Code == 200 {
+		t.Fatalf("attach send must fail closed: %+v err=%v", attach, err)
+	}
+	if attach.Msg != "inventory unavailable" {
+		t.Fatalf("attach send msg: %+v", attach)
+	}
+
+	claimed, err := h.Claim(ctx, &ClaimReq{ID: sent.ID})
+	if err != nil || claimed.Code == 200 {
+		t.Fatalf("claim must fail closed without inventory: %+v err=%v", claimed, err)
+	}
+	if claimed.Msg != "inventory unavailable" {
+		t.Fatalf("claim msg: %+v", claimed)
+	}
+
+	stInv, err := store.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "tbglobalconfig.json"), []byte(`[{
+    "min_username_len": 3, "max_username_len": 32, "max_friends": 50,
+    "max_mailbox_title_len": 64, "max_mailbox_body_len": 1024, "max_mailbox_messages": 100,
+    "default_list_limit": 50, "max_lobby_members": 200, "max_chat_message_len": 256,
+    "max_instance_members": 8, "max_rooms_per_process": 64
+  }]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tbitem.json"), []byte(`[{"id": 2001, "name": "health_potion", "max_stack": 99}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tbshop.json"), []byte(`[{"sku":"health_potion","item_id":2001,"price":10,"stock":100,"buy_limit":5}]`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tables, err := gencfg.NewTables(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ptr atomic.Pointer[gencfg.Tables]
+	ptr.Store(tables)
+	cfg := func() *gencfg.Tables { return ptr.Load() }
+	inv := invdomain.NewService(stInv.Inventory, cfg)
+	hInv := New(Deps{Mailbox: domain.NewService(stInv.Mailbox, cfg, inv, nil)})
+	if _, err := inv.Grant(context.Background(), "player-1", 2001, 1); err != nil {
+		t.Fatal(err)
+	}
+	attached, err := hInv.Send(ctx, &SendReq{Title: "补给", Body: "药水", ItemID: 2001, Quantity: 1})
+	if err != nil || attached.Code != 200 {
+		t.Fatalf("attach send with inventory: %+v err=%v", attached, err)
+	}
+	hOff := New(Deps{Mailbox: domain.NewService(stInv.Mailbox, cfg, nil, nil)})
+	attachClaim, err := hOff.Claim(ctx, &ClaimReq{ID: attached.ID})
+	if err != nil || attachClaim.Code == 200 {
+		t.Fatalf("attach claim must fail closed without inventory: %+v err=%v", attachClaim, err)
+	}
+	if attachClaim.Msg != "inventory unavailable" {
+		t.Fatalf("attach claim msg: %+v", attachClaim)
+	}
+}
+
+func TestMailboxHandlerWithoutFriends(t *testing.T) {
+	st, err := store.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, nil, nil, nil)})
+	alice := handlertest.Bound("player-1")
+
+	self, err := h.Send(alice, &SendReq{Title: "自测", Body: "给自己"})
+	if err != nil || self.Code != 200 || self.ID == 0 {
+		t.Fatalf("self send: %+v err=%v", self, err)
+	}
+	explicit, err := h.Send(alice, &SendReq{Recipient: "player-1", Title: "自测", Body: "显式自己"})
+	if err != nil || explicit.Code != 200 {
+		t.Fatalf("explicit self: %+v err=%v", explicit, err)
+	}
+
+	other, err := h.Send(alice, &SendReq{Recipient: "player-2", Title: "他人", Body: "x"})
+	if err != nil || other.Code != 403 || other.Msg != "friends unavailable" {
+		t.Fatalf("send to other without friends: %+v err=%v", other, err)
+	}
+	bob, err := h.List(handlertest.Bound("player-2"))
+	if err != nil || bob.Code != 200 || len(bob.Messages) != 0 {
+		t.Fatalf("rejected send must not deliver: %+v err=%v", bob, err)
+	}
+}

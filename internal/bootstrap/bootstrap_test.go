@@ -65,7 +65,25 @@ func TestInitDependencyMismatchFails(t *testing.T) {
 	t.Setenv("PITAYA_MODULE_INVENTORY", "0")
 	_, err := modules.Load(filepath.Join(t.TempDir(), "missing.yaml"))
 	if err == nil {
-		t.Fatal("shop/mailbox on with inventory off should fail before Init")
+		t.Fatal("shop on with inventory off should fail before Init")
+	}
+}
+
+func TestInitMailboxOnWithoutInventoryOrFriends(t *testing.T) {
+	t.Setenv("PITAYA_MODULE_SHOP", "0")
+	t.Setenv("PITAYA_MODULE_INVENTORY", "0")
+	t.Setenv("PITAYA_MODULE_FRIENDS", "0")
+	t.Setenv("PITAYA_MODULE_ROOMINVITE", "0")
+	loaded, err := modules.Load(filepath.Join(t.TempDir(), "missing.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := initMonolith(t, loaded)
+	if p.Mailbox == nil {
+		t.Fatal("mailbox should stay constructed")
+	}
+	if p.Inventory != nil || p.Friends != nil || p.Shop != nil || p.RoomInvites != nil {
+		t.Fatal("disabled deps should not construct")
 	}
 }
 

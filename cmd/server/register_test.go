@@ -221,6 +221,21 @@ var currentSampleRoutes = []string{
 	"room.kick",
 }
 
+func TestRoomTypeWithRoomOffFailsStartup(t *testing.T) {
+	t.Setenv("PITAYA_MODULE_ROOM", "0")
+	t.Setenv("PITAYA_MODULE_ROOMINVITE", "0")
+	t.Setenv("PITAYA_MODULE_PARTY", "0")
+	mods, err := modules.Load(filepath.Join(t.TempDir(), "missing.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := modules.ValidateProcess("room", mods); err == nil {
+		t.Fatal("--type room with room off should fail startup")
+	} else if !strings.Contains(err.Error(), "--type room requires module room") {
+		t.Fatalf("error: %v", err)
+	}
+}
+
 func TestDefaultAllOnRegistersCurrentRoutes(t *testing.T) {
 	p := initTestPlatform(t, modules.AllOn())
 	live := startLiveMonolith(t, p)

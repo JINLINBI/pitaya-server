@@ -127,9 +127,9 @@ BTA / compose 本切片不加该 workload。
 内置依赖：
 
 - `shop` 需要 `inventory`
-- `mailbox` 需要 `inventory`（附件）和 `friends`（好友邮件）
 - `roominvite` 需要 `room` 和 `friends`
 - `party` 需要 `room`
+- `mailbox` 无启动依赖。`inventory` 关闭时仍可无附件邮件；附件 send / claim 失败。`friends` 关闭时仍可发给自己，发给他人拒绝。集群 `--type room` 要求 `room` 开启
 
 `make new-service` 会：
 
@@ -150,7 +150,7 @@ modules:
   party: false
 ```
 
-关 `mailbox` 前可保持 `friends` / `inventory` 开启。关 `room` 时必须同时关 `roominvite` 与 `party`。关 `shop` 不必关 `inventory`。
+可以关掉 `shop` / `inventory` / `friends` 仍保留 `mailbox`。关 `inventory` 时必须同时关 `shop`。关 `friends` 时必须同时关 `roominvite`。关 `room` 时必须同时关 `roominvite` 与 `party`；集群 `--type room` 不能在 `room` 关闭时启动。关 `shop` 不必关 `inventory`。
 
 ## 1. Domain（`internal/domain/<name>/`）
 
