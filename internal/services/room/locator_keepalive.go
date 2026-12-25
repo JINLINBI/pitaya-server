@@ -18,7 +18,9 @@ func StartOwnerLease(ctx context.Context, loc Locator) error {
 	return starter.StartOwner(ctx)
 }
 
-// KeepLocatorAlive 回写本进程实例房目录并续租。owner 宕机期间不调用；窗口内键仍在。
+// KeepLocatorAlive 回写本进程仍持有的实例房目录并续租。
+// 与空房回收共用 instMu：已回收的 roomId 不得被续租重新写入目录。
+// owner 宕机期间不调用；窗口内键仍在。
 func (r *Room) KeepLocatorAlive(ctx context.Context) error {
 	if r == nil || r.loc == nil || r.app == nil {
 		return nil
@@ -32,15 +34,13 @@ func (r *Room) KeepLocatorAlive(ctx context.Context) error {
 	}
 
 	r.instMu.Lock()
-	ids := r.owned.ids()
-	owners := make(map[string]string, len(ids))
-	for _, id := range ids {
-		owners[id] = r.owned.owner(id)
-	}
-	r.instMu.Unlock()
+	defer r.instMu.Unlock()
 
-	for _, id := range ids {
-		if err := r.loc.PutOwned(ctx, id, self, owners[id]); err != nil {
+	for _, id := range r.owned.ids() {
+		if !r.owned.has(id) {
+			continue
+		}
+		if err := r.loc.PutOwned(ctx, id, self, r.owned.owner(id)); err != nil {
 			return err
 		}
 	}
