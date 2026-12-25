@@ -584,7 +584,9 @@ func (e *EtcdLocator) List(ctx context.Context) ([]Binding, error) {
 	return out, nil
 }
 
-// Delete 删除 roomId 目录项。
+// Delete 删除 roomId 目录项。etcd 删除成功后才从 owned 图去掉该 roomId，
+// 失败时保留，以便租约重挂仍能续上该键；调用方仍看到删除错误。
+// 持锁直到 etcd 删除结束，避免 reattach 在成功删除后把键写回。
 func (e *EtcdLocator) Delete(ctx context.Context, roomID string) error {
 	if e == nil || e.cli == nil {
 		return fmt.Errorf("room locator closed")
@@ -594,18 +596,17 @@ func (e *EtcdLocator) Delete(ctx context.Context, roomID string) error {
 		return nil
 	}
 	e.mu.Lock()
-	cli := e.cli
-	if e.owned != nil {
-		delete(e.owned, roomID)
-	}
-	e.mu.Unlock()
-	if cli == nil {
+	defer e.mu.Unlock()
+	if e.closed || e.cli == nil {
 		return fmt.Errorf("room locator closed")
 	}
 	ctx, cancel := withLocatorTimeout(ctx)
 	defer cancel()
-	if _, err := cli.Delete(ctx, locatorKey(roomID)); err != nil {
+	if _, err := e.cli.Delete(ctx, locatorKey(roomID)); err != nil {
 		return fmt.Errorf("room locator delete: %w", err)
+	}
+	if e.owned != nil {
+		delete(e.owned, roomID)
 	}
 	return nil
 }
