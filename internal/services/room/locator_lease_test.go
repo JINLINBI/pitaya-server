@@ -436,6 +436,70 @@ func TestFailedDirectoryDeleteKeepsOwnedRoom(t *testing.T) {
 	}
 }
 
+func TestCreateRollbackFailedDeleteDoesNotDropOwnedRoom(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	app.addMemberErr = errString("group add member failed")
+	r := New(app, "connector", nil)
+	r.SetLocator(&failingDeleteLocator{Locator: loc})
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err == nil {
+		t.Fatalf("create should fail when GroupAddMember fails: %+v", created)
+	}
+
+	items, err := loc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("failed rollback delete should leave the directory key, got %d", len(items))
+	}
+	roomID := items[0].RoomID
+	sid, found, err := loc.Lookup(context.Background(), roomID)
+	if err != nil || !found || sid != "room-10" {
+		t.Fatalf("failed delete must keep directory key sid=%q found=%v err=%v", sid, found, err)
+	}
+	if found && !r.owned.has(roomID) {
+		t.Fatal("failed directory delete must not leave lookup succeeding against a room the owner dropped")
+	}
+	if !r.owned.has(roomID) {
+		t.Fatal("failed directory delete during create rollback must keep the room owned")
+	}
+
+	guestCtx, _ := boundStub("bob")
+	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: roomID})
+	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
+		t.Fatalf("lookup after failed create rollback: %+v err=%v", look, err)
+	}
+}
+
+func TestCreateRollbackDeletesDirectoryKey(t *testing.T) {
+	loc := NewMemoryLocator()
+	app := newFakeApp("room-10")
+	app.addMemberErr = errString("group add member failed")
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+
+	ownerCtx, _ := boundStub("alice")
+	created, err := r.Create(ownerCtx, &CreateReq{})
+	if err == nil {
+		t.Fatalf("create should fail when GroupAddMember fails: %+v", created)
+	}
+
+	items, err := loc.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("successful create rollback must delete directory keys, got %+v", items)
+	}
+	if ids := r.owned.ids(); len(ids) != 0 {
+		t.Fatalf("successful create rollback must drop owner registry, got %v", ids)
+	}
+}
+
 func TestCapacityPruneFailedDeleteKeepsOwnedRoom(t *testing.T) {
 	loc := NewMemoryLocator()
 	app := newFakeApp("room-10")
