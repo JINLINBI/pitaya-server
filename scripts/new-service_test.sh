@@ -25,6 +25,7 @@ cp internal/bootstrap/bootstrap.go "$BACKUP/bootstrap.go"
 cp cmd/server/main.go "$BACKUP/server_main.go"
 cp cmd/client/main.go "$BACKUP/client_main.go"
 cp internal/servertypes/types.go "$BACKUP/types.go"
+cp internal/modules/extra.go "$BACKUP/extra.go"
 
 cleanup() {
   rm -rf "$DOMAIN" "$SVC" "$TYPE_DOMAIN" "$TYPE_SVC" "$GROUP_SVC"
@@ -33,6 +34,7 @@ cleanup() {
   cp "$BACKUP/server_main.go" cmd/server/main.go
   cp "$BACKUP/client_main.go" cmd/client/main.go
   cp "$BACKUP/types.go" internal/servertypes/types.go
+  cp "$BACKUP/extra.go" internal/modules/extra.go
   rm -rf "$BACKUP"
 }
 trap cleanup EXIT
@@ -98,6 +100,8 @@ PY
 grep -q "domain/${PROBE}" internal/store/store.go
 grep -q "NewService(st.${PASCAL}, cfg.Get)" internal/bootstrap/bootstrap.go
 grep -q "register${PASCAL}" cmd/server/main.go
+grep -q "p.ModuleOn(\"${PROBE}\")" internal/bootstrap/bootstrap.go
+grep -q "Name: \"${PROBE}\"" internal/modules/extra.go
 grep -q "\"${PROBE}\"" cmd/client/main.go
 echo "  resume ok"
 
@@ -131,6 +135,7 @@ grep -q "Name: \"${TYPE_PROBE}\"" internal/servertypes/types.go
 grep -q "NeedDB: true" internal/servertypes/types.go
 grep -q "if svType == \"${TYPE_PROBE}\"" cmd/server/main.go
 grep -q "registerXzbackend(app, platform)" cmd/server/main.go
+grep -q "Name: \"${TYPE_PROBE}\"" internal/modules/extra.go
 grep -q "{\"${TYPE_PROBE}\", \"${TYPE_PROBE}\"}" cmd/client/main.go
 if grep -A20 "scaffold:account-services:begin" cmd/client/main.go | grep -q "\"${TYPE_PROBE}\""; then
   echo "错误: 独立 type 不应写入 accountColocated" >&2
@@ -158,6 +163,8 @@ grep -q "NeedDB: false" internal/servertypes/types.go
 grep -q "if svType == \"${GROUP_PROBE}\"" cmd/server/main.go
 grep -q "${GROUP_PROBE}.AddStickyRoute" cmd/server/main.go
 grep -q "${GROUP_PROBE}.AttachFrontendLeaveHook" cmd/server/main.go
+grep -q "Name: \"${GROUP_PROBE}\"" internal/modules/extra.go
+grep -q "platform.ModuleOn(\"${GROUP_PROBE}\")" cmd/server/main.go
 if grep -A20 "scaffold:account-services:begin" cmd/client/main.go | grep -q "\"${GROUP_PROBE}\""; then
   echo "错误: group 模板不应写入 accountColocated" >&2
   exit 1
@@ -173,7 +180,7 @@ echo "== go test/build =="
 go test "./internal/domain/${PROBE}/" "./internal/services/${PROBE}/"
 go test "./internal/domain/${TYPE_PROBE}/" "./internal/services/${TYPE_PROBE}/"
 go test "./internal/services/${GROUP_PROBE}/"
-go test ./internal/store/ ./internal/bootstrap/ ./internal/servertypes/ ./internal/platform/env/ ./internal/health/ ./cmd/client/
+go test ./internal/store/ ./internal/bootstrap/ ./internal/servertypes/ ./internal/modules/ ./internal/platform/env/ ./internal/health/ ./cmd/client/ ./cmd/server/
 go build -o /tmp/pitaya-server-scaffold-probe ./cmd/server
 go build -o /tmp/pitaya-client-scaffold-probe ./cmd/client
 

@@ -12,6 +12,19 @@
 #
 # 未打包本文件时（例如当前镜像）回退 Pitaya 内置默认，再由环境变量覆盖。
 # SIGTERM 排空由进程启动时强制打开（DRAIN_TIMEOUT，默认 15s），见 docs/drain-and-limits.md。
+#
+# 玩法模块开关（缺省或省略本段时全部开启）。false 关闭后不注册路由 / Push / 后台任务。
+# 未知模块名、或调用方开启但其依赖关闭时启动失败（不会自动打开依赖）。
+# 环境变量可覆盖：PITAYA_MODULE_SHOP=0 等。详见 README 与 docs/adding-a-service.md。
+# account / connector 始终开启，不可写入本段。
+modules:
+  mailbox: true
+  friends: true
+  inventory: true
+  shop: true
+  roominvite: true
+  party: true
+  room: true
 
 pitaya:
   cluster:

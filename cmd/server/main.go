@@ -11,6 +11,7 @@ import (
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
 	"github.com/JINLINBI/pitaya-server/internal/bootstrap"
 	"github.com/JINLINBI/pitaya-server/internal/health"
+	"github.com/JINLINBI/pitaya-server/internal/modules"
 	"github.com/JINLINBI/pitaya-server/internal/obs"
 	"github.com/JINLINBI/pitaya-server/internal/platform/drain"
 	"github.com/JINLINBI/pitaya-server/internal/platform/env"
@@ -52,12 +53,18 @@ func main() {
 
 	pitayalog.Init(!cluster)
 
-	platform, err := bootstrap.Init(mode, cluster)
+	cfgPath := serverwire.ResolvePitayaConfigPath(*configPath)
+	mods, err := modules.Load(cfgPath)
+	if err != nil {
+		log.Fatalf("modules: %v", err)
+	}
+
+	platform, err := bootstrap.Init(mode, cluster, mods)
 	if err != nil {
 		log.Fatalf("bootstrap: %v", err)
 	}
 	defer platform.Close()
-	log.Printf("platform ready (%s)", platform.Settings.String())
+	log.Printf("platform ready (%s) %s", platform.Settings.String(), mods.Summary())
 
 	hs := health.New()
 	admin := health.AdminHooks{AdminToken: platform.Settings.AdminToken}
@@ -92,7 +99,6 @@ func main() {
 		}
 	}()
 
-	cfgPath := serverwire.ResolvePitayaConfigPath(*configPath)
 	pitayaCfg, err := serverwire.LoadPitayaConfig(cfgPath)
 	if err != nil {
 		log.Fatalf("pitaya config: %v", err)
@@ -219,7 +225,9 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	drain.Attach(builder, gate)
 
 	var app pitaya.Pitaya
-	room.AttachFrontendLeaveHook(builder.SessionPool, &app)
+	if platform.ModuleOn("room") {
+		room.AttachFrontendLeaveHook(builder.SessionPool, &app)
+	}
 	// scaffold:frontend-leave:begin
 	// scaffold:frontend-leave:end
 	app = builder.Build()
@@ -261,7 +269,9 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 
 	var app pitaya.Pitaya
 	// 大厅退组必须在 frontend：backend room.Join 无法注册 session.OnClose。
-	room.AttachFrontendLeaveHook(builder.SessionPool, &app)
+	if platform.ModuleOn("room") {
+		room.AttachFrontendLeaveHook(builder.SessionPool, &app)
+	}
 	// scaffold:frontend-leave:begin
 	// scaffold:frontend-leave:end
 	app = builder.Build()
@@ -271,13 +281,15 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 
 	registerFrontend(app, platform)
 	// 实例房：有 serverId 则 sticky；仅 roomId 时查 etcd 目录再粘到 owner；大厅仍随机。
-	roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
-	if err != nil {
-		log.Fatalf("room locator: %v", err)
-	}
-	defer roomLoc.Close()
-	if err := room.AddStickyRoute(app, roomLoc); err != nil {
-		log.Fatalf("room sticky route: %v", err)
+	if platform.ModuleOn("room") {
+		roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
+		if err != nil {
+			log.Fatalf("room locator: %v", err)
+		}
+		defer roomLoc.Close()
+		if err := room.AddStickyRoute(app, roomLoc); err != nil {
+			log.Fatalf("room sticky route: %v", err)
+		}
 	}
 	// scaffold:frontend-sticky:begin
 	// scaffold:frontend-sticky:end
@@ -313,22 +325,26 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 		registerInventory(app, platform)
 		registerShop(app, platform)
 		// scaffold:account-handlers:end
-		roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
-		if err != nil {
-			log.Fatalf("room locator: %v", err)
+		if platform.ModuleOn("roominvite") || platform.ModuleOn("party") {
+			roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
+			if err != nil {
+				log.Fatalf("room locator: %v", err)
+			}
+			defer roomLoc.Close()
+			registerRoomInvite(app, platform, roominvite.NewClusterGate(app, roomLoc), app)
+			registerParty(app, platform, party.NewClusterGate(roomLoc), app)
 		}
-		defer roomLoc.Close()
-		registerRoomInvite(app, platform, roominvite.NewClusterGate(app, roomLoc), app)
-		registerParty(app, platform, party.NewClusterGate(roomLoc), app)
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	case "room":
-		roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
-		if err != nil {
-			log.Fatalf("room locator: %v", err)
+		if platform.ModuleOn("room") {
+			roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
+			if err != nil {
+				log.Fatalf("room locator: %v", err)
+			}
+			defer roomLoc.Close()
+			registerRoom(app, "connector", platform, roomLoc)
 		}
-		defer roomLoc.Close()
-		registerRoom(app, "connector", platform, roomLoc)
 		log.Printf("room backend started server_id=%s groups=etcd etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	default:
@@ -358,6 +374,9 @@ func registerAccount(app pitaya.Pitaya, platform *bootstrap.Platform) {
 
 // scaffold:register-funcs:begin
 func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
+	if !platform.ModuleOn("mailbox") {
+		return
+	}
 	h := mailbox.New(mailboxDeps(platform))
 	app.Register(h,
 		component.WithName("mailbox"),
@@ -366,6 +385,9 @@ func registerMailbox(app pitaya.Pitaya, platform *bootstrap.Platform) {
 }
 
 func registerFriends(app pitaya.Pitaya, platform *bootstrap.Platform) {
+	if !platform.ModuleOn("friends") {
+		return
+	}
 	h := friends.New(friendsDeps(platform))
 	app.Register(h,
 		component.WithName("friends"),
@@ -374,6 +396,9 @@ func registerFriends(app pitaya.Pitaya, platform *bootstrap.Platform) {
 }
 
 func registerInventory(app pitaya.Pitaya, platform *bootstrap.Platform) {
+	if !platform.ModuleOn("inventory") {
+		return
+	}
 	h := inventory.New(inventoryDeps(platform))
 	app.Register(h,
 		component.WithName("inventory"),
@@ -382,6 +407,9 @@ func registerInventory(app pitaya.Pitaya, platform *bootstrap.Platform) {
 }
 
 func registerShop(app pitaya.Pitaya, platform *bootstrap.Platform) {
+	if !platform.ModuleOn("shop") {
+		return
+	}
 	h := shop.New(shopDeps(platform))
 	app.Register(h,
 		component.WithName("shop"),
@@ -390,6 +418,9 @@ func registerShop(app pitaya.Pitaya, platform *bootstrap.Platform) {
 }
 
 func registerRoomInvite(app pitaya.Pitaya, platform *bootstrap.Platform, rooms roominvite.RoomGate, push roominvite.Pusher) {
+	if !platform.ModuleOn("roominvite") {
+		return
+	}
 	h := roominvite.New(roomInviteDeps(platform, rooms, push))
 	app.Register(h,
 		component.WithName("roominvite"),
@@ -398,6 +429,9 @@ func registerRoomInvite(app pitaya.Pitaya, platform *bootstrap.Platform, rooms r
 }
 
 func registerParty(app pitaya.Pitaya, platform *bootstrap.Platform, rooms party.RoomGate, push party.Pusher) {
+	if !platform.ModuleOn("party") {
+		return
+	}
 	h := party.New(partyDeps(platform, rooms, push))
 	app.Register(h,
 		component.WithName("party"),
@@ -426,6 +460,9 @@ func splitCSV(s string) []string {
 }
 
 func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Platform, loc room.Locator) *room.Room {
+	if platform != nil && !platform.ModuleOn("room") {
+		return nil
+	}
 	var cfgGet func() *gencfg.Tables
 	if platform != nil && platform.Cfg != nil {
 		cfgGet = platform.Cfg.Get

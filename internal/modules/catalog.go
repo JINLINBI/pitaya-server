@@ -1,0 +1,64 @@
+package modules
+
+import "strings"
+
+// Spec 可开关模块及其启动依赖。
+// Requires 中的模块必须同时开启；不会在依赖关闭时自动打开依赖。
+type Spec struct {
+	Name     string
+	Requires []string
+}
+
+// alwaysOn 不可关闭：账户、connector 绑会话、JWT、配置热更、健康检查与管理口。
+var alwaysOn = map[string]struct{}{
+	"account":   {},
+	"connector": {},
+}
+
+// builtins 仓库自带可开关样例。缺省全部开启。
+var builtins = []Spec{
+	{Name: "inventory"},
+	{Name: "friends"},
+	{Name: "mailbox", Requires: []string{"inventory", "friends"}},
+	{Name: "shop", Requires: []string{"inventory"}},
+	{Name: "room"},
+	{Name: "roominvite", Requires: []string{"room", "friends"}},
+	{Name: "party", Requires: []string{"room"}},
+}
+
+func normalize(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
+}
+
+// Catalog 返回内置 + 脚手架登记的可开关模块（副本）。
+func Catalog() []Spec {
+	out := make([]Spec, 0, len(builtins)+len(extraModules))
+	out = append(out, builtins...)
+	out = append(out, extraModules...)
+	return out
+}
+
+func catalogMap() map[string]Spec {
+	m := make(map[string]Spec, len(builtins)+len(extraModules))
+	for _, s := range Catalog() {
+		name := normalize(s.Name)
+		if name == "" {
+			continue
+		}
+		s.Name = name
+		m[name] = s
+	}
+	return m
+}
+
+// AlwaysOn 该名字是否为不可关闭的平台能力。
+func AlwaysOn(name string) bool {
+	_, ok := alwaysOn[normalize(name)]
+	return ok
+}
+
+// Known 该名字是否为已登记的可开关模块。
+func Known(name string) bool {
+	_, ok := catalogMap()[normalize(name)]
+	return ok
+}

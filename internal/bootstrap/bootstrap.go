@@ -15,6 +15,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/domain/roominvite"
 	"github.com/JINLINBI/pitaya-server/internal/domain/shop"
 	// scaffold:domain-imports:end
+	"github.com/JINLINBI/pitaya-server/internal/modules"
 	"github.com/JINLINBI/pitaya-server/internal/platform/auth"
 	cfgmgr "github.com/JINLINBI/pitaya-server/internal/platform/cfg"
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
@@ -31,6 +32,7 @@ type Platform struct {
 	JWT      *auth.JWT
 	DB       *gorm.DB
 	Accounts *account.Service
+	Modules  *modules.Set
 	// scaffold:services:begin
 	Mailbox     *mailbox.Service
 	Friends     *friends.Service
@@ -60,9 +62,16 @@ func (p *Platform) Close() {
 }
 
 // Init 按进程类型初始化平台组件。
-func Init(serverType string, cluster bool) (*Platform, error) {
+// mods 为 nil 时按全部模块开启处理（与缺省配置一致）。
+func Init(serverType string, cluster bool, mods *modules.Set) (*Platform, error) {
 	settings := env.Load()
 	if err := settings.Validate(cluster); err != nil {
+		return nil, err
+	}
+	if mods == nil {
+		mods = modules.AllOn()
+	}
+	if err := mods.Validate(); err != nil {
 		return nil, err
 	}
 	needDB := env.NeedDB(serverType)
@@ -75,6 +84,7 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		Settings:      settings,
 		Cfg:           cfg,
 		JWT:           auth.NewJWT(settings.AuthJWTSecret, 0),
+		Modules:       mods,
 		RegisterLimit: ratelimit.New(settings.RateLimitRegister, settings.RateLimitWindow),
 		LoginLimit:    ratelimit.New(settings.RateLimitLogin, settings.RateLimitWindow),
 		ChatLimit:     ratelimit.New(settings.RateLimitChat, settings.RateLimitWindow),
@@ -104,15 +114,35 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		p.DB = st.DB
 		p.Accounts = account.NewService(st.Accounts, p.JWT, cfg.Get)
 		// scaffold:new-service:begin
-		p.Friends = friends.NewService(st.Friends, cfg.Get)
-		p.Inventory = inventory.NewService(st.Inventory, cfg.Get)
-		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get, p.Inventory, p.Friends)
-		p.Shop = shop.NewService(st.Shop, cfg.Get, p.Inventory)
-		p.RoomInvites = roominvite.NewService(st.RoomInvites, p.Friends)
-		p.Parties = party.NewService(st.Parties, cfg.Get)
+		if p.ModuleOn("friends") {
+			p.Friends = friends.NewService(st.Friends, cfg.Get)
+		}
+		if p.ModuleOn("inventory") {
+			p.Inventory = inventory.NewService(st.Inventory, cfg.Get)
+		}
+		if p.ModuleOn("mailbox") {
+			p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get, p.Inventory, p.Friends)
+		}
+		if p.ModuleOn("shop") {
+			p.Shop = shop.NewService(st.Shop, cfg.Get, p.Inventory)
+		}
+		if p.ModuleOn("roominvite") {
+			p.RoomInvites = roominvite.NewService(st.RoomInvites, p.Friends)
+		}
+		if p.ModuleOn("party") {
+			p.Parties = party.NewService(st.Parties, cfg.Get)
+		}
 		// scaffold:new-service:end
 	}
 	return p, nil
+}
+
+// ModuleOn 模块是否开启。Platform 或 Modules 为 nil 时按缺省全部开启。
+func (p *Platform) ModuleOn(name string) bool {
+	if p == nil || p.Modules == nil {
+		return modules.AllOn().Enabled(name)
+	}
+	return p.Modules.Enabled(name)
 }
 
 func splitCSV(s string) []string {

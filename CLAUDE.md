@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 个人 **Pitaya 游戏服务器框架**起步仓库。当前阶段提供：
 
-- GORM 账户（注册/登录 JWT）+ connector 绑会话 + 大厅聊天 + 邮箱（附件 / 好友邮件）/ 好友 / 背包 / 商店 / 好友邀请进房 / 组队样例；库表走版本化迁移（默认仍 SQLite）
+- GORM 账户（注册/登录 JWT）+ connector 绑会话 + 大厅聊天 + 邮箱（附件 / 好友邮件）/ 好友 / 背包 / 商店 / 好友邀请进房 / 组队样例；库表走版本化迁移（默认仍 SQLite）。样例模块可用 `configs/pitaya.yaml` 的 `modules:` 或 `PITAYA_MODULE_*` 关闭，缺省全开
 - Luban 服务端配置（`gen/cfg` + `data/cfg`）与 HTTP 热重载
 - TCP connector（可多实例）+ room 后端
 - CLI 客户端，可指定不同 `--addr` 验证多容器 hostPort 暴露
@@ -66,7 +66,8 @@ internal/services/room        大厅聊天
 internal/health               /healthz 存活、/readyz 就绪；ADMIN_TOKEN 时 /metrics、cfg 读写、session dump 与 pprof
 internal/obs                  请求 JSON 日志与 bind/join/RPC error 计数
 gen/cfg + data/cfg            Luban 生成物与 JSON 数据（全局限额 + 道具目录 + 商店目录）
-configs/pitaya.yaml           Pitaya 运行时默认（环境变量与 flags 可覆盖）
+configs/pitaya.yaml           Pitaya 运行时默认 + 玩法模块开关（环境变量与 flags 可覆盖）
+internal/modules              模块目录、依赖校验、YAML/环境变量加载
 docs/adding-a-service.md      新服务注册约定
 docs/db-load-layer.md         DB 打开 / 版本化迁移 / 仓储边界 / Postgres·MySQL overlay
 docs/sqlite-backup.md         SQLite 备份与恢复
@@ -108,6 +109,7 @@ CLI / 容器参数（对齐 BTA workload）：
 - `CFG_WATCH`（`1` 时 fsnotify 自动 Reload）
 - `ADMIN_TOKEN`（配置后启用热更 API、`GET /admin/cfg`、`GET /metrics`、session dump 与 pprof；reload 响应带 hash 与 summary）
 - `PITAYA_CONFIG` / `--config`（Pitaya YAML；缺省 `configs/pitaya.yaml`）
+- `PITAYA_MODULE_<NAME>`（覆盖模块开关，如 `PITAYA_MODULE_SHOP=0`；未知名字启动失败）
 - `ALLOW_DEMO_LOGIN`（默认关）
 
 配置热更约定见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)（校验 fail-closed、集群 etcd 持久化 + NATS 广播同一份快照）。

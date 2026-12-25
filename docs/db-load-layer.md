@@ -23,7 +23,7 @@ domain/*/repository   只持有 *gorm.DB，不负责打开/迁移
 
 `platform/db` **不** import `domain/*`。`db.Migrate`（GORM AutoMigrate）仅留给领域单测给单表建结构；**进程启动走版本化迁移**，不再 AutoMigrate。
 
-启动时 `store.Open` 会 `migrate.Up`。`001_init` 使用 `IF NOT EXISTS`，因此历史上由 AutoMigrate 建出的本地 SQLite 库可以直接启动，已有行会保留。
+启动时 `store.Open` 会 `migrate.Up`。`001_init` 使用 `IF NOT EXISTS`，因此历史上由 AutoMigrate 建出的本地 SQLite 库可以直接启动，已有行会保留。关闭某个玩法模块**不会**跳过迁移，也**不会**删对应表。
 
 ## 迁移 runbook
 
