@@ -23,6 +23,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/services/friends"
 	"github.com/JINLINBI/pitaya-server/internal/services/inventory"
 	"github.com/JINLINBI/pitaya-server/internal/services/mailbox"
+	"github.com/JINLINBI/pitaya-server/internal/services/roominvite"
 	"github.com/JINLINBI/pitaya-server/internal/services/shop"
 	// scaffold:service-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/services/room"
@@ -157,6 +158,15 @@ func shopDeps(p *bootstrap.Platform) shop.Deps {
 	return shop.Deps{Shop: p.Shop}
 }
 
+func roomInviteDeps(p *bootstrap.Platform, rooms roominvite.RoomGate, push roominvite.Pusher) roominvite.Deps {
+	return roominvite.Deps{
+		Invites:      p.RoomInvites,
+		Rooms:        rooms,
+		Push:         push,
+		FrontendType: "connector",
+	}
+}
+
 // scaffold:deps:end
 
 func attachSessionDump(hs *health.Server, pool session.SessionPool) {
@@ -217,7 +227,8 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	// scaffold:account-handlers:end
 	// scaffold:monolith-extra-handlers:begin
 	// scaffold:monolith-extra-handlers:end
-	registerRoom(app, "connector", platform, nil)
+	rm := registerRoom(app, "connector", platform, nil)
+	registerRoomInvite(app, platform, roominvite.NewLocalGate(rm), app)
 
 	hs.SetReady(true)
 	log.Printf("monolith listening tcp :%d server_id=%s groups=memory", port, sid)
@@ -291,6 +302,12 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 		registerInventory(app, platform)
 		registerShop(app, platform)
 		// scaffold:account-handlers:end
+		roomLoc, err := room.NewEtcdLocator(splitCSV(os.Getenv("PITAYA_ETCD_ENDPOINTS")))
+		if err != nil {
+			log.Fatalf("room locator: %v", err)
+		}
+		defer roomLoc.Close()
+		registerRoomInvite(app, platform, roominvite.NewClusterGate(app, roomLoc), app)
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	case "room":
@@ -360,6 +377,14 @@ func registerShop(app pitaya.Pitaya, platform *bootstrap.Platform) {
 	)
 }
 
+func registerRoomInvite(app pitaya.Pitaya, platform *bootstrap.Platform, rooms roominvite.RoomGate, push roominvite.Pusher) {
+	h := roominvite.New(roomInviteDeps(platform, rooms, push))
+	app.Register(h,
+		component.WithName("roominvite"),
+		component.WithNameFunc(strings.ToLower),
+	)
+}
+
 // scaffold:register-funcs:end
 
 // registerTypedBackend 注册脚手架挂到独立 --type 上的 handler。
@@ -380,7 +405,7 @@ func splitCSV(s string) []string {
 	return out
 }
 
-func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Platform, loc room.Locator) {
+func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Platform, loc room.Locator) *room.Room {
 	var cfgGet func() *gencfg.Tables
 	if platform != nil && platform.Cfg != nil {
 		cfgGet = platform.Cfg.Get
@@ -399,4 +424,5 @@ func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Pl
 		component.WithName("room"),
 		component.WithNameFunc(strings.ToLower),
 	)
+	return r
 }

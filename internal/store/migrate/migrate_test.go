@@ -26,7 +26,7 @@ func TestUpDownSQLite(t *testing.T) {
 		t.Fatalf("up: %v", err)
 	}
 	st, err := Status(gdb)
-	if err != nil || len(st) != 3 || st[0].Version != 1 || st[1].Version != 2 || st[2].Version != 3 {
+	if err != nil || len(st) != 4 || st[0].Version != 1 || st[1].Version != 2 || st[2].Version != 3 || st[3].Version != 4 {
 		t.Fatalf("status: %+v err=%v", st, err)
 	}
 	if !gdb.Migrator().HasTable("accounts") {
@@ -38,8 +38,20 @@ func TestUpDownSQLite(t *testing.T) {
 	if !gdb.Migrator().HasTable("shop_wallets") {
 		t.Fatal("shop_wallets missing")
 	}
+	if !gdb.Migrator().HasTable("room_invites") {
+		t.Fatal("room_invites missing")
+	}
 	if err := Up(gdb, "sqlite"); err != nil {
 		t.Fatalf("second up: %v", err)
+	}
+	if err := Down(gdb, "sqlite", 1); err != nil {
+		t.Fatalf("down room invite: %v", err)
+	}
+	if gdb.Migrator().HasTable("room_invites") {
+		t.Fatal("room_invites should be dropped")
+	}
+	if !gdb.Migrator().HasTable("shop_wallets") {
+		t.Fatal("shop_wallets should remain after 004 down")
 	}
 	if err := Down(gdb, "sqlite", 1); err != nil {
 		t.Fatalf("down shop: %v", err)
@@ -77,8 +89,8 @@ func TestLoadAllDialects(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", dir, err)
 		}
-		if len(migs) < 3 || migs[0].Version != 1 || migs[1].Version != 2 || migs[2].Version != 3 ||
-			migs[0].Up == "" || migs[2].Down == "" {
+		if len(migs) < 4 || migs[0].Version != 1 || migs[1].Version != 2 || migs[2].Version != 3 || migs[3].Version != 4 ||
+			migs[0].Up == "" || migs[3].Down == "" {
 			t.Fatalf("%s migrations: %+v", dir, migs)
 		}
 	}

@@ -305,6 +305,7 @@ func newRouter(cluster bool) func(string) string {
 		"friends",
 		"inventory",
 		"shop",
+		"roominvite",
 		// scaffold:account-services:end
 	}
 	prefix := map[string]string{

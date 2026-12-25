@@ -1,0 +1,195 @@
+package roominvite
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	friendsdomain "github.com/JINLINBI/pitaya-server/internal/domain/friends"
+	domain "github.com/JINLINBI/pitaya-server/internal/domain/roominvite"
+	"github.com/JINLINBI/pitaya-server/internal/services/handlertest"
+	"github.com/JINLINBI/pitaya-server/internal/store"
+)
+
+type fakeGate struct {
+	mu      sync.Mutex
+	rooms   map[string]fakeRoom
+	members map[string]map[string]struct{}
+}
+
+type fakeRoom struct {
+	serverID string
+	owner    string
+}
+
+func newFakeGate() *fakeGate {
+	return &fakeGate{
+		rooms:   make(map[string]fakeRoom),
+		members: make(map[string]map[string]struct{}),
+	}
+}
+
+func (g *fakeGate) put(roomID, serverID, owner string, members ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.rooms[roomID] = fakeRoom{serverID: serverID, owner: owner}
+	set := make(map[string]struct{})
+	for _, m := range members {
+		set[m] = struct{}{}
+	}
+	g.members[roomID] = set
+}
+
+func (g *fakeGate) drop(roomID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.rooms, roomID)
+	delete(g.members, roomID)
+}
+
+func (g *fakeGate) Lookup(_ context.Context, roomID string) (string, string, bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, ok := g.rooms[roomID]
+	if !ok {
+		return "", "", false, nil
+	}
+	return r.serverID, r.owner, true, nil
+}
+
+func (g *fakeGate) IsMember(_ context.Context, roomID, uid string) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, ok := g.members[roomID][uid]
+	return ok, nil
+}
+
+type fakePush struct {
+	mu    sync.Mutex
+	uids  []string
+	route string
+}
+
+func (p *fakePush) SendPushToUsers(route string, _ interface{}, uids []string, _ string) ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.route = route
+	p.uids = append([]string(nil), uids...)
+	return nil, nil
+}
+
+func setupInvite(t *testing.T) (*Handler, *friendsdomain.Service, *fakeGate, *fakePush) {
+	t.Helper()
+	st, err := store.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr := friendsdomain.NewService(st.Friends, nil)
+	gate := newFakeGate()
+	push := &fakePush{}
+	h := New(Deps{
+		Invites:      domain.NewService(st.RoomInvites, fr),
+		Rooms:        gate,
+		Push:         push,
+		FrontendType: "connector",
+	})
+	return h, fr, gate, push
+}
+
+func befriendHandler(t *testing.T, fr *friendsdomain.Service, a, b string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := fr.Request(ctx, a, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := fr.Accept(ctx, b, a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInviteAcceptEnterPath(t *testing.T) {
+	h, fr, gate, push := setupInvite(t)
+	gate.put("room-1", "room-10", "alice", "alice", "bob")
+	befriendHandler(t, fr, "alice", "carol")
+
+	unauth, err := h.Invite(handlertest.Unbound(), &InviteReq{RoomID: "room-1", UID: "carol"})
+	if err != nil || unauth.Code != 401 {
+		t.Fatalf("unbound: %+v err=%v", unauth, err)
+	}
+
+	alice := handlertest.Bound("alice")
+	inv, err := h.Invite(alice, &InviteReq{RoomID: "room-1", UID: "carol"})
+	if err != nil || inv.Code != 200 || inv.RoomID != "room-1" || inv.ServerID != "room-10" {
+		t.Fatalf("owner invite: %+v err=%v", inv, err)
+	}
+	if push.route != "onRoomInvite" || len(push.uids) != 1 || push.uids[0] != "carol" {
+		t.Fatalf("push: %+v", push)
+	}
+
+	carol := handlertest.Bound("carol")
+	list, err := h.List(carol)
+	if err != nil || list.Code != 200 || len(list.Invites) != 1 || list.Invites[0].RoomID != "room-1" {
+		t.Fatalf("list: %+v err=%v", list, err)
+	}
+
+	acc, err := h.Accept(carol, &AcceptReq{RoomID: "room-1"})
+	if err != nil || acc.Code != 200 || acc.RoomID != "room-1" || acc.ServerID != "room-10" {
+		t.Fatalf("accept: %+v err=%v", acc, err)
+	}
+
+	// 成员也可邀请。
+	befriendHandler(t, fr, "bob", "dave")
+	bobInv, err := h.Invite(handlertest.Bound("bob"), &InviteReq{RoomID: "room-1", UID: "dave"})
+	if err != nil || bobInv.Code != 200 {
+		t.Fatalf("member invite: %+v err=%v", bobInv, err)
+	}
+}
+
+func TestInviteRejects(t *testing.T) {
+	h, fr, gate, _ := setupInvite(t)
+	gate.put("room-1", "room-10", "alice", "alice")
+	alice := handlertest.Bound("alice")
+
+	stranger, err := h.Invite(alice, &InviteReq{RoomID: "room-1", UID: "erin"})
+	if err != nil || stranger.Code != 403 || stranger.Msg != "not friends" {
+		t.Fatalf("stranger: %+v err=%v", stranger, err)
+	}
+
+	if _, err := fr.Request(context.Background(), "alice", "frank"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := h.Invite(alice, &InviteReq{RoomID: "room-1", UID: "frank"})
+	if err != nil || pending.Code != 403 || pending.Msg != "not friends" {
+		t.Fatalf("pending: %+v err=%v", pending, err)
+	}
+
+	befriendHandler(t, fr, "gina", "alice")
+	nonMember, err := h.Invite(handlertest.Bound("gina"), &InviteReq{RoomID: "room-1", UID: "alice"})
+	if err != nil || nonMember.Code != 403 || nonMember.Msg != "not room member" {
+		t.Fatalf("non-member: %+v err=%v", nonMember, err)
+	}
+
+	missing, err := h.Invite(alice, &InviteReq{RoomID: "no-such", UID: "frank"})
+	if err != nil || missing.Code != 404 {
+		t.Fatalf("missing room: %+v err=%v", missing, err)
+	}
+
+	noInv, err := h.Accept(handlertest.Bound("erin"), &AcceptReq{RoomID: "room-1"})
+	if err != nil || noInv.Code != 403 || noInv.Msg != "no invite" {
+		t.Fatalf("accept without invite: %+v err=%v", noInv, err)
+	}
+}
+
+func TestAcceptRejectsGoneRoom(t *testing.T) {
+	h, fr, gate, _ := setupInvite(t)
+	gate.put("room-1", "room-10", "alice", "alice")
+	befriendHandler(t, fr, "alice", "carol")
+	if inv, err := h.Invite(handlertest.Bound("alice"), &InviteReq{RoomID: "room-1", UID: "carol"}); err != nil || inv.Code != 200 {
+		t.Fatalf("invite: %+v err=%v", inv, err)
+	}
+	gate.drop("room-1")
+	acc, err := h.Accept(handlertest.Bound("carol"), &AcceptReq{RoomID: "room-1"})
+	if err != nil || acc.Code != 404 || acc.Msg != "room not found" {
+		t.Fatalf("gone room: %+v err=%v", acc, err)
+	}
+}

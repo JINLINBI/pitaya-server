@@ -11,6 +11,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	"github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	"github.com/JINLINBI/pitaya-server/internal/domain/mailbox"
+	"github.com/JINLINBI/pitaya-server/internal/domain/roominvite"
 	"github.com/JINLINBI/pitaya-server/internal/domain/shop"
 	// scaffold:domain-imports:end
 	"github.com/JINLINBI/pitaya-server/internal/platform/auth"
@@ -30,10 +31,11 @@ type Platform struct {
 	DB       *gorm.DB
 	Accounts *account.Service
 	// scaffold:services:begin
-	Mailbox   *mailbox.Service
-	Friends   *friends.Service
-	Inventory *inventory.Service
-	Shop      *shop.Service
+	Mailbox     *mailbox.Service
+	Friends     *friends.Service
+	Inventory   *inventory.Service
+	Shop        *shop.Service
+	RoomInvites *roominvite.Service
 	// scaffold:services:end
 	RegisterLimit *ratelimit.Limiter
 	LoginLimit    *ratelimit.Limiter
@@ -104,6 +106,7 @@ func Init(serverType string, cluster bool) (*Platform, error) {
 		p.Inventory = inventory.NewService(st.Inventory, cfg.Get)
 		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get, p.Inventory, p.Friends)
 		p.Shop = shop.NewService(st.Shop, cfg.Get, p.Inventory)
+		p.RoomInvites = roominvite.NewService(st.RoomInvites, p.Friends)
 		// scaffold:new-service:end
 	}
 	return p, nil

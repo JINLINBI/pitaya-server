@@ -2,7 +2,7 @@
 
 个人游戏服务器框架（[Pitaya](https://github.com/topfreegames/pitaya) + GORM + Luban 配置热更）。
 
-提供：**账户注册/登录（JWT）**、**connector 绑会话**、大厅聊天、**邮箱 / 好友 / 背包 / 商店示例玩法**，以及单体 / 集群（connector × N + account + room）部署。
+提供：**账户注册/登录（JWT）**、**connector 绑会话**、大厅聊天、**邮箱 / 好友 / 背包 / 商店 / 好友邀请进房示例玩法**，以及单体 / 集群（connector × N + account + room）部署。
 
 约定见 [CLAUDE.md](./CLAUDE.md)。新增业务照抄 [docs/adding-a-service.md](./docs/adding-a-service.md)。
 
@@ -131,7 +131,8 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 5. 示例：`friends.request` / `friends.accept` / `friends.list` / `friends.remove`
 6. 示例：`inventory.grant`（非 production）/ `inventory.list` / `inventory.consume`
 7. 示例：`shop.list` / `shop.buy`（扣 Luban 起始货币并入账背包；无生产发币路由）
-8. Push：`onMessage` / `onNewUser` / `onMembers`
+8. 示例：`roominvite.invite` / `roominvite.list` / `roominvite.accept`（房主或当前成员邀请已接受好友；受邀者凭邀请取 `roomId` 后仍走 `room.enter`）
+9. Push：`onMessage` / `onNewUser` / `onMembers` / `onRoomInvite`
 
 集群（CLI 加 `--cluster`，映射为三元组 `serverType.service.method`）：
 
@@ -139,7 +140,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 - `connector.bind`（仍在 frontend）
 - `room.room.join` / `room.room.message`
 - 实例房：`room.room.create` / `lookup` / `enter` / `say` / `exit` / `kick`（`enter` 等可只带 `roomId`，也可继续带 `serverId` sticky）
-- `account.mailbox.*` / `account.friends.*` / `account.inventory.*` / `account.shop.*`（与 account 同进程）
+- `account.mailbox.*` / `account.friends.*` / `account.inventory.*` / `account.shop.*` / `account.roominvite.*`（与 account 同进程）
 
 ## BTA 应用模板
 
