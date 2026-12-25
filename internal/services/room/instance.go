@@ -415,14 +415,19 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	return &JoinResponse{Code: 200, Result: "success"}, nil
 }
 
-// Exit 离开实例房；须是该房成员；仅当退出的是会话当前房时清 session。
+// Exit 离开实例房；须会话当前房绑定对准该 roomId，且调用者仍在组内。
+// 失败的 Create/Enter 会解开绑定；退组失败时玩家可能仍留在 Group 里，不得仅凭成员关系或已知 roomId 离开，也不得因此回收空房。
+// 省略 roomId 时用会话当前实例房。仅当退出的是会话当前房时清 session。
 // GroupRemoveMember 失败时不得解开绑定或报成功，以便重试 exit 或断线钩子仍能按会话 roomId 退组。
-// 显式 exit 且空房时才回收 Group / registry / 目录。
+// 显式 exit 且空房时才回收 Group / registry / 目录。owner 进程重启后 uidRoom 不重建，仍绑在该房且仍在组内的会话可以继续 exit。
 func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
 		code, msg := sessionx.AuthReject(err)
 		return &JoinResponse{Code: code, Result: msg}, nil
+	}
+	if req == nil {
+		return &JoinResponse{Code: 400, Result: "roomId required"}, nil
 	}
 	if r.serverMismatch(req.ServerID) {
 		return &JoinResponse{Code: 404, Result: "serverId mismatch"}, nil
@@ -434,6 +439,9 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	}
 	if roomID == "" {
 		return &JoinResponse{Code: 400, Result: "roomId required"}, nil
+	}
+	if sessionInstRoomID(s) != roomID {
+		return &JoinResponse{Code: 403, Result: "not in room"}, nil
 	}
 
 	r.instMu.Lock()
