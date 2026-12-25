@@ -122,18 +122,18 @@ BTA / compose 本切片不加该 workload。
 
 样例与脚手架服务都走同一套启动开关（静态构建，无热插拔）。缺省全部开启。关闭后不注册该模块的路由、Push 与后台任务；调用其路由表现为未知路由。库表迁移仍执行，不删表。
 
-配置写在 `configs/pitaya.yaml` 的 `modules:` 段，或环境变量 `PITAYA_MODULE_<NAME>`（如 `PITAYA_MODULE_QUEST=0`）。未知名字、非法布尔值、或依赖不一致时启动失败。`account` 与 `connector` 不可关闭。
+配置写在 `configs/pitaya.yaml` 的 `modules:` 段，或环境变量 `PITAYA_MODULE_<NAME>`（如 `PITAYA_MODULE_QUEST=0`）。未知名字、非法布尔值、或依赖不一致时启动失败。`account` 与 `connector` 不可关闭。某 `--type` 若没有任何该角色应当服务的已开启模块，启动失败（集群 `--type room` 在 `room` 关闭时失败；独立 `--type` 在其模块全关时失败）。`account` / `connector` / `monolith` 仍保留始终开启的平台能力，样例全关也可启动。不会自动打开已关闭的模块。
 
 内置依赖：
 
 - `shop` 需要 `inventory`
 - `roominvite` 需要 `room` 和 `friends`
 - `party` 需要 `room`
-- `mailbox` 无启动依赖。`inventory` 关闭时仍可无附件邮件；附件 send / claim 失败。`friends` 关闭时仍可发给自己，发给他人拒绝。集群 `--type room` 要求 `room` 开启
+- `mailbox` 无启动依赖。`inventory` 关闭时仍可无附件邮件；附件 send / claim 失败。`friends` 关闭时仍可发给自己，发给他人拒绝。集群 `--type room` 要求 `room` 开启。独立 `--type` 要求至少有一个挂在该 type 上的模块开启
 
 `make new-service` 会：
 
-1. 把服务名写入 `internal/modules/extra.go`（缺省开启）
+1. 把服务名与 Host（集群 `--type`，默认 `account`）写入 `internal/modules/extra.go`（缺省开启）
 2. 在 bootstrap 里用 `p.ModuleOn("<name>")` 包住 `NewService`
 3. 在 `register<Name>` 开头若模块关闭则直接返回（group 模板还会按开关挂 leave hook / sticky）
 
@@ -150,7 +150,7 @@ modules:
   party: false
 ```
 
-可以关掉 `shop` / `inventory` / `friends` 仍保留 `mailbox`。关 `inventory` 时必须同时关 `shop`。关 `friends` 时必须同时关 `roominvite`。关 `room` 时必须同时关 `roominvite` 与 `party`；集群 `--type room` 不能在 `room` 关闭时启动。关 `shop` 不必关 `inventory`。
+可以关掉 `shop` / `inventory` / `friends` 仍保留 `mailbox`。关 `inventory` 时必须同时关 `shop`。关 `friends` 时必须同时关 `roominvite`。关 `room` 时必须同时关 `roominvite` 与 `party`；集群 `--type room` 不能在 `room` 关闭时启动。独立 `--type` 不能在其模块全部关闭时启动。`account` / `connector` / 单体在样例全关时仍可启动。关 `shop` 不必关 `inventory`。
 
 ## 1. Domain（`internal/domain/<name>/`）
 

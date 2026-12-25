@@ -258,6 +258,136 @@ func TestDefaultAllOnRegistersCurrentRoutes(t *testing.T) {
 	}
 }
 
+func TestDisabledSampleModuleRoutesAreUnknown(t *testing.T) {
+	cases := []struct {
+		name    string
+		env     map[string]string
+		gone    []string
+		liveOff string
+		stay    []string
+		liveOn  string
+	}{
+		{
+			name:    "mailbox",
+			env:     map[string]string{"PITAYA_MODULE_MAILBOX": "0"},
+			gone:    []string{"mailbox.send", "mailbox.list", "mailbox.markread", "mailbox.claim"},
+			liveOff: "mailbox.list",
+			stay:    []string{"account.register", "connector.bind", "friends.list", "shop.list", "room.join"},
+			liveOn:  "shop.list",
+		},
+		{
+			name: "friends",
+			env: map[string]string{
+				"PITAYA_MODULE_FRIENDS":    "0",
+				"PITAYA_MODULE_ROOMINVITE": "0",
+			},
+			gone:    []string{"friends.request", "friends.accept", "friends.list", "friends.remove"},
+			liveOff: "friends.list",
+			stay:    []string{"account.register", "connector.bind", "mailbox.send", "shop.list", "room.join"},
+			liveOn:  "mailbox.send",
+		},
+		{
+			name: "inventory",
+			env: map[string]string{
+				"PITAYA_MODULE_INVENTORY": "0",
+				"PITAYA_MODULE_SHOP":      "0",
+			},
+			gone:    []string{"inventory.grant", "inventory.list", "inventory.consume"},
+			liveOff: "inventory.list",
+			stay:    []string{"account.register", "connector.bind", "mailbox.send", "friends.list", "room.join"},
+			liveOn:  "mailbox.list",
+		},
+		{
+			name:    "shop",
+			env:     map[string]string{"PITAYA_MODULE_SHOP": "0"},
+			gone:    []string{"shop.list", "shop.buy"},
+			liveOff: "shop.list",
+			stay:    []string{"account.register", "connector.bind", "inventory.list", "mailbox.send", "room.join"},
+			liveOn:  "inventory.list",
+		},
+		{
+			name:    "roominvite",
+			env:     map[string]string{"PITAYA_MODULE_ROOMINVITE": "0"},
+			gone:    []string{"roominvite.invite", "roominvite.list", "roominvite.accept"},
+			liveOff: "roominvite.list",
+			stay:    []string{"account.register", "connector.bind", "friends.list", "party.get", "room.join"},
+			liveOn:  "party.get",
+		},
+		{
+			name:    "party",
+			env:     map[string]string{"PITAYA_MODULE_PARTY": "0"},
+			gone:    []string{"party.create", "party.invite", "party.accept", "party.get", "party.leave", "party.enter"},
+			liveOff: "party.get",
+			stay:    []string{"account.register", "connector.bind", "roominvite.list", "room.join", "mailbox.send"},
+			liveOn:  "roominvite.list",
+		},
+		{
+			name: "room",
+			env: map[string]string{
+				"PITAYA_MODULE_ROOM":       "0",
+				"PITAYA_MODULE_ROOMINVITE": "0",
+				"PITAYA_MODULE_PARTY":      "0",
+			},
+			gone:    []string{"room.join", "room.message", "room.create", "room.lookup", "room.enter", "room.say", "room.exit", "room.kick"},
+			liveOff: "room.join",
+			stay:    []string{"account.register", "connector.bind", "mailbox.send", "shop.list", "friends.list"},
+			liveOn:  "shop.list",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			mods, err := modules.Load(filepath.Join(t.TempDir(), "missing.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mods.Enabled(tc.name) {
+				t.Fatalf("%s should be off", tc.name)
+			}
+			p := initTestPlatform(t, mods)
+			live := startLiveMonolith(t, p)
+			routes := documentedRoutes(t, live.app)
+			for _, r := range tc.gone {
+				if hasRoute(routes, r) {
+					t.Errorf("disabled %s should be absent: %s (have %v)", tc.name, r, keys(routes))
+				}
+			}
+			for _, r := range tc.stay {
+				if !hasRoute(routes, r) {
+					t.Errorf("route %s should stay when %s is off: %v", r, tc.name, keys(routes))
+				}
+			}
+
+			data, unknown, err := requestRoute(t, live.addr, tc.liveOff, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !unknown {
+				t.Fatalf("disabled %s should look like unknown route, got %s", tc.liveOff, data)
+			}
+
+			data, unknown, err = requestRoute(t, live.addr, tc.liveOn, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if unknown {
+				t.Fatalf("enabled %s should stay registered, got unknown: %s", tc.liveOn, data)
+			}
+
+			data, unknown, err = requestRoute(t, live.addr, "account.login", []byte(`{"username":"nobody","password":"secret"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if unknown {
+				t.Fatalf("account.login should stay registered, got unknown: %s", data)
+			}
+		})
+	}
+}
+
 func TestShopOffRemovesShopRoutes(t *testing.T) {
 	t.Setenv("PITAYA_MODULE_SHOP", "0")
 	mods, err := modules.Load(filepath.Join(t.TempDir(), "missing.yaml"))

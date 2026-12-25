@@ -4,9 +4,11 @@ import "strings"
 
 // Spec 可开关模块及其启动依赖。
 // Requires 中的模块必须同时开启；不会在依赖关闭时自动打开依赖。
+// Host 是集群里注册该模块的 --type；空则按名字推断（room→room，与独立 backend 同名→该 type，否则 account）。
 type Spec struct {
 	Name     string
 	Requires []string
+	Host     string
 }
 
 // alwaysOn 不可关闭：账户、connector 绑会话、JWT、配置热更、健康检查与管理口。
@@ -17,13 +19,13 @@ var alwaysOn = map[string]struct{}{
 
 // builtins 仓库自带可开关样例。缺省全部开启。
 var builtins = []Spec{
-	{Name: "inventory"},
-	{Name: "friends"},
-	{Name: "mailbox"},
-	{Name: "shop", Requires: []string{"inventory"}},
-	{Name: "room"},
-	{Name: "roominvite", Requires: []string{"room", "friends"}},
-	{Name: "party", Requires: []string{"room"}},
+	{Name: "inventory", Host: "account"},
+	{Name: "friends", Host: "account"},
+	{Name: "mailbox", Host: "account"},
+	{Name: "shop", Requires: []string{"inventory"}, Host: "account"},
+	{Name: "room", Host: "room"},
+	{Name: "roominvite", Requires: []string{"room", "friends"}, Host: "account"},
+	{Name: "party", Requires: []string{"room"}, Host: "account"},
 }
 
 func normalize(name string) string {

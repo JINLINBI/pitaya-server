@@ -153,6 +153,100 @@ func TestValidateProcessRoomTypeRequiresRoom(t *testing.T) {
 	}
 }
 
+func allSwitchableOff() *Set {
+	s := AllOn()
+	for _, spec := range Catalog() {
+		s.enabled[normalize(spec.Name)] = false
+	}
+	return s
+}
+
+func TestValidateProcessKeepsAlwaysOnPlatform(t *testing.T) {
+	off := allSwitchableOff()
+	for _, typ := range []string{"account", "connector", "monolith", "standalone"} {
+		if err := ValidateProcess(typ, off); err != nil {
+			t.Fatalf("%s should start with only always-on surfaces: %v", typ, err)
+		}
+	}
+	if err := ValidateProcess("room", off); err == nil {
+		t.Fatal("--type room with room off should fail")
+	} else if !strings.Contains(err.Error(), "--type room requires module room") {
+		t.Fatalf("error: %v", err)
+	}
+}
+
+func withExtraModules(t *testing.T, extras []Spec) {
+	t.Helper()
+	old := extraModules
+	extraModules = extras
+	t.Cleanup(func() { extraModules = old })
+}
+
+func TestValidateProcessExtraTypeRequiresEnabledModule(t *testing.T) {
+	withExtraModules(t, []Spec{{Name: "quest", Host: "quest"}})
+
+	if err := ValidateProcess("quest", AllOn()); err != nil {
+		t.Fatalf("quest on: %v", err)
+	}
+
+	off := AllOn()
+	off.enabled["quest"] = false
+	if err := ValidateProcess("quest", off); err == nil {
+		t.Fatal("independent --type with its modules off should fail")
+	} else if !strings.Contains(err.Error(), "--type quest has no enabled module to serve") {
+		t.Fatalf("error: %v", err)
+	}
+	if err := ValidateProcess("account", off); err != nil {
+		t.Fatalf("account still has always-on account: %v", err)
+	}
+	if err := ValidateProcess("monolith", off); err != nil {
+		t.Fatalf("monolith still has always-on surfaces: %v", err)
+	}
+	if off.Enabled("quest") {
+		t.Fatal("ValidateProcess must not auto-enable quest")
+	}
+}
+
+func TestValidateProcessExtraTypeAnyEnabledModule(t *testing.T) {
+	withExtraModules(t, []Spec{
+		{Name: "quest", Host: "quest"},
+		{Name: "guild", Host: "quest"},
+	})
+
+	bothOff := AllOn()
+	bothOff.enabled["quest"] = false
+	bothOff.enabled["guild"] = false
+	if err := ValidateProcess("quest", bothOff); err == nil {
+		t.Fatal("shared --type with every hosted module off should fail")
+	} else if !strings.Contains(err.Error(), "--type quest has no enabled module to serve") {
+		t.Fatalf("error: %v", err)
+	}
+
+	oneOn := AllOn()
+	oneOn.enabled["quest"] = false
+	if err := ValidateProcess("quest", oneOn); err != nil {
+		t.Fatalf("one hosted module on should start: %v", err)
+	}
+}
+
+func TestValidateProcessDoesNotAutoEnable(t *testing.T) {
+	s := AllOn()
+	s.enabled["inventory"] = false
+	s.enabled["shop"] = true
+	if err := s.Validate(); err == nil {
+		t.Fatal("shop on + inventory off should still fail dependency check")
+	}
+	if s.Enabled("inventory") {
+		t.Fatal("Validate must not auto-enable inventory")
+	}
+	if err := ValidateProcess("account", s); err != nil {
+		t.Fatalf("process check is separate from dependency check: %v", err)
+	}
+	if s.Enabled("inventory") {
+		t.Fatal("ValidateProcess must not auto-enable inventory")
+	}
+}
+
 func TestLoadPartyNeedsRoom(t *testing.T) {
 	path := writeYAML(t, "modules:\n  room: false\n  roominvite: false\n")
 	_, err := Load(path)

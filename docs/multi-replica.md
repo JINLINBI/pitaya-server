@@ -1,6 +1,6 @@
 # 多副本运营心智（connector / room / account）
 
-本文说明本仓集群下「加副本」时什么能扩、什么会坏、怎么验收。玩法模块开关见 README「模块开关」：各副本须使用同一套 `modules:` / `PITAYA_MODULE_*`；关 `room` 时须同时关 `roominvite` 与 `party`，且集群 `--type room` 不能在 `room` 关闭时启动。
+本文说明本仓集群下「加副本」时什么能扩、什么会坏、怎么验收。玩法模块开关见 README「模块开关」：各副本须使用同一套 `modules:` / `PITAYA_MODULE_*`；关 `room` 时须同时关 `roominvite` 与 `party`，且集群 `--type room` 不能在 `room` 关闭时启动。独立 `--type` 在其模块全关时也不能启动。
 
 ## 一句话结论
 
