@@ -11,11 +11,12 @@ import (
 )
 
 type fakeApp struct {
-	id         string
-	mu         sync.Mutex
-	groups     map[string]map[string]struct{}
-	broadcasts []fakeBroadcast
-	pushes     []fakePush
+	id           string
+	mu           sync.Mutex
+	groups       map[string]map[string]struct{}
+	broadcasts   []fakeBroadcast
+	pushes       []fakePush
+	addMemberErr error
 }
 
 type fakeBroadcast struct {
@@ -54,6 +55,9 @@ func (f *fakeApp) GroupDelete(_ context.Context, groupName string) error {
 func (f *fakeApp) GroupAddMember(_ context.Context, groupName, uid string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.addMemberErr != nil {
+		return f.addMemberErr
+	}
 	g, ok := f.groups[groupName]
 	if !ok {
 		g = make(map[string]struct{})
