@@ -54,7 +54,7 @@ func removeFrontendSessionGroups(app groupMemberRemover, s session.Session) {
 // 同时清理大厅 lobby 与会话上记录的实例房成员；**不**删除空的 inst Group，
 // 以便 create 后客户端断开仍保留房间供他人 enter（空房由 owner 进程 Exit / Create 容量回收）。
 // 若当前房绑定已解开但退组尚未成功，仍按 SessionInstLeaveRoomID 补退。
-// 成功 Create/Enter 会清掉上一次失败回滚留下的补退标记，断线只退会话当前房。
+// 成功 Create/Enter 后，若玩家已不在补退标记指向的旧房，会清掉该陈旧标记；仍是 leftover 成员时保留，断线继续补退。
 // appPtr 在 Build 后赋值；关闭时若尚未 Build 则跳过。
 func AttachFrontendLeaveHook(pool session.SessionPool, appPtr *pitaya.Pitaya) {
 	if pool == nil || appPtr == nil {
