@@ -45,6 +45,65 @@ func TestLobbyJoinMessageRequiresBind(t *testing.T) {
 	}
 }
 
+func TestLobbyMessageRejectsUnbound(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.Init()
+
+	r.Message(handlertest.Unbound(), &UserMessage{Content: "should drop"})
+	if app.broadcastCount("onMessage") != 0 {
+		t.Fatalf("unbound message should not broadcast, got %d", app.broadcastCount("onMessage"))
+	}
+	r.Message(context.Background(), &UserMessage{Content: "no session"})
+	if app.broadcastCount("onMessage") != 0 {
+		t.Fatalf("missing session should not broadcast, got %d", app.broadcastCount("onMessage"))
+	}
+}
+
+func TestLobbyMessageRejectsBoundNotJoined(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.Init()
+
+	ctx, _ := boundStub("alice")
+	r.Message(ctx, &UserMessage{Name: "spoof", Content: "not in lobby"})
+	if app.broadcastCount("onMessage") != 0 {
+		t.Fatalf("bound but not joined should not broadcast, got %d", app.broadcastCount("onMessage"))
+	}
+	in, err := app.GroupContainsMember(ctx, LobbyGroup, "alice")
+	if err != nil || in {
+		t.Fatalf("message must not auto-join lobby in=%v err=%v", in, err)
+	}
+}
+
+func TestLobbyMessageSucceedsWhenJoined(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.Init()
+
+	ctx, sess := boundStub("alice")
+	if err := sess.Set("username", "Alice"); err != nil {
+		t.Fatal(err)
+	}
+	joined, err := r.Join(ctx)
+	if err != nil || joined.Code != 200 {
+		t.Fatalf("join: %+v err=%v", joined, err)
+	}
+
+	r.Message(ctx, &UserMessage{Name: "spoof", Content: "hello lobby"})
+	if app.broadcastCount("onMessage") != 1 {
+		t.Fatalf("joined message broadcasts=%d", app.broadcastCount("onMessage"))
+	}
+
+	if err := app.GroupRemoveMember(ctx, LobbyGroup, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	r.Message(ctx, &UserMessage{Content: "after leave"})
+	if app.broadcastCount("onMessage") != 1 {
+		t.Fatalf("left lobby should not broadcast, got %d", app.broadcastCount("onMessage"))
+	}
+}
+
 func TestInstanceRoutesRequireBind(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)

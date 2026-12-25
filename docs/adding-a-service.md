@@ -173,7 +173,7 @@ deps.go                 # type Deps struct { ... }  — 不依赖 bootstrap
 <name>_handler_test.go  # handler 集成测模板（不启完整 Pitaya）
 ```
 
-Handler 集成测模板在 `internal/services/handlertest`：`Bound(uid)` / `Unbound()` 构造会话 ctx。金样：`internal/services/mailbox/mailbox_handler_test.go`（未登录 401、绑定后 send/list、另一玩家看不到邮件）。`friends` / `inventory` / `shop` / `roominvite` / `party` 与大厅 `room.join` 同样有绑定/未绑定覆盖。脚手架会生成 `<name>_handler_test.go`，实现业务后把断言换成真实路由。
+Handler 集成测模板在 `internal/services/handlertest`：`Bound(uid)` / `Unbound()` 构造会话 ctx。金样：`internal/services/mailbox/mailbox_handler_test.go`（未登录 401、绑定后 send/list、另一玩家看不到邮件）。`friends` / `inventory` / `shop` / `roominvite` / `party` 与大厅 `room.join` / `room.message` 同样有绑定/未绑定覆盖；`room.message` 另须已 `room.join`。脚手架会生成 `<name>_handler_test.go`，实现业务后把断言换成真实路由。
 
 ```go
 type Deps struct {

@@ -193,7 +193,8 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 	return &JoinResponse{Code: 200, Result: "success"}, nil
 }
 
-// Message 广播聊天消息（展示名取自会话，忽略客户端 name 防冒充）。
+// Message 广播大厅聊天。须已绑定且已 room.join；展示名取自会话，忽略客户端 name 防冒充。
+// 未进大厅的已绑定会话与实例房 Say 非成员一样丢弃，不广播。
 func (r *Room) Message(ctx context.Context, msg *UserMessage) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -202,7 +203,12 @@ func (r *Room) Message(ctx context.Context, msg *UserMessage) {
 	if !r.allowChat(s, "room.message") {
 		return
 	}
-	name := s.UID()
+	uid := s.UID()
+	in, err := r.app.GroupContainsMember(ctx, groupName, uid)
+	if err != nil || !in {
+		return
+	}
+	name := uid
 	if v := s.Get("username"); v != nil {
 		if uname, ok := v.(string); ok && strings.TrimSpace(uname) != "" {
 			name = strings.TrimSpace(uname)
