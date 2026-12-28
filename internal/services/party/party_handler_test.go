@@ -58,6 +58,14 @@ func (g *fakeGate) Lookup(_ context.Context, roomID string) (string, string, boo
 	return r.serverID, r.owner, true, nil
 }
 
+// IsMember 默认把房主视为仍在组内的成员。
+func (g *fakeGate) IsMember(_ context.Context, roomID, uid string) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, ok := g.rooms[roomID]
+	return ok && r.owner == uid, nil
+}
+
 type fakePush struct {
 	mu     sync.Mutex
 	uids   []string

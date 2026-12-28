@@ -351,7 +351,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 			defer roomLoc.Close()
 			ownerBinds := room.NewClusterOwnerBindChecker(app)
 			registerRoomInvite(app, platform, roominvite.WithOwnerBindCheck(roominvite.NewClusterGate(app, roomLoc), ownerBinds), app)
-			registerParty(app, platform, party.WithOwnerBindCheck(party.NewClusterGate(roomLoc), ownerBinds), app)
+			registerParty(app, platform, party.WithOwnerBindCheck(party.NewClusterGate(app, roomLoc), ownerBinds), app)
 		}
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)

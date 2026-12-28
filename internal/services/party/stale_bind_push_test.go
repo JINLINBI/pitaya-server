@@ -54,7 +54,7 @@ func TestStaleConnectorBindCannotPartyEnter(t *testing.T) {
 			rooms.SetLocator(keepPartyDirectory{loc})
 			h := setupLocalParty(t, rooms)
 			if mode == "cluster" {
-				h = setupClusterParty(t, loc)
+				h = setupClusterParty(t, app, loc)
 			}
 			alice := &partyConnector{uid: "alice", front: map[string]interface{}{}, fail: 2}
 			app.membersErr = errors.New("members failed")
@@ -105,7 +105,7 @@ func TestClusterPartyEnterConsultsOwnerBindCheck(t *testing.T) {
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
-	h := setupClusterParty(t, loc)
+	h := setupClusterParty(t, app, loc)
 	check := &ownerBindCheck{revoked: true}
 	h.rooms = WithOwnerBindCheck(h.rooms, check)
 	if pty, err := h.Create(alice.request()); err != nil || pty.Code != 200 {
