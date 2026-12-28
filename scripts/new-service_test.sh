@@ -60,7 +60,8 @@ chmod +x ./scripts/new-service.sh
 
 echo "== dry-run 挂载 diff（探测名，不写盘）=="
 rm -rf "$DOMAIN" "$SVC"
-./scripts/new-service.sh "$PROBE" --no-wire >/dev/null
+./scripts/new-service.sh "$PROBE" --no-wire >/tmp/new-service-no-wire.txt
+grep -qx "可稍后: ./scripts/new-service.sh ${PROBE} --wire-only" /tmp/new-service-no-wire.txt
 ./scripts/new-service.sh "$PROBE" --wire-only --dry-run | tee /tmp/new-service-dry-run.txt
 grep -q "$PASCAL" /tmp/new-service-dry-run.txt
 grep -q "internal/store/store.go" /tmp/new-service-dry-run.txt
@@ -177,7 +178,15 @@ grep -q "handlertest" "${SVC}/${PROBE}_handler_test.go"
 
 echo "== --kind group 生成 Group/sticky 模板，默认不挂 account =="
 rm -rf "$GROUP_SVC"
-./scripts/new-service.sh "$GROUP_PROBE" --kind group >/tmp/new-service-group.txt
+# --no-wire 打印的续挂命令须带 --kind group，并能原样执行。
+./scripts/new-service.sh "$GROUP_PROBE" --kind group --type "${GROUP_PROBE}host" --no-wire >/tmp/new-service-group-hint.txt
+grep -qx "可稍后: ./scripts/new-service.sh ${GROUP_PROBE} --wire-only --kind group --type ${GROUP_PROBE}host" /tmp/new-service-group-hint.txt
+rm -rf "$GROUP_SVC"
+./scripts/new-service.sh "$GROUP_PROBE" --kind group --no-wire >/tmp/new-service-group-hint.txt
+GROUP_HINT="$(sed -n 's/^可稍后: //p' /tmp/new-service-group-hint.txt)"
+[[ "$GROUP_HINT" == "./scripts/new-service.sh ${GROUP_PROBE} --wire-only --kind group --type ${GROUP_PROBE}" ]]
+# shellcheck disable=SC2086
+$GROUP_HINT >/tmp/new-service-group.txt
 grep -q "NeedDB: false" internal/servertypes/types.go
 grep -q "if svType == \"${GROUP_PROBE}\"" cmd/server/main.go
 grep -q "${GROUP_PROBE}svc.AddStickyRoute" cmd/server/main.go
