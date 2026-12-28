@@ -79,7 +79,7 @@ func (l LocalAccounts) EnsureBindable(ctx context.Context, playerID string) erro
 	return l.Accounts.EnsureBindable(ctx, playerID)
 }
 
-// ClusterAccounts 经内部 RPC 向 account 复查（connector / room 不连库）。
+// ClusterAccounts 经内部 RPC 向 account 复查（connector / room / 独立 backend）。
 type ClusterAccounts struct {
 	App pitaya.Pitaya
 }

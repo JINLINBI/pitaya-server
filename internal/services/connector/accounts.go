@@ -10,10 +10,10 @@ import (
 // AccountGate 在 bind 与业务路由时复查账户是否仍启用。
 type AccountGate = sessionx.AccountGate
 
-// LocalAccounts 用本进程账户库复查（单体）。
+// LocalAccounts 用本进程账户库复查（单体 / account）。
 type LocalAccounts = sessionx.LocalAccounts
 
-// ClusterAccounts 经内部 RPC 向 account 复查（集群 connector 不连库）。
+// ClusterAccounts 经内部 RPC 向 account 复查（connector / room / 独立 backend）。
 type ClusterAccounts = sessionx.ClusterAccounts
 
 // MapBindCheckErr 把复查错误映射为 bind 响应码。

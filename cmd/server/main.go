@@ -132,9 +132,11 @@ func main() {
 	}
 }
 
-func connDeps(app pitaya.Pitaya, p *bootstrap.Platform) connector.Deps {
+// connDeps 按进程类型选择账户复查方式：monolith 与 account 查本进程账户库，
+// 其余集群进程（含需库的独立 backend）经 account.account.checkbind 询问 account。
+func connDeps(app pitaya.Pitaya, p *bootstrap.Platform, svType string) connector.Deps {
 	d := connector.Deps{JWT: p.JWT, Settings: p.Settings}
-	if p.Accounts != nil {
+	if servertypes.HostsAccounts(svType) {
 		d.Accounts = connector.LocalAccounts{Accounts: p.Accounts}
 	} else {
 		d.Accounts = connector.ClusterAccounts{App: app}
@@ -142,8 +144,8 @@ func connDeps(app pitaya.Pitaya, p *bootstrap.Platform) connector.Deps {
 	return d
 }
 
-func attachAccountGate(app pitaya.Pitaya, p *bootstrap.Platform) {
-	sessionx.SetAccountGate(connDeps(app, p).Accounts)
+func attachAccountGate(app pitaya.Pitaya, p *bootstrap.Platform, svType string) {
+	sessionx.SetAccountGate(connDeps(app, p, svType).Accounts)
 	sessionx.SetDemoLogin(p.Settings.AllowDemoLogin)
 }
 
@@ -250,7 +252,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	defer app.Shutdown()
 	registerDrain(app, gate, acc, builder.SessionPool)
 	attachSessionDump(hs, builder.SessionPool)
-	attachAccountGate(app, platform)
+	attachAccountGate(app, platform, "monolith")
 
 	registerFrontend(app, platform, builder.SessionPool, false)
 	registerAccount(app, platform)
@@ -295,7 +297,7 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	defer app.Shutdown()
 	registerDrain(app, gate, acc, builder.SessionPool)
 	attachSessionDump(hs, builder.SessionPool)
-	attachAccountGate(app, platform)
+	attachAccountGate(app, platform, "connector")
 
 	registerFrontend(app, platform, builder.SessionPool, true)
 	// 实例房：有 roomId 或 exit/kick 会话实例房则查 etcd 目录再粘到 owner；payload serverId 不得绕过目录；大厅仍随机。
@@ -332,7 +334,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 	defer app.Shutdown()
 	registerDrain(app, gate, nil, builder.SessionPool)
 	attachSessionDump(hs, builder.SessionPool)
-	attachAccountGate(app, platform)
+	attachAccountGate(app, platform, svType)
 
 	switch svType {
 	case "account":
@@ -384,7 +386,11 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 }
 
 func registerFrontend(app pitaya.Pitaya, platform *bootstrap.Platform, pool session.SessionPool, cluster bool) {
-	app.Register(connector.New(app, connDeps(app, platform)),
+	svType := "monolith"
+	if cluster {
+		svType = "connector"
+	}
+	app.Register(connector.New(app, connDeps(app, platform, svType)),
 		component.WithName("connector"),
 		component.WithNameFunc(strings.ToLower),
 	)

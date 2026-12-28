@@ -22,6 +22,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
 	"github.com/JINLINBI/pitaya-server/internal/platform/env"
 	"github.com/JINLINBI/pitaya-server/internal/platform/ratelimit"
+	"github.com/JINLINBI/pitaya-server/internal/servertypes"
 	"github.com/JINLINBI/pitaya-server/internal/store"
 	"gorm.io/gorm"
 )
@@ -32,6 +33,7 @@ type Platform struct {
 	Cfg      *cfgmgr.Manager
 	JWT      *auth.JWT
 	DB       *gorm.DB
+	// Accounts 只在持有玩家账户的进程（monolith / standalone / account）上创建。
 	Accounts *account.Service
 	Modules  *modules.Set
 	// scaffold:services:begin
@@ -115,34 +117,45 @@ func Init(serverType string, cluster bool, mods *modules.Set) (*Platform, error)
 		}
 	}
 	if needDB {
-		st, err := store.Open(db.ConfigFromEnv(settings))
-		if err != nil {
-			return nil, fmt.Errorf("db: %w", err)
+		if err := p.openDB(serverType); err != nil {
+			return nil, err
 		}
-		p.DB = st.DB
-		p.Accounts = account.NewService(st.Accounts, p.JWT, cfg.Get)
-		// scaffold:new-service:begin
-		if p.ModuleOn("friends") {
-			p.Friends = friends.NewService(st.Friends, cfg.Get)
-		}
-		if p.ModuleOn("inventory") {
-			p.Inventory = inventory.NewService(st.Inventory, cfg.Get)
-		}
-		if p.ModuleOn("mailbox") {
-			p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get, p.Inventory, p.Friends)
-		}
-		if p.ModuleOn("shop") {
-			p.Shop = shop.NewService(st.Shop, cfg.Get, p.Inventory)
-		}
-		if p.ModuleOn("roominvite") {
-			p.RoomInvites = roominvite.NewService(st.RoomInvites, p.Friends)
-		}
-		if p.ModuleOn("party") {
-			p.Parties = party.NewService(st.Parties, cfg.Get)
-		}
-		// scaffold:new-service:end
 	}
 	return p, nil
+}
+
+// openDB 打开数据库并装配领域服务。
+func (p *Platform) openDB(serverType string) error {
+	cfg := p.Cfg
+	st, err := store.Open(db.ConfigFromEnv(p.Settings))
+	if err != nil {
+		return fmt.Errorf("db: %w", err)
+	}
+	p.DB = st.DB
+	if servertypes.HostsAccounts(serverType) {
+		p.Accounts = account.NewService(st.Accounts, p.JWT, cfg.Get)
+	}
+	// scaffold:new-service:begin
+	if p.ModuleOn("friends") {
+		p.Friends = friends.NewService(st.Friends, cfg.Get)
+	}
+	if p.ModuleOn("inventory") {
+		p.Inventory = inventory.NewService(st.Inventory, cfg.Get)
+	}
+	if p.ModuleOn("mailbox") {
+		p.Mailbox = mailbox.NewService(st.Mailbox, cfg.Get, p.Inventory, p.Friends)
+	}
+	if p.ModuleOn("shop") {
+		p.Shop = shop.NewService(st.Shop, cfg.Get, p.Inventory)
+	}
+	if p.ModuleOn("roominvite") {
+		p.RoomInvites = roominvite.NewService(st.RoomInvites, p.Friends)
+	}
+	if p.ModuleOn("party") {
+		p.Parties = party.NewService(st.Parties, cfg.Get)
+	}
+	// scaffold:new-service:end
+	return nil
 }
 
 // ModuleOn 模块是否开启。Platform 或 Modules 为 nil 时按缺省全部开启。

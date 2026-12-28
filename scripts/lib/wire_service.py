@@ -486,9 +486,9 @@ def wire_bootstrap(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, 
     any_changed |= ch
 
     boot_snippet = (
-        f'\t\tif p.ModuleOn("{name}") {{\n'
-        f"\t\t\tp.{pascal} = {alias}.NewService(st.{pascal}, cfg.Get)\n"
-        f"\t\t}}\n"
+        f'\tif p.ModuleOn("{name}") {{\n'
+        f"\t\tp.{pascal} = {alias}.NewService(st.{pascal}, cfg.Get)\n"
+        f"\t}}\n"
     )
     text, ch = append_snippet_to_blocks(
         text,

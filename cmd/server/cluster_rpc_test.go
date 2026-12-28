@@ -235,7 +235,7 @@ func TestClusterCheckBindThroughRegisteredRemote(t *testing.T) {
 	registerAccountRemote(accountNode, acct)
 	front := c.node("connector-1", "connector")
 	pool := session.NewSessionPool()
-	attachAccountGate(front, noDB)
+	attachAccountGate(front, noDB, "connector")
 	registerFrontend(front, noDB, pool, true)
 	conn := front.handlers[0].(*connector.Connector)
 
@@ -305,7 +305,7 @@ func TestClusterKickClearsBindThroughRegisteredRemote(t *testing.T) {
 	target := bind("connector-2", "bob")
 
 	roomNode := c.node("room-10", "room")
-	attachAccountGate(roomNode, noDB)
+	attachAccountGate(roomNode, noDB, "room")
 	r := registerRoom(roomNode, "connector", noDB, room.NewMemoryLocator(), session.NewSessionPool())
 	r.SetFrontendSessions(session.NewSessionPool())
 

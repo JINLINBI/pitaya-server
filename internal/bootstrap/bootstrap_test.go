@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/JINLINBI/pitaya-server/internal/modules"
+	"github.com/JINLINBI/pitaya-server/internal/platform/env"
+	"github.com/JINLINBI/pitaya-server/internal/servertypes"
 )
 
 func repoRoot(t *testing.T) string {
@@ -140,5 +142,46 @@ func TestInitMissingShopTableFollowsModuleSwitch(t *testing.T) {
 	t.Cleanup(p.Close)
 	if p.Cfg.Get().TbShop.Len() != 0 {
 		t.Fatal("want empty shop catalog")
+	}
+}
+
+func TestAccountsOnlyOnAccountHosts(t *testing.T) {
+	base := initMonolith(t, nil)
+	for _, mode := range []string{"monolith", "standalone", "account", "connector", "room"} {
+		t.Setenv("DATABASE_DSN", filepath.Join(t.TempDir(), mode+".db"))
+		p, err := Init(mode, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(p.Close)
+		want := servertypes.HostsAccounts(mode)
+		if (p.Accounts != nil) != want || (p.DB != nil) != want {
+			t.Fatalf("%s: accounts=%v db=%v want %v", mode, p.Accounts != nil, p.DB != nil, want)
+		}
+	}
+
+	// 需库的独立 backend 开自己的库并装配业务服务，但不创建本地账户服务。
+	t.Setenv("DATABASE_DSN", filepath.Join(t.TempDir(), "quest.db"))
+	p := &Platform{Settings: env.Load(), Cfg: base.Cfg, JWT: base.JWT, Modules: modules.AllOn()}
+	if err := p.openDB("quest"); err != nil {
+		t.Fatal(err)
+	}
+	if p.DB == nil || p.Mailbox == nil {
+		t.Fatal("independent backend should open its db and build services")
+	}
+	if p.Accounts != nil {
+		t.Fatal("independent backend should not build a local account service")
+	}
+
+	for _, b := range servertypes.ExtraBackends() {
+		t.Setenv("DATABASE_DSN", filepath.Join(t.TempDir(), b.Name+".db"))
+		p, err := Init(b.Name, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(p.Close)
+		if (p.DB != nil) != b.NeedDB || p.Accounts != nil {
+			t.Fatalf("%s: db=%v accounts=%v", b.Name, p.DB != nil, p.Accounts != nil)
+		}
 	}
 }
