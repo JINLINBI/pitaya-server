@@ -40,6 +40,9 @@ cleanup() {
   rm -rf "$DOMAIN" "$SVC" "$TYPE_DOMAIN" "$TYPE_SVC" "$GROUP_SVC"
   rm -rf "$LUBAN_DOMAIN" "$LUBAN_SVC" "$LUBAN_GROUP_SVC"
   rm -rf internal/domain/modules internal/services/modules
+  for n in disabled driver gate; do
+    rm -rf "internal/domain/$n" "internal/services/$n"
+  done
   rm -rf gen/cfg data/cfg
   cp -r "$BACKUP/gen_cfg" gen/cfg
   cp -r "$BACKUP/data_cfg" data/cfg
@@ -177,8 +180,8 @@ rm -rf "$GROUP_SVC"
 ./scripts/new-service.sh "$GROUP_PROBE" --kind group >/tmp/new-service-group.txt
 grep -q "NeedDB: false" internal/servertypes/types.go
 grep -q "if svType == \"${GROUP_PROBE}\"" cmd/server/main.go
-grep -q "${GROUP_PROBE}.AddStickyRoute" cmd/server/main.go
-grep -q "${GROUP_PROBE}.AttachFrontendLeaveHook" cmd/server/main.go
+grep -q "${GROUP_PROBE}svc.AddStickyRoute" cmd/server/main.go
+grep -q "${GROUP_PROBE}svc.AttachFrontendLeaveHook" cmd/server/main.go
 grep -q "Name: \"${GROUP_PROBE}\"" internal/modules/extra.go
 grep -q "Host: \"${GROUP_PROBE}\"" internal/modules/extra.go
 grep -q "platform.ModuleOn(\"${GROUP_PROBE}\")" cmd/server/main.go
@@ -226,7 +229,7 @@ grep -Eq '"tbxzluban": +"'"${LUBAN_PROBE}"'"' gen/cfg/load.go
 grep -q "t.TbXzLuban" "${LUBAN_DOMAIN}/table.go"
 ./scripts/new-service.sh "$LUBAN_GROUP" --kind group --luban --no-wire >/dev/null
 ./scripts/new-service.sh "$LUBAN_GROUP" --kind group --wire-only >/dev/null
-grep -q "h := d.New(groupDeps)" cmd/server/main.go
+grep -q "h := dsvc.New(groupDeps)" cmd/server/main.go
 grep -q "groupDeps.Cfg = platform.Cfg.Get" cmd/server/main.go
 if ./scripts/new-service.sh "$LUBAN_PROBE" --luban --wire-only >/dev/null 2>&1; then
   echo "错误: 期望拒绝 --luban --wire-only" >&2
@@ -234,6 +237,15 @@ if ./scripts/new-service.sh "$LUBAN_PROBE" --luban --wire-only >/dev/null 2>&1; 
 fi
 go test ./gen/cfg/ "./${LUBAN_DOMAIN}/" "./${LUBAN_SVC}/" "./${LUBAN_GROUP_SVC}/"
 go test ./internal/platform/cfg/ ./internal/domain/... ./internal/services/inventory/ ./internal/services/mailbox/ ./internal/services/shop/
+
+echo "== 与挂载点局部变量同名的服务用 import 别名挂载 =="
+./scripts/new-service.sh disabled >/dev/null
+./scripts/new-service.sh driver --type driver >/dev/null
+./scripts/new-service.sh gate --kind group >/dev/null
+grep -q 'disabledsvc "github.com/JINLINBI/pitaya-server/internal/domain/disabled"' internal/bootstrap/bootstrap.go
+grep -q 'driversvc "github.com/JINLINBI/pitaya-server/internal/domain/driver"' internal/store/store.go
+grep -q 'gatesvc "github.com/JINLINBI/pitaya-server/internal/services/gate"' cmd/server/main.go
+go build ./internal/store/ ./internal/bootstrap/ ./cmd/server/
 
 echo "== group 模板成员与会话回归 =="
 cp scripts/testdata/group_regression_test.go "${GROUP_SVC}/group_regression_test.go"

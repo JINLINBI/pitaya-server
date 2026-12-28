@@ -374,6 +374,11 @@ def check_collisions(root: Path, name: str, pkg: str, pascal: str, backend_type:
     if same_service_progress(server, store, boot, name):
         return
 
+    alias = import_alias(pkg)
+    for label, text in (("cmd/server", server), ("store", store), ("bootstrap", boot)):
+        if re.search(rf"\b{re.escape(alias)}\b", text):
+            fail(f"标识冲突: {label} 已占用 import 别名 {alias!r}")
+
     problems: list[str] = []
     problems.extend(underscore_pkg_collisions([server, store, boot], name, pkg))
 
@@ -407,23 +412,41 @@ def check_collisions(root: Path, name: str, pkg: str, pascal: str, backend_type:
         )
 
 
+def import_alias(pkg: str) -> str:
+    """挂载文件里脚手架包的 import 别名，避免被挂载点局部变量遮蔽。"""
+    return f"{pkg}svc"
+
+
+def add_import(text: str, marker: str, kind: str, name: str, pkg: str, path: Path) -> tuple[str, bool]:
+    """以别名 import 脚手架包；旧的无别名 import 会被改写成别名。"""
+    alias = import_alias(pkg)
+    target = f'"github.com/JINLINBI/pitaya-server/internal/{kind}/{name}"'
+    legacy = re.compile(rf"(?m)^([ \t]*){re.escape(target)}$")
+    if legacy.search(text):
+        text = legacy.sub(rf"\g<1>{alias} {target}", text)
+        members = "Repository|Item|NewRepository|Service|NewService|Deps|New|AttachFrontendLeaveHook|AddStickyRoute"
+        text = re.sub(rf"(?<![\w.]){re.escape(pkg)}\.(?=(?:{members})\b)", f"{alias}.", text)
+        return text, True
+    return append_line_to_blocks(text, marker, f"{alias} {target}", path)
+
+
 def wire_store(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, str, str, bool]:
     path = root / "internal/store/store.go"
     before = read(path)
     text = before
     any_changed = False
+    alias = import_alias(pkg)
 
-    line = f'"github.com/JINLINBI/pitaya-server/internal/domain/{name}"'
-    text, ch = append_line_to_blocks(text, "domain-imports", line, path)
+    text, ch = add_import(text, "domain-imports", "domain", name, pkg, path)
     any_changed |= ch
 
-    text, ch = append_line_to_blocks(text, "repo-fields", f"{pascal} *{pkg}.Repository", path)
+    text, ch = append_line_to_blocks(text, "repo-fields", f"{pascal} *{alias}.Repository", path)
     any_changed |= ch
 
-    text, ch = append_line_to_blocks(text, "models", f"&{pkg}.Item{{}},", path)
+    text, ch = append_line_to_blocks(text, "models", f"&{alias}.Item{{}},", path)
     any_changed |= ch
 
-    text, ch = append_line_to_blocks(text, "repos", f"{pascal}: {pkg}.NewRepository(gdb),", path)
+    text, ch = append_line_to_blocks(text, "repos", f"{pascal}: {alias}.NewRepository(gdb),", path)
     any_changed |= ch
 
     return path, before, text, any_changed
@@ -434,17 +457,17 @@ def wire_bootstrap(root: Path, name: str, pkg: str, pascal: str) -> tuple[Path, 
     before = read(path)
     text = before
     any_changed = False
+    alias = import_alias(pkg)
 
-    line = f'"github.com/JINLINBI/pitaya-server/internal/domain/{name}"'
-    text, ch = append_line_to_blocks(text, "domain-imports", line, path)
+    text, ch = add_import(text, "domain-imports", "domain", name, pkg, path)
     any_changed |= ch
 
-    text, ch = append_line_to_blocks(text, "services", f"{pascal} *{pkg}.Service", path)
+    text, ch = append_line_to_blocks(text, "services", f"{pascal} *{alias}.Service", path)
     any_changed |= ch
 
     boot_snippet = (
         f'\t\tif p.ModuleOn("{name}") {{\n'
-        f"\t\t\tp.{pascal} = {pkg}.NewService(st.{pascal}, cfg.Get)\n"
+        f"\t\t\tp.{pascal} = {alias}.NewService(st.{pascal}, cfg.Get)\n"
         f"\t\t}}\n"
     )
     text, ch = append_snippet_to_blocks(
@@ -464,15 +487,15 @@ def wire_server(root: Path, name: str, pkg: str, pascal: str, backend_type: str)
     before = read(path)
     text = before
     any_changed = False
+    alias = import_alias(pkg)
 
-    line = f'"github.com/JINLINBI/pitaya-server/internal/services/{name}"'
-    text, ch = append_line_to_blocks(text, "service-imports", line, path)
+    text, ch = add_import(text, "service-imports", "services", name, pkg, path)
     any_changed |= ch
 
     deps_fn = f"{pkg}Deps"
     deps_snippet = (
-        f"func {deps_fn}(p *bootstrap.Platform) {pkg}.Deps {{\n"
-        f"\treturn {pkg}.Deps{{{pascal}: p.{pascal}}}\n"
+        f"func {deps_fn}(p *bootstrap.Platform) {alias}.Deps {{\n"
+        f"\treturn {alias}.Deps{{{pascal}: p.{pascal}}}\n"
         f"}}\n\n"
     )
     text, ch = append_snippet_to_blocks(text, "deps", deps_snippet, path, f"func {deps_fn}(")
@@ -501,7 +524,7 @@ def wire_server(root: Path, name: str, pkg: str, pascal: str, backend_type: str)
         f'\tif !platform.ModuleOn("{name}") {{\n'
         f"\t\treturn\n"
         f"\t}}\n"
-        f"\th := {pkg}.New({deps_fn}(platform))\n"
+        f"\th := {alias}.New({deps_fn}(platform))\n"
         f"\tapp.Register(h,\n"
         f'\t\tcomponent.WithName("{name}"),\n'
         f"\t\tcomponent.WithNameFunc(strings.ToLower),\n"
@@ -533,9 +556,9 @@ def wire_server_group(root: Path, name: str, pkg: str, pascal: str, backend_type
     before = read(path)
     text = before
     any_changed = False
+    alias = import_alias(pkg)
 
-    line = f'"github.com/JINLINBI/pitaya-server/internal/services/{name}"'
-    text, ch = append_line_to_blocks(text, "service-imports", line, path)
+    text, ch = add_import(text, "service-imports", "services", name, pkg, path)
     any_changed |= ch
 
     text, ch = append_line_to_blocks(
@@ -554,7 +577,7 @@ def wire_server_group(root: Path, name: str, pkg: str, pascal: str, backend_type
 
     leave_snippet = (
         f'\tif platform.ModuleOn("{name}") {{\n'
-        f"\t\t{pkg}.AttachFrontendLeaveHook(builder.SessionPool, &app)\n"
+        f"\t\t{alias}.AttachFrontendLeaveHook(builder.SessionPool, &app)\n"
         f"\t}}\n"
     )
     text, ch = append_snippet_to_blocks(
@@ -564,13 +587,13 @@ def wire_server_group(root: Path, name: str, pkg: str, pascal: str, backend_type
 
     sticky_snippet = (
         f'\tif platform.ModuleOn("{name}") {{\n'
-        f"\t\tif err := {pkg}.AddStickyRoute(app); err != nil {{\n"
+        f"\t\tif err := {alias}.AddStickyRoute(app); err != nil {{\n"
         f'\t\t\tlog.Fatalf("{name} sticky route: %v", err)\n'
         f"\t\t}}\n"
         f"\t}}\n"
     )
     text, ch = append_snippet_to_blocks(
-        text, "frontend-sticky", sticky_snippet, path, f"{pkg}.AddStickyRoute(app)"
+        text, "frontend-sticky", sticky_snippet, path, f"{alias}.AddStickyRoute(app)"
     )
     any_changed |= ch
 
@@ -578,14 +601,14 @@ def wire_server_group(root: Path, name: str, pkg: str, pascal: str, backend_type
     if deps_go.is_file() and re.search(r"\bCfg\s+func\(\) \*gencfg\.Tables", read(deps_go)):
         # 局部名含大写字母，不会遮蔽全小写的服务包名。
         new_handler = (
-            f'\tgroupDeps := {pkg}.Deps{{App: app, FrontendType: "connector"}}\n'
+            f'\tgroupDeps := {alias}.Deps{{App: app, FrontendType: "connector"}}\n'
             f"\tif platform != nil && platform.Cfg != nil {{\n"
             f"\t\tgroupDeps.Cfg = platform.Cfg.Get\n"
             f"\t}}\n"
-            f"\th := {pkg}.New(groupDeps)\n"
+            f"\th := {alias}.New(groupDeps)\n"
         )
     else:
-        new_handler = f'\th := {pkg}.New({pkg}.Deps{{App: app, FrontendType: "connector"}})\n'
+        new_handler = f'\th := {alias}.New({alias}.Deps{{App: app, FrontendType: "connector"}})\n'
 
     reg_snippet = (
         f"func register{pascal}(app pitaya.Pitaya, platform *bootstrap.Platform) {{\n"
