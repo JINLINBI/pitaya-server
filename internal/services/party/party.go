@@ -221,10 +221,10 @@ func (h *Handler) Leave(ctx context.Context) (*LeaveResp, error) {
 	return &LeaveResp{Code: 200, Disbanded: disbanded, Msg: "ok"}, nil
 }
 
-// Enter 队长把队伍放到自己创建的实例房；须会话当前房绑定对准该 roomId。
+// Enter 队长把队伍放到自己创建的实例房；须会话当前房绑定对准该 roomId，且房主仍在 inst:{roomId} 内。
 // 失败的 Create 会解开绑定；目录删除失败时创建者可能仍是目录房主，不得仅凭 owner uid 把队伍绑到该房。
 // 集群 account 从 connector 转发的会话快照读取该绑定，不迁会话。
-// 队员拿到同一 roomId/serverId 后仍走 room.enter。owner 重启后 uidRoom 不重建，仍绑定的房主可以 party.enter。
+// 队员拿到同一 roomId/serverId 后仍走 room.enter。owner 重启后 uidRoom 不重建，仍绑定且仍在组内的房主可以 party.enter。
 func (h *Handler) Enter(ctx context.Context, req *EnterReq) (*EnterResp, error) {
 	if h.svc == nil {
 		return nil, h.unavailable()
@@ -264,6 +264,14 @@ func (h *Handler) Enter(ctx context.Context, req *EnterReq) (*EnterResp, error) 
 	}
 	if strings.TrimSpace(owner) == "" || owner != uid {
 		return &EnterResp{Code: 403, Msg: "not room owner"}, nil
+	}
+	// 与 room.kick 一致：已退组但会话仍绑定的房主不得绑队。
+	inRoom, err := h.rooms.IsMember(ctx, roomID, uid)
+	if err != nil {
+		return nil, err
+	}
+	if !inRoom {
+		return &EnterResp{Code: 403, Msg: "not in room"}, nil
 	}
 	view, err := h.svc.BindRoom(ctx, uid, roomID)
 	if err != nil {

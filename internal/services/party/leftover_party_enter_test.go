@@ -21,6 +21,7 @@ type partyFakeApp struct {
 	membersErr           error
 	membersFailIfPresent string
 	removeMemberErr      error
+	containsErr          error
 }
 
 func newPartyFakeApp(id string) *partyFakeApp {
@@ -107,6 +108,9 @@ func (f *partyFakeApp) GroupMembers(_ context.Context, groupName string) ([]stri
 func (f *partyFakeApp) GroupContainsMember(_ context.Context, groupName, uid string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.containsErr != nil {
+		return false, f.containsErr
+	}
 	g, ok := f.groups[groupName]
 	if !ok {
 		return false, constants.ErrGroupNotFound
@@ -189,7 +193,7 @@ func setupLocalParty(t *testing.T, rooms *room.Room) *Handler {
 	})
 }
 
-func setupClusterParty(t *testing.T, loc locator) *Handler {
+func setupClusterParty(t *testing.T, groups groupChecker, loc locator) *Handler {
 	t.Helper()
 	st, err := store.OpenMemory()
 	if err != nil {
@@ -197,7 +201,7 @@ func setupClusterParty(t *testing.T, loc locator) *Handler {
 	}
 	return New(Deps{
 		Party:        domain.NewService(st.Parties, nil),
-		Rooms:        NewClusterGate(loc),
+		Rooms:        NewClusterGate(groups, loc),
 		FrontendType: "connector",
 	})
 }
@@ -301,7 +305,14 @@ func TestClusterLeftoverOwnerWithoutBindCannotPartyEnter(t *testing.T) {
 	if err := loc.PutOwned(context.Background(), "room-1", "room-10", "alice"); err != nil {
 		t.Fatal(err)
 	}
-	h := setupClusterParty(t, loc)
+	app := newPartyFakeApp("account-1")
+	if err := app.GroupCreate(context.Background(), room.InstanceGroup("room-1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.GroupAddMember(context.Background(), room.InstanceGroup("room-1"), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	h := setupClusterParty(t, app, loc)
 
 	aliceCtx, aliceSess := partyBoundStub("alice")
 	if pty, err := h.Create(aliceCtx); err != nil || pty.Code != 200 {

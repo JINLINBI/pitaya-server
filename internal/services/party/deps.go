@@ -6,9 +6,10 @@ import (
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/party"
 )
 
-// RoomGate 查询实例房是否存在与房主。实现不进入 domain。
+// RoomGate 查询实例房是否存在、房主与成员。实现不进入 domain。
 type RoomGate interface {
 	Lookup(ctx context.Context, roomID string) (serverID, owner string, found bool, err error)
+	IsMember(ctx context.Context, roomID, uid string) (bool, error)
 }
 
 // Pusher 向指定 uid 推送组队通知。

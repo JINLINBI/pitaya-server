@@ -79,7 +79,7 @@ func New(d Deps) *Handler {
 	return &Handler{invites: d.Invites, rooms: d.Rooms, push: d.Push, frontendType: ft}
 }
 
-// Invite 房主或当前成员邀请已接受好友。须会话当前房绑定对准该 roomId。
+// Invite 房主或当前成员邀请已接受好友。须会话当前房绑定对准该 roomId，且调用者（含房主）仍在 inst:{roomId} 内。
 // 陌生人、pending、非成员、已解绑的 leftover 成员、房间不存在均拒绝。
 func (h *Handler) Invite(ctx context.Context, req *InviteReq) (*InviteResp, error) {
 	if h.invites == nil {
@@ -103,7 +103,7 @@ func (h *Handler) Invite(ctx context.Context, req *InviteReq) (*InviteResp, erro
 		return &InviteResp{Code: 400, Msg: "uid required"}, nil
 	}
 
-	serverID, owner, found, err := h.lookupRoom(ctx, roomID)
+	serverID, _, found, err := h.lookupRoom(ctx, roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +125,8 @@ func (h *Handler) Invite(ctx context.Context, req *InviteReq) (*InviteResp, erro
 			return &InviteResp{Code: 403, Msg: "not room member"}, nil
 		}
 	}
-	ok, err := h.canInvite(ctx, roomID, uid, owner)
+	// 房主与普通成员一样须仍在组内；已退组但会话仍绑定的房主不得邀请。
+	ok, err := h.canInvite(ctx, roomID, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -215,10 +216,7 @@ func sessionInstRoomID(s interface{ Get(string) interface{} }) string {
 	return ""
 }
 
-func (h *Handler) canInvite(ctx context.Context, roomID, uid, owner string) (bool, error) {
-	if strings.TrimSpace(owner) != "" && owner == uid {
-		return true, nil
-	}
+func (h *Handler) canInvite(ctx context.Context, roomID, uid string) (bool, error) {
 	if h.rooms == nil {
 		return false, errors.New("room gate unavailable")
 	}

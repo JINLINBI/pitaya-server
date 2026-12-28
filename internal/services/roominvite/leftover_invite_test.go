@@ -22,6 +22,7 @@ type inviteFakeApp struct {
 	membersErr           error
 	membersFailIfPresent string
 	removeMemberErr      error
+	containsErr          error
 }
 
 func newInviteFakeApp(id string) *inviteFakeApp {
@@ -108,6 +109,9 @@ func (f *inviteFakeApp) GroupMembers(_ context.Context, groupName string) ([]str
 func (f *inviteFakeApp) GroupContainsMember(_ context.Context, groupName, uid string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.containsErr != nil {
+		return false, f.containsErr
+	}
 	g, ok := f.groups[groupName]
 	if !ok {
 		return false, constants.ErrGroupNotFound
