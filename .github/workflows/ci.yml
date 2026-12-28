@@ -22,3 +22,67 @@ jobs:
         run: |
           go build -o /tmp/pitaya-server ./cmd/server
           go build -o /tmp/pitaya-client ./cmd/client
+
+  cluster-smoke:
+    # cursor/** 分支的 push 与 pull_request 会各触发一次，集群烟雾只跑一次。
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # 各步骤超时之和为 22 分钟，低于任务上限，保证失败日志步骤能执行。
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: pitaya-ci
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 2
+      - uses: actions/setup-go@v5
+        timeout-minutes: 2
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build client
+        timeout-minutes: 3
+        run: go build -o /dev/null ./cmd/client
+      - name: Build server image
+        timeout-minutes: 6
+        run: |
+          docker build --build-arg GOPROXY=https://proxy.golang.org,direct -t pitaya-ci:local .
+          images="$(docker compose -f docker-compose.yml -f docker-compose.dual-room.yml config --format json | python3 -c '
+          import json, sys
+          cfg = json.load(sys.stdin)
+          for name, svc in cfg["services"].items():
+              if "build" in svc:
+                  print(svc.get("image") or cfg["name"] + "-" + name)
+          ')"
+          test -n "$images"
+          for image in $images; do
+            docker tag pitaya-ci:local "$image"
+          done
+      - name: Start cluster
+        timeout-minutes: 3
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.dual-room.yml up -d --no-build
+          ready=""
+          for port in 18081 18082 18083 18084 18085; do
+            ready="$ready http://127.0.0.1:${port}/readyz"
+          done
+          HEALTH_URLS="$ready" bash ./scripts/wait_healthy.sh
+      - name: Dual-room cluster smoke
+        timeout-minutes: 2
+        run: CLUSTER_SMOKE_UP=0 make dual-room-smoke
+      - name: Instance room smoke
+        timeout-minutes: 2
+        run: INSTANCE_SMOKE_UP=0 make instance-room-smoke
+      - name: Cluster logs
+        if: failure() || cancelled()
+        timeout-minutes: 1
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.dual-room.yml ps -a || true
+          docker compose -f docker-compose.yml -f docker-compose.dual-room.yml logs --no-color --tail=300 || true
+          for f in /tmp/pitaya_smoke_*.log /tmp/pitaya_inst_*.log; do
+            [ -f "$f" ] && { echo "== $f"; cat "$f"; }
+          done
+          true
+      - name: Stop cluster
+        if: always()
+        timeout-minutes: 1
+        run: docker compose -f docker-compose.yml -f docker-compose.dual-room.yml down -v --remove-orphans -t 5 || true

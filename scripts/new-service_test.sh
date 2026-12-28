@@ -40,7 +40,7 @@ cleanup() {
   rm -rf "$DOMAIN" "$SVC" "$TYPE_DOMAIN" "$TYPE_SVC" "$GROUP_SVC"
   rm -rf "$LUBAN_DOMAIN" "$LUBAN_SVC" "$LUBAN_GROUP_SVC"
   rm -rf internal/domain/modules internal/services/modules
-  for n in disabled driver gate; do
+  for n in disabled driver gate xzprobesvc; do
     rm -rf "internal/domain/$n" "internal/services/$n"
   done
   rm -rf gen/cfg data/cfg
@@ -246,6 +246,25 @@ grep -q 'disabledsvc "github.com/JINLINBI/pitaya-server/internal/domain/disabled
 grep -q 'driversvc "github.com/JINLINBI/pitaya-server/internal/domain/driver"' internal/store/store.go
 grep -q 'gatesvc "github.com/JINLINBI/pitaya-server/internal/services/gate"' cmd/server/main.go
 go build ./internal/store/ ./internal/bootstrap/ ./cmd/server/
+
+echo "== 重复 --wire-only 不改动挂载文件 =="
+MOUNTS=(internal/store/store.go internal/bootstrap/bootstrap.go cmd/server/main.go cmd/client/main.go internal/servertypes/types.go internal/modules/extra.go)
+before="$(cat "${MOUNTS[@]}" | cksum)"
+./scripts/new-service.sh "$PROBE" --wire-only >/tmp/new-service-rewire.txt
+./scripts/new-service.sh "$TYPE_PROBE" --type "$TYPE_PROBE" --wire-only >>/tmp/new-service-rewire.txt
+./scripts/new-service.sh "$GROUP_PROBE" --kind group --wire-only >>/tmp/new-service-rewire.txt
+./scripts/new-service.sh "$LUBAN_GROUP" --kind group --wire-only >>/tmp/new-service-rewire.txt
+./scripts/new-service.sh "$LUBAN_PROBE" --wire-only >>/tmp/new-service-rewire.txt
+if [[ "$(cat "${MOUNTS[@]}" | cksum)" != "$before" ]]; then
+  echo "错误: 重复 --wire-only 改动了挂载文件" >&2
+  cat /tmp/new-service-rewire.txt >&2
+  exit 1
+fi
+
+echo "== 服务名与已挂载服务的 import 别名同名 =="
+./scripts/new-service.sh xzprobesvc >/dev/null
+grep -q "${PROBE}svcsvc \"github.com/JINLINBI/pitaya-server/internal/domain/${PROBE}svc\"" internal/store/store.go
+go test "./internal/services/${PROBE}svc/"
 
 echo "== group 模板成员与会话回归 =="
 cp scripts/testdata/group_regression_test.go "${GROUP_SVC}/group_regression_test.go"

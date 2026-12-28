@@ -19,11 +19,18 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/store"
 )
 
+const (
+	player1ID  = "1"
+	player2ID  = "2"
+	strangerID = "3"
+)
+
 func TestMailboxHandlerSendListRequiresBind(t *testing.T) {
 	st, err := store.OpenMemory()
 	if err != nil {
 		t.Fatal(err)
 	}
+	handlertest.UseAccounts(t, st.Accounts, player1ID, player2ID, strangerID)
 	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, nil, nil, nil)})
 
 	unauth, err := h.Send(handlertest.Unbound(), &SendReq{Title: "hi", Body: "there"})
@@ -31,7 +38,7 @@ func TestMailboxHandlerSendListRequiresBind(t *testing.T) {
 		t.Fatalf("unbound send: %+v err=%v", unauth, err)
 	}
 
-	ctx := handlertest.Bound("player-1")
+	ctx := handlertest.Bound(player1ID)
 	sent, err := h.Send(ctx, &SendReq{Title: "欢迎", Body: "你好"})
 	if err != nil || sent.Code != 200 || sent.ID == 0 {
 		t.Fatalf("send: %+v err=%v", sent, err)
@@ -45,7 +52,7 @@ func TestMailboxHandlerSendListRequiresBind(t *testing.T) {
 		t.Fatalf("list title: %+v", list.Messages[0])
 	}
 
-	other, err := h.List(handlertest.Bound("player-2"))
+	other, err := h.List(handlertest.Bound(player2ID))
 	if err != nil || other.Code != 200 || len(other.Messages) != 0 {
 		t.Fatalf("other player should not see mail: %+v err=%v", other, err)
 	}
@@ -75,6 +82,7 @@ func handlerWithInv(t *testing.T) (*Handler, *invdomain.Service) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	handlertest.UseAccounts(t, st.Accounts, player1ID, player2ID, strangerID)
 	dir := t.TempDir()
 	global := `[
   {
@@ -108,14 +116,14 @@ func handlerWithInv(t *testing.T) (*Handler, *invdomain.Service) {
 
 func TestMailboxHandlerAttachClaim(t *testing.T) {
 	h, inv := handlerWithInv(t)
-	ctx := handlertest.Bound("player-1")
+	ctx := handlertest.Bound(player1ID)
 
 	unauth, err := h.Claim(handlertest.Unbound(), &ClaimReq{ID: 1})
 	if err != nil || unauth.Code != 401 {
 		t.Fatalf("unbound claim: %+v err=%v", unauth, err)
 	}
 
-	if _, err := inv.Grant(ctx, "player-1", 2001, 10); err != nil {
+	if _, err := inv.Grant(ctx, player1ID, 2001, 10); err != nil {
 		t.Fatal(err)
 	}
 	sent, err := h.Send(ctx, &SendReq{Title: "补给", Body: "药水", ItemID: 2001, Quantity: 4})
@@ -132,7 +140,7 @@ func TestMailboxHandlerAttachClaim(t *testing.T) {
 		t.Fatalf("view: %+v", mv)
 	}
 
-	stacks, err := inv.List(ctx, "player-1")
+	stacks, err := inv.List(ctx, player1ID)
 	if err != nil || len(stacks) != 1 || stacks[0].Quantity != 6 {
 		t.Fatalf("after send stacks=%+v err=%v", stacks, err)
 	}
@@ -145,7 +153,7 @@ func TestMailboxHandlerAttachClaim(t *testing.T) {
 	if err != nil || dup.Code != 409 {
 		t.Fatalf("double claim: %+v err=%v", dup, err)
 	}
-	stacks, err = inv.List(ctx, "player-1")
+	stacks, err = inv.List(ctx, player1ID)
 	if err != nil || len(stacks) != 1 || stacks[0].Quantity != 10 {
 		t.Fatalf("after claim stacks=%+v err=%v", stacks, err)
 	}
@@ -159,7 +167,7 @@ func TestMailboxHandlerAttachClaim(t *testing.T) {
 		t.Fatalf("no attach claim: %+v err=%v", none, err)
 	}
 
-	other, err := h.Claim(handlertest.Bound("player-2"), &ClaimReq{ID: sent.ID})
+	other, err := h.Claim(handlertest.Bound(player2ID), &ClaimReq{ID: sent.ID})
 	if err != nil || other.Code != 404 {
 		t.Fatalf("other player claim: %+v err=%v", other, err)
 	}
@@ -171,6 +179,7 @@ func handlerWithFriendsInv(t *testing.T) (*Handler, *invdomain.Service, *friends
 	if err != nil {
 		t.Fatal(err)
 	}
+	handlertest.UseAccounts(t, st.Accounts, player1ID, player2ID, strangerID)
 	dir := t.TempDir()
 	global := `[
   {
@@ -205,36 +214,36 @@ func handlerWithFriendsInv(t *testing.T) (*Handler, *invdomain.Service, *friends
 
 func TestMailboxHandlerSendToFriend(t *testing.T) {
 	h, inv, fr := handlerWithFriendsInv(t)
-	alice := handlertest.Bound("player-1")
-	bob := handlertest.Bound("player-2")
+	alice := handlertest.Bound(player1ID)
+	bob := handlertest.Bound(player2ID)
 	ctx := alice
 
 	selfDefault, err := h.Send(ctx, &SendReq{Title: "自测", Body: "缺省自己"})
 	if err != nil || selfDefault.Code != 200 {
 		t.Fatalf("self default: %+v err=%v", selfDefault, err)
 	}
-	selfExplicit, err := h.Send(ctx, &SendReq{Recipient: "player-1", Title: "自测", Body: "显式自己"})
+	selfExplicit, err := h.Send(ctx, &SendReq{Recipient: player1ID, Title: "自测", Body: "显式自己"})
 	if err != nil || selfExplicit.Code != 200 {
 		t.Fatalf("self explicit: %+v err=%v", selfExplicit, err)
 	}
 
-	if _, err := fr.Request(ctx, "player-1", "player-2"); err != nil {
+	if _, err := fr.Request(ctx, player1ID, player2ID); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := h.Send(ctx, &SendReq{Recipient: "player-2", Title: "申请中", Body: "x"})
+	pending, err := h.Send(ctx, &SendReq{Recipient: player2ID, Title: "申请中", Body: "x"})
 	if err != nil || pending.Code != 403 || pending.Msg != "not friends" {
 		t.Fatalf("pending: %+v err=%v", pending, err)
 	}
 
-	stranger, err := h.Send(ctx, &SendReq{Recipient: "player-9", Title: "陌生人", Body: "x"})
+	stranger, err := h.Send(ctx, &SendReq{Recipient: strangerID, Title: "陌生人", Body: "x"})
 	if err != nil || stranger.Code != 403 || stranger.Msg != "not friends" {
 		t.Fatalf("stranger: %+v err=%v", stranger, err)
 	}
 
-	if err := fr.Accept(ctx, "player-2", "player-1"); err != nil {
+	if err := fr.Accept(ctx, player2ID, player1ID); err != nil {
 		t.Fatal(err)
 	}
-	plain, err := h.Send(ctx, &SendReq{Recipient: "player-2", Title: "你好", Body: "好友"})
+	plain, err := h.Send(ctx, &SendReq{Recipient: player2ID, Title: "你好", Body: "好友"})
 	if err != nil || plain.Code != 200 || plain.ID == 0 {
 		t.Fatalf("friend send: %+v err=%v", plain, err)
 	}
@@ -243,23 +252,23 @@ func TestMailboxHandlerSendToFriend(t *testing.T) {
 		t.Fatalf("bob list: %+v err=%v", bobList, err)
 	}
 
-	if _, err := inv.Grant(ctx, "player-1", 2001, 10); err != nil {
+	if _, err := inv.Grant(ctx, player1ID, 2001, 10); err != nil {
 		t.Fatal(err)
 	}
-	failAttach, err := h.Send(ctx, &SendReq{Recipient: "player-9", Title: "失败", Body: "x", ItemID: 2001, Quantity: 4})
+	failAttach, err := h.Send(ctx, &SendReq{Recipient: strangerID, Title: "失败", Body: "x", ItemID: 2001, Quantity: 4})
 	if err != nil || failAttach.Code != 403 {
 		t.Fatalf("stranger attach: %+v err=%v", failAttach, err)
 	}
-	stacks, err := inv.List(ctx, "player-1")
+	stacks, err := inv.List(ctx, player1ID)
 	if err != nil || len(stacks) != 1 || stacks[0].Quantity != 10 {
 		t.Fatalf("failed send must keep item: %+v err=%v", stacks, err)
 	}
 
-	sent, err := h.Send(ctx, &SendReq{Recipient: "player-2", Title: "补给", Body: "药水", ItemID: 2001, Quantity: 4})
+	sent, err := h.Send(ctx, &SendReq{Recipient: player2ID, Title: "补给", Body: "药水", ItemID: 2001, Quantity: 4})
 	if err != nil || sent.Code != 200 {
 		t.Fatalf("friend attach: %+v err=%v", sent, err)
 	}
-	stacks, err = inv.List(ctx, "player-1")
+	stacks, err = inv.List(ctx, player1ID)
 	if err != nil || len(stacks) != 1 || stacks[0].Quantity != 6 {
 		t.Fatalf("sender after attach: %+v err=%v", stacks, err)
 	}
@@ -267,7 +276,7 @@ func TestMailboxHandlerSendToFriend(t *testing.T) {
 	if err != nil || claimed.Code != 200 || claimed.ItemID != 2001 || claimed.Quantity != 4 {
 		t.Fatalf("bob claim: %+v err=%v", claimed, err)
 	}
-	stacks, err = inv.List(ctx, "player-2")
+	stacks, err = inv.List(ctx, player2ID)
 	if err != nil || len(stacks) != 1 || stacks[0].Quantity != 4 {
 		t.Fatalf("bob stacks: %+v err=%v", stacks, err)
 	}
@@ -282,8 +291,9 @@ func TestMailboxHandlerWithoutInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	handlertest.UseAccounts(t, st.Accounts, player1ID, player2ID, strangerID)
 	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, nil, nil, nil)})
-	ctx := handlertest.Bound("player-1")
+	ctx := handlertest.Bound(player1ID)
 
 	sent, err := h.Send(ctx, &SendReq{Title: "通知", Body: "无附件"})
 	if err != nil || sent.Code != 200 || sent.ID == 0 {
@@ -343,7 +353,7 @@ func TestMailboxHandlerWithoutInventory(t *testing.T) {
 	cfg := func() *gencfg.Tables { return ptr.Load() }
 	inv := invdomain.NewService(stInv.Inventory, cfg)
 	hInv := New(Deps{Mailbox: domain.NewService(stInv.Mailbox, cfg, inv, nil)})
-	if _, err := inv.Grant(context.Background(), "player-1", 2001, 1); err != nil {
+	if _, err := inv.Grant(context.Background(), player1ID, 2001, 1); err != nil {
 		t.Fatal(err)
 	}
 	attached, err := hInv.Send(ctx, &SendReq{Title: "补给", Body: "药水", ItemID: 2001, Quantity: 1})
@@ -365,23 +375,24 @@ func TestMailboxHandlerWithoutFriends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	handlertest.UseAccounts(t, st.Accounts, player1ID, player2ID, strangerID)
 	h := New(Deps{Mailbox: domain.NewService(st.Mailbox, nil, nil, nil)})
-	alice := handlertest.Bound("player-1")
+	alice := handlertest.Bound(player1ID)
 
 	self, err := h.Send(alice, &SendReq{Title: "自测", Body: "给自己"})
 	if err != nil || self.Code != 200 || self.ID == 0 {
 		t.Fatalf("self send: %+v err=%v", self, err)
 	}
-	explicit, err := h.Send(alice, &SendReq{Recipient: "player-1", Title: "自测", Body: "显式自己"})
+	explicit, err := h.Send(alice, &SendReq{Recipient: player1ID, Title: "自测", Body: "显式自己"})
 	if err != nil || explicit.Code != 200 {
 		t.Fatalf("explicit self: %+v err=%v", explicit, err)
 	}
 
-	other, err := h.Send(alice, &SendReq{Recipient: "player-2", Title: "他人", Body: "x"})
+	other, err := h.Send(alice, &SendReq{Recipient: player2ID, Title: "他人", Body: "x"})
 	if err != nil || other.Code != 403 || other.Msg != "friends unavailable" {
 		t.Fatalf("send to other without friends: %+v err=%v", other, err)
 	}
-	bob, err := h.List(handlertest.Bound("player-2"))
+	bob, err := h.List(handlertest.Bound(player2ID))
 	if err != nil || bob.Code != 200 || len(bob.Messages) != 0 {
 		t.Fatalf("rejected send must not deliver: %+v err=%v", bob, err)
 	}
@@ -470,4 +481,14 @@ func TestMailboxListEnabledAccountAllowed(t *testing.T) {
 	if err != nil || list.Code != 200 {
 		t.Fatalf("enabled account: %+v err=%v", list, err)
 	}
+}
+
+func TestMailboxHandlerRejectsDisabledAccount(t *testing.T) {
+	h, _ := handlerWithInv(t)
+	handlertest.UseDisabledAccounts(t, player1ID)
+	ctx := handlertest.Bound(player1ID)
+	handlertest.DisabledCheck(t, "send")(h.Send(ctx, &SendReq{Title: "hi", Body: "there"}))
+	handlertest.DisabledCheck(t, "list")(h.List(ctx))
+	handlertest.DisabledCheck(t, "markread")(h.MarkRead(ctx, &MarkReadReq{ID: 1}))
+	handlertest.DisabledCheck(t, "claim")(h.Claim(ctx, &ClaimReq{ID: 1}))
 }

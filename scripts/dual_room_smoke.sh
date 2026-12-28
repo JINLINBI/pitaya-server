@@ -13,9 +13,11 @@ export COMPOSE_FILES="-f docker-compose.yml -f docker-compose.dual-room.yml"
 export HEALTH_URLS="http://127.0.0.1:18081/healthz http://127.0.0.1:18082/healthz http://127.0.0.1:18083/healthz http://127.0.0.1:18084/healthz http://127.0.0.1:18085/healthz"
 export CLUSTER_SMOKE_UP="${CLUSTER_SMOKE_UP:-1}"
 
-echo "== dual-room cluster up =="
-# shellcheck disable=SC2086
-docker compose $COMPOSE_FILES up -d --build
+if [[ "$CLUSTER_SMOKE_UP" == "1" ]]; then
+	echo "== dual-room cluster up =="
+	# shellcheck disable=SC2086
+	docker compose $COMPOSE_FILES up -d --build
+fi
 
 chmod +x ./scripts/wait_healthy.sh ./scripts/cluster_smoke.sh
 ./scripts/wait_healthy.sh

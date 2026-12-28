@@ -29,6 +29,7 @@ func main() {
 	roomServer := flag.String("room-server", "", "instance owning serverId (sticky; optional if only --enter-room)")
 	sayMsg := flag.String("say", "", "send one instance-room message then exit (needs --enter-room)")
 	kickUID := flag.String("kick", "", "room owner kicks this uid then exit (needs --enter-room)")
+	expectKick := flag.Bool("expect-kick", false, "wait for onKicked, check the session is unbound from the room, then exit (needs --enter-room)")
 	flag.Parse()
 
 	username := strings.TrimSpace(*user)
@@ -49,6 +50,10 @@ func main() {
 	}
 	if wantKick != "" && wantEnter == "" {
 		fmt.Fprintln(os.Stderr, "--kick requires --enter-room")
+		os.Exit(2)
+	}
+	if *expectKick && wantEnter == "" {
+		fmt.Fprintln(os.Stderr, "--expect-kick requires --enter-room")
 		os.Exit(2)
 	}
 	if wantCreate {
@@ -126,6 +131,15 @@ func main() {
 	timeout := time.Duration(*timeoutSec) * time.Second
 	if timeout <= 0 {
 		timeout = 15 * time.Second
+	}
+
+	if *expectKick {
+		if err := expectKickUnbound(c, rt, wantEnter, timeout); err != nil {
+			fmt.Fprintf(os.Stderr, "expect-kick: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("kicked and unbound from %s\n", wantEnter)
+		return
 	}
 
 	if expect != "" {
@@ -252,6 +266,44 @@ func createInstanceRoom(c *client.Client, rt func(string) string) (roomID, serve
 			printPush(msg)
 		}
 	}
+}
+
+// expectKickUnbound 等待本房的 onKicked，再确认会话已不再绑定该房。
+// room.exit 对仍绑定该房但已退组的会话返回 200，只有绑定已清掉时才返回 not in room。
+// room.create / room.enter 会顺带清掉陈旧绑定，不能用来判断 kick 是否已解绑。
+func expectKickUnbound(c *client.Client, rt func(string) string, roomID string, timeout time.Duration) error {
+	deadline := time.After(timeout)
+wait:
+	for {
+		select {
+		case <-deadline:
+			return fmt.Errorf("timeout waiting for onKicked from %s", roomID)
+		case msg := <-c.MsgChannel():
+			if msg == nil {
+				continue
+			}
+			printPush(msg)
+			if msg.Route != "onKicked" {
+				continue
+			}
+			var k struct {
+				RoomID string `json:"roomId"`
+			}
+			if err := json.Unmarshal(msg.Data, &k); err == nil && k.RoomID == roomID {
+				break wait
+			}
+		}
+	}
+	route := rt("room.exit")
+	body, _ := json.Marshal(instancePayload(roomID, "", "", ""))
+	err := request(c, route, body)
+	if err == nil {
+		return fmt.Errorf("%s succeeded: session still bound to %s", route, roomID)
+	}
+	if err.Error() != route+": not in room" {
+		return err
+	}
+	return nil
 }
 
 // waitForPush 等待 onMessage 内容包含 want（用于跨 connector / 双 room 烟雾）。

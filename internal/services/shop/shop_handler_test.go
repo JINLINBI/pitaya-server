@@ -14,12 +14,17 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/store"
 )
 
+const (
+	player1ID = "1"
+)
+
 func handlerWithShop(t *testing.T) *Handler {
 	t.Helper()
 	st, err := store.OpenMemory()
 	if err != nil {
 		t.Fatal(err)
 	}
+	handlertest.UseAccounts(t, st.Accounts, player1ID)
 	dir := t.TempDir()
 	global := `[
   {
@@ -63,7 +68,7 @@ func TestShopHandlerRequiresBindAndBuy(t *testing.T) {
 		t.Fatalf("unbound buy: %+v err=%v", unauthBuy, err)
 	}
 
-	ctx := handlertest.Bound("player-1")
+	ctx := handlertest.Bound(player1ID)
 	list, err := h.List(ctx)
 	if err != nil || list.Code != 200 || list.Balance != 100 || len(list.Offers) != 1 {
 		t.Fatalf("list: %+v err=%v", list, err)
@@ -79,4 +84,12 @@ func TestShopHandlerRequiresBindAndBuy(t *testing.T) {
 	if err != nil || again.Code != 200 || again.Balance != 90 || again.Offers[0].Sold != 1 {
 		t.Fatalf("list after buy: %+v err=%v", again, err)
 	}
+}
+
+func TestShopHandlerRejectsDisabledAccount(t *testing.T) {
+	h := handlerWithShop(t)
+	handlertest.UseDisabledAccounts(t, player1ID)
+	ctx := handlertest.Bound(player1ID)
+	handlertest.DisabledCheck(t, "list")(h.List(ctx))
+	handlertest.DisabledCheck(t, "buy")(h.Buy(ctx, &BuyReq{SKU: "health_potion"}))
 }

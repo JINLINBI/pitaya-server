@@ -333,7 +333,8 @@ func Test${PASCAL}HandlerPingRequiresBind(t *testing.T) {
 	if err != nil || resp == nil || resp.Code != 401 {
 		t.Fatalf("unbound ping: resp=%+v err=%v", resp, err)
 	}
-	resp, err = h.Ping(handlertest.Bound("player-1"))
+	handlertest.UseMemoryAccounts(t, "1")
+	resp, err = h.Ping(handlertest.Bound("1"))
 	if err != nil || resp == nil || resp.Code != 200 {
 		t.Fatalf("bound ping: resp=%+v err=%v", resp, err)
 	}

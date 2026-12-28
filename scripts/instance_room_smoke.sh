@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 实例房 sticky 烟雾：双 room + 跨 connector。
 # Alice 创建实例房 → Bob 用 roomId+serverId 从另一 frontend 进入 → Alice say → Bob 收到 onMessage。
+# 随后 Carol 从另一 frontend 进房 → Alice kick → Carol 收到 onKicked 且会话已解绑。
 #
 # 用法：
 #   ./scripts/instance_room_smoke.sh
@@ -115,4 +116,58 @@ if ! wait "$BOB_PID"; then
 fi
 trap - EXIT
 
-echo "instance-room smoke ok (sticky serverId + cross-frontend say)"
+echo "== carol enters via $CONNECTOR_B and waits to be kicked =="
+# 用新玩家，避免 bob 上一个会话的异步断线退组把新会话移出房间。
+CAROL="inst_carol_${SUFFIX}"
+KICK_LOG="/tmp/pitaya_inst_kick_${SUFFIX}.log"
+go run ./cmd/client \
+	--addr "$CONNECTOR_B" \
+	--user "$CAROL" \
+	--password "$PASS" \
+	--register \
+	--cluster \
+	--enter-room "$ROOM_ID" \
+	--expect-kick \
+	--timeout 30 \
+	> "$KICK_LOG" 2>&1 &
+BOB_PID=$!
+trap cleanup EXIT
+
+for _ in $(seq 1 60); do
+	if grep -q "logged in as" "$KICK_LOG" 2>/dev/null; then
+		break
+	fi
+	if ! kill -0 "$BOB_PID" 2>/dev/null; then
+		break
+	fi
+	sleep 0.25
+done
+if ! grep -q "logged in as" "$KICK_LOG" 2>/dev/null; then
+	echo "carol did not enter for kick:" >&2
+	cat "$KICK_LOG" >&2 || true
+	exit 1
+fi
+CAROL_UID="$(sed -n 's/^< connector\.bind .*"uid":"\([0-9]*\)".*/\1/p' "$KICK_LOG" | tail -1)"
+if [[ -z "$CAROL_UID" ]]; then
+	echo "failed to parse carol uid:" >&2
+	cat "$KICK_LOG" >&2
+	exit 1
+fi
+
+echo "== alice kicks carol ($CAROL_UID) via $CONNECTOR_A =="
+go run ./cmd/client \
+	--addr "$CONNECTOR_A" \
+	--user "$ALICE" \
+	--password "$PASS" \
+	--cluster \
+	--enter-room "$ROOM_ID" \
+	--kick "$CAROL_UID"
+
+if ! wait "$BOB_PID"; then
+	echo "cross-frontend kick smoke failed; carol log:" >&2
+	cat "$KICK_LOG" >&2 || true
+	exit 1
+fi
+trap - EXIT
+
+echo "instance-room smoke ok (sticky serverId + cross-frontend say + kick unbind)"
