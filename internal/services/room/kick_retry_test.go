@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -198,6 +199,39 @@ func TestKickRetryAfterFailedReentryStillFinishes(t *testing.T) {
 	f.app.membersErr = nil
 	f.wantKick(t, "bob", 200)
 	f.wantOnKicked(t, 1)
+}
+
+func TestPendingKicksAreCappedPerRoom(t *testing.T) {
+	f := newKickFixture(t)
+	f.app.membersErr = errors.New("members failed")
+	if _, err := f.kick("bob"); err == nil {
+		t.Fatal("kick should fail")
+	}
+	f.app.membersErr = nil
+
+	limit := f.room.maxInstanceMembers()
+	var uids []string
+	for i := range limit {
+		uid := fmt.Sprintf("p%d", i)
+		ctx, _ := boundStub(uid)
+		if ent, err := f.room.Enter(ctx, &EnterReq{RoomID: f.roomID}); err != nil || ent.Code != 200 {
+			t.Fatalf("%s enter: %+v err=%v", uid, ent, err)
+		}
+		f.clearer.err = errors.New("clear bind failed")
+		if _, err := f.kick(uid); err == nil {
+			t.Fatalf("kick %s should fail", uid)
+		}
+		uids = append(uids, uid)
+	}
+	if got := len(f.room.owned.rooms[f.roomID].pendingKicks); got != limit {
+		t.Fatalf("pending kicks=%d, want %d", got, limit)
+	}
+
+	f.clearer.err = nil
+	f.wantKick(t, "bob", 404)
+	for _, uid := range uids {
+		f.wantKick(t, uid, 200)
+	}
 }
 
 type fakeFrontendRPC struct {

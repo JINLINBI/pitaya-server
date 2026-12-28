@@ -670,6 +670,7 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 // GroupRemoveMember 失败时不得报成功、不得清 uidRoom、不得解开目标绑定、不得推 onKicked，以便房主重试；目标会话仍绑在该房，断线仍可按会话 roomId 退组。
 // 成功退组后若清目标绑定或 GroupMembers 失败，向房主返回该错误（成员已离开），并在 owner 内存记下这次半完成的 kick。
 // 房主重试同一 kick 时继续未完成的步骤；从未在组内的玩家仍返回 404。
+// 每间房最多保留人数上限条半完成记录，超出时淘汰最早的一条，被淘汰的目标重试返回 404。
 // onKicked 只在清绑定和取成员列表都成功后推送一次。
 // 目标在半完成期间成功重新进房时，旧进度作废：目标仍在组内则重试返回 409 并保留新绑定，再次 kick 才按新的踢人处理。
 // 空房回收与人数上限不变：踢人后若仍有成员则保留房间。owner 进程重启后 uidRoom 不重建，仍绑在该房的房主可以继续 kick。
@@ -750,15 +751,13 @@ func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 		if r.uidRoom[target] == roomID {
 			delete(r.uidRoom, target)
 		}
-		pending = pendingKick{}
-		r.owned.setPendingKick(roomID, target, pending)
+		pending = r.owned.startPendingKick(roomID, target, r.maxInstanceMembers())
 	}
 	if !pending.bindCleared {
 		if err := r.clearKickedTargetBind(ctx, target, roomID); err != nil {
 			return nil, err
 		}
-		pending.bindCleared = true
-		r.owned.setPendingKick(roomID, target, pending)
+		r.owned.markPendingKickBindCleared(roomID, target)
 	}
 	members, err := r.app.GroupMembers(ctx, group)
 	if err != nil {
