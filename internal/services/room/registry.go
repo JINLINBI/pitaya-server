@@ -3,15 +3,17 @@ package room
 import (
 	"slices"
 	"sync"
+	"time"
 )
 
 // roomMeta 本进程实例房权威元数据；owner 为创建者 uid，供踢人鉴权。
 // revoked 记录解绑未能推到 connector 的 uid；值为 true 表示由真实 Exit 退组后留下。
 // leftovers 记录失败回滚后仍留在 Group 里的 uid，只保存在 owner 内存。
 type roomMeta struct {
-	owner     string
-	revoked   map[string]bool
-	leftovers map[string]struct{}
+	owner   string
+	revoked map[string]bool
+	// 值为上次记录补退失败日志的时间。
+	leftovers map[string]time.Time
 }
 
 // registry 本进程持有的实例房间（权威状态只在 owner 节点）。
@@ -39,10 +41,41 @@ func (r *registry) addLeftover(roomID, uid string) {
 		return
 	}
 	if meta.leftovers == nil {
-		meta.leftovers = make(map[string]struct{})
+		meta.leftovers = make(map[string]time.Time)
 	}
-	meta.leftovers[uid] = struct{}{}
+	if _, exists := meta.leftovers[uid]; !exists {
+		meta.leftovers[uid] = time.Time{}
+	}
 	r.rooms[roomID] = meta
+}
+
+// allowLeftoverLog 限制同一 leftover 成员的失败日志频率。
+func (r *registry) allowLeftoverLog(roomID, uid string, now time.Time, every time.Duration) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	leftovers := r.rooms[roomID].leftovers
+	last, ok := leftovers[uid]
+	if !ok || (!last.IsZero() && now.Sub(last) < every) {
+		return false
+	}
+	leftovers[uid] = now
+	return true
+}
+
+func (r *registry) withoutLeftovers(roomID string, members []string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	leftovers := r.rooms[roomID].leftovers
+	if len(leftovers) == 0 {
+		return members
+	}
+	out := make([]string, 0, len(members))
+	for _, uid := range members {
+		if _, ok := leftovers[uid]; !ok {
+			out = append(out, uid)
+		}
+	}
+	return out
 }
 
 func (r *registry) dropLeftover(roomID, uid string) {
