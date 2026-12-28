@@ -2,12 +2,14 @@ package room
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	"github.com/google/uuid"
+	"github.com/topfreegames/pitaya/v3/pkg/constants"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
@@ -364,7 +366,9 @@ func (r *Room) Lookup(ctx context.Context, req *LookupReq) (*LookupResponse, err
 
 // Enter 加入已有实例房。带 serverId 且与本进程不符时 404；不带 serverId 时本进程须持有该 roomId。
 // 进房成功后：补退标记指向刚进入的同一间房，或玩家已不在标记旧房时清掉；仍是旧房 leftover 成员时保留，以便断线补退。当前房绑定仍留给断线退组。
-// 新加入者已入组并绑定后若 GroupMembers 失败：解开该加入者绑定并尽量退组，失败响应不得留下未成功返回的进房绑定。
+// 调用者已在组内时（GroupAddMember 返回 ErrMemberAlreadyExists）按已入组继续绑定，便于失败回滚后的 leftover 成员重进。
+// 绑定后若 GroupMembers 失败：调用前会话未绑在该房的加入者（含 leftover 成员）解开绑定并尽量退组，失败响应不得留下未成功返回的进房绑定。
+// 调用前已绑在该房且仍在组内的成员保留原绑定。
 // 只回滚该加入者；房间与既有成员保持。退组失败时也不丢掉 registry，lookup 仍须对准本进程持有的房间。
 // 失败回滚若退组也失败，仍留下 SessionInstLeaveRoomID 供断线补退。
 func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) {
@@ -413,8 +417,12 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	if !already && len(members) >= r.maxInstanceMembers() {
 		return &JoinResponse{Code: 403, Result: "room full"}, nil
 	}
+	wasBound := sessionInstRoomID(s) == roomID
 	if err := r.app.GroupAddMember(ctx, group, uid); err != nil {
-		return nil, err
+		if !errors.Is(err, constants.ErrMemberAlreadyExists) {
+			return nil, err
+		}
+		already = true
 	}
 	r.uidRoom[uid] = roomID
 	serverID := r.app.GetServerID()
@@ -430,8 +438,8 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 
 	members, err = r.app.GroupMembers(ctx, group)
 	if err != nil {
-		// 原先已在房内的再进不回滚：他们本来就是成员。只解开本次新加入且未成功返回的加入者。
-		if !already {
+		// 只有调用前已绑在该房的成员保留绑定；leftover 成员不得仅凭组内关系获得本次新写入的绑定。
+		if !(already && wasBound) {
 			r.unbindInstanceMember(ctx, s, uid, roomID, group)
 		}
 		return nil, err

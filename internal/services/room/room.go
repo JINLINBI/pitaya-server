@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/platform/ratelimit"
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
+	"github.com/topfreegames/pitaya/v3/pkg/constants"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
@@ -152,7 +154,7 @@ func (r *Room) Init() {
 
 // Join 加入大厅并推送成员列表。
 // 新加入者已入组后若 GroupMembers 失败：尽量退组，失败响应不得把该玩家留在大厅。
-// 原先已在大厅的再 Join 不退组：他们本来就是成员。
+// 原先已在大厅的再 Join 幂等成功；若随后 GroupMembers 失败也不退组：他们本来就是成员。
 func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -177,7 +179,10 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 	}
 
 	if err := r.app.GroupAddMember(ctx, groupName, uid); err != nil {
-		return nil, err
+		if !errors.Is(err, constants.ErrMemberAlreadyExists) {
+			return nil, err
+		}
+		already = true
 	}
 	// 单体：本进程 session 是 frontend，OnClose 可用。
 	// 集群 room backend：OnClose 返回 ErrOnCloseBackend；退组由 connector SessionClose 钩子负责。
