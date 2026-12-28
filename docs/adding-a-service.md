@@ -70,8 +70,7 @@ make new-service NAME=quest LUBAN=1
 AUTH_JWT_SECRET=compose-dev-secret \
 PITAYA_ETCD_ENDPOINTS=127.0.0.1:2379 \
 PITAYA_NATS_URL=nats://127.0.0.1:4222 \
-DATABASE_DRIVER=postgres \
-DATABASE_DSN="$SHARED_DATABASE_DSN" \
+DATABASE_DSN=quest.db \
 go run ./cmd/server --type quest --node_id 20 --health_port 18086
 ```
 
@@ -82,7 +81,7 @@ go run ./cmd/server --type quest --node_id 20 --health_port 18086
 - `--type account` 或不写 `--type`：行为与原来一致，不登记新 type。
 - 不能把业务挂到 `room` / `connector` / `monolith` / `standalone` / `frontend`。
 - 无库的 Group/sticky 服务用 `--kind group`（见下一节），不要用默认 db 脚手架。
-- 需库的独立进程用**本进程数据库**复查账户，不调用 `account.account.checkbind`。它必须与 account 共用同一个 Postgres/MySQL 库；连到不含这些账户的独立库时，业务路由会以 `401 account not found` 拒绝并踢掉会话。不方便共用库时保持挂在 `account`。
+- 独立 backend 经 `account.account.checkbind` 向 account 复查账户，因此可以使用自己的库，业务路由需要 account 在线。与 account 同机跑 SQLite 时请换 `DATABASE_DSN`（或改用共享 Postgres/MySQL），避免抢同一文件。
 - `--wire-only` 续挂独立服务时必须再次带上同一个 `--type`。共用已登记 `--type` 时沿用该 type 原有的 `NeedDB`，不要把 db 与 group 服务混在同一 type。
 
 登记后 `cmd/server --type quest` 可启动；BTA / compose 模板本切片不改，需要时自行加 workload。
@@ -111,7 +110,7 @@ make new-service NAME=arena KIND=group
 - `internal/modules/extra.go`：登记模块开关
 - `cmd/client`：`independent-services` 前缀
 
-集群需 etcd Groups（与 room 相同）。实例房那种「create 返回 roomId+serverId、权威在 owner 内存」仍以现有 `room` 为金样；脚手架只给可复制的 Join/Leave/sticky 骨架。`Join` 返回本进程 `serverId`，后续 sticky 请求体带上它；不带 `serverId` 时取服务发现 map 遍历到的第一个副本。无库进程经 `account.account.checkbind` 复查账户。
+集群需 etcd Groups（与 room 相同）。实例房那种「create 返回 roomId+serverId、权威在 owner 内存」仍以现有 `room` 为金样；脚手架只给可复制的 Join/Leave/sticky 骨架。`Join` 返回本进程 `serverId`，后续 sticky 请求体带上它；不带 `serverId` 时取服务发现 map 遍历到的第一个副本。与其他独立 backend 一样，经 `account.account.checkbind` 复查账户。
 
 ```bash
 AUTH_JWT_SECRET=compose-dev-secret \
@@ -120,7 +119,7 @@ PITAYA_NATS_URL=nats://127.0.0.1:4222 \
 go run ./cmd/server --type arena --node_id 30 --health_port 18087
 ```
 
-BTA / compose 本切片不加该 workload。`--wire-only` 续挂时须再次带 `--kind group`，自定义 `--type` 也要带上。
+BTA / compose 本切片不加该 workload。`--wire-only` 续挂时须再次带 `--kind group`，自定义 `--type` 也要带上；`--no-wire` 打印的续挂命令已包含这两项。
 
 `Join` / `Leave` 沿用 `room` 的成员与会话处理：
 
@@ -272,7 +271,7 @@ DB 边界见 [db-load-layer.md](./db-load-layer.md)。启动走版本化迁移�
 - [ ] 限额读 `cfg` / `TbGlobalConfig`（需要时）；独立配置表用 `--luban`
 - [ ] `go test ./...`
 - [ ] 单体：`AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250`
-- [ ] 集群：需库业务挂在 account，或与 account 共用库的独立 `--type`；`make verify` 仍覆盖默认集群
+- [ ] 集群：需库业务挂在 account 或独立 `--type`；独立 backend 需要 account 在线以复查账户；`make verify` 仍覆盖默认集群
 
 ## 反模式
 

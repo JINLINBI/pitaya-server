@@ -34,7 +34,7 @@ Pitaya 官方 cluster demo 常用 Memory Groups；**本仓刻意不用**，否�
 
 ### 账户复查与禁用会话
 
-- `connector.bind` 和每条业务路由都复查账户仍存在且启用。connector、room 和无库的独立 backend 经内部 RPC `account.account.checkbind` 询问 account；account 与需库的独立 backend 查本进程数据库。
+- `connector.bind` 和每条业务路由都复查账户仍存在且启用。connector、room 和全部独立 backend（含需库的）经内部 RPC `account.account.checkbind` 询问 account；只有 account 与单体查本进程账户库。
 - 账户禁用或缺失时拒绝请求并踢掉会话：frontend 直接断开，backend 经 `sys.kick` 通知所属 connector。断开后由断线钩子退组。
 - frontend 每 30 秒复查一遍已绑定会话，空闲会话也会被踢下线。
 - 查库或 RPC 失败时业务路由返回 `503 account lookup failed`，会话保留；定期复查遇到这类错误会结束本轮。

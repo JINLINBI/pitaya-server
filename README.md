@@ -74,14 +74,14 @@ modules:
 
 多副本运营（Memory/etcd Groups、frontend sticky、扩容与验收）见 [docs/multi-replica.md](./docs/multi-replica.md)，发布顺序见 [docs/rolling-release.md](./docs/rolling-release.md)。
 
-- **大厅：** 成功 `room.join` 在会话记录 `lobby_joined`，`room.message` 要求该标记且玩家仍在 `lobby`。没有 `roomId` 和 `serverId` 的请求发往服务发现 map 遍历到的第一个 room 副本。
+- **大厅：** 成功 `room.join` 在会话记录 `lobby_joined`，`room.message` 要求该标记且玩家仍在 `lobby`。集群中没有 `roomId` 和 `serverId` 的请求发往服务发现 map 遍历到的第一个 room 副本。
 - **重复进房：** 已绑定且仍在组内的玩家在同一会话再次 `room.enter` 或 `room.join` 幂等成功。
-- **会话同步：** 会话状态推回 connector 失败时请求失败。解绑推送失败会撤销该绑定；集群 account 的邀请与绑队经 `room.bind.check` 向 owner 确认，owner 无法回答时拒绝。
+- **会话同步：** 集群中会话状态推回 connector 失败时请求失败。解绑推送失败会撤销该绑定；集群 account 的邀请与绑队经 `room.bind.check` 向 owner 确认，owner 无法回答时拒绝。
 - **leftover 成员：** 回滚退组失败的房间记在 `inst_leave_room_id` 与 `inst_leave_room_ids`，断线时全部补退。owner 同时在后台重试退组，期间 leftover 成员不占人数、不收广播。
-- **踢人：** `room.kick` 经 `connector.session.clearinstbind` 清掉目标会话绑定。退组后的步骤失败时可重试同一 `kick`；目标已成功重新进房时返回 `409`。
-- **禁用账户：** 账户禁用或缺失的会话会被踢下线并退组，frontend 每 30 秒复查在线会话。复查依赖 `account.account.checkbind`；查库或 RPC 失败只拒绝请求（`503`）。
-- **重启：** room owner 以同一 `serverId` 在 2 分钟租约内重启后恢复实例房。仍绑定且在组内的成员可继续 `say` / `exit`，房主可继续 `kick`；其他成员需重新 `enter`。
-- **租约清理：** 超过 2 分钟未回来的 owner 目录键过期，按 `roomId` 的请求立刻失败。owner 连续 4 分钟不在服务发现中后，后台清理它留下的 `inst:{roomId}` Group 和未挂租约的旧目录键。
+- **踢人：** `room.kick` 清掉目标会话绑定，集群中经 `connector.session.clearinstbind` 完成。退组后的步骤失败时可重试同一 `kick`；目标已成功重新进房时返回 `409`。
+- **禁用账户：** 账户禁用或缺失的会话会被踢下线并退组，frontend 每 30 秒复查在线会话。集群中 account 以外的进程经 `account.account.checkbind` 复查；查库或 RPC 失败只拒绝请求（`503`）。
+- **重启：** 集群 room owner 以同一 `serverId` 在 2 分钟租约内重启后恢复实例房。仍绑定且在组内的成员可继续 `say` / `exit`，房主可继续 `kick`；其他成员需重新 `enter`。
+- **租约清理：** 集群中超过 2 分钟未回来的 owner 目录键过期，按 `roomId` 的请求立刻失败。owner 连续 4 分钟不在服务发现中后，后台清理它留下的 `inst:{roomId}` Group 和未挂租约的旧目录键。
 
 ## 本地单体（开发）
 

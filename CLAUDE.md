@@ -127,7 +127,7 @@ CLI / 容器参数（对齐 BTA workload）：
 
 Push：`onMessage` / `onNewUser` / `onMembers` / `onKicked` / `onRoomInvite` / `onPartyInvite` / `onPartyRoom`。`GroupBroadcast` frontend 类型固定 `connector`。
 
-- **账户复查：** `connector.bind` 与业务路由复查账户仍存在且启用，集群无库进程经 `account.account.checkbind`。禁用或缺失时踢掉会话并退组，frontend 每 30 秒复查在线会话；查库或 RPC 失败返回 `503` 且不踢会话。
+- **账户复查：** `connector.bind` 与业务路由复查账户仍存在且启用，account 以外的集群进程（含独立 backend）经 `account.account.checkbind`。禁用或缺失时踢掉会话并退组，frontend 每 30 秒复查在线会话；查库或 RPC 失败返回 `503` 且不踢会话。
 - **大厅：** group `lobby`。成功 `room.join` 写入 `lobby_joined`，`room.message` 要求该标记且仍在组内。无 `roomId`、无 `serverId` 的请求取服务发现 map 遍历到的第一个 room 副本。
 - **实例房路由：** group `inst:{roomId}`，路由 `room.create` / `lookup` / `enter` / `say` / `exit` / `kick`。按 `roomId` 查 etcd 目录发往 owner；`exit`/`kick` 省略 `roomId` 时取会话当前实例房。`serverId` 可选且须与目录 owner 一致；目录缺失或过期立刻失败。
 - **权限：** `say` / `exit` / `kick` / `roominvite.invite` / `party.enter` 要求会话当前房绑定对准该 `roomId`。`say` / `kick` / 邀请 / 绑队还要求调用者在组内，`kick` 与 `party.enter` 要求房主。leftover 成员不能凭 Group 成员关系或目录房主 uid 操作。
