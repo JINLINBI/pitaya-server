@@ -26,7 +26,8 @@ func main() {
 	skipLobby := flag.Bool("skip-lobby", false, "do not auto room.join lobby")
 	createRoom := flag.Bool("create-room", false, "create instance room; print room_id=/server_id= then exit (implies --skip-lobby)")
 	enterRoom := flag.String("enter-room", "", "instance roomId to enter (--room-server optional; omit to lookup by roomId)")
-	roomServer := flag.String("room-server", "", "instance owning serverId (sticky; optional if only --enter-room)")
+	roomServer := flag.String("room-server", "", "optional instance serverId sent with --enter-room; must match the directory owner (routing always follows roomId)")
+	reenterRoom := flag.Bool("reenter-room", false, "send room.enter again on the same session after entering (needs --create-room or --enter-room)")
 	sayMsg := flag.String("say", "", "send one instance-room message then exit (needs --enter-room)")
 	kickUID := flag.String("kick", "", "room owner kicks this uid then exit (needs --enter-room)")
 	expectKick := flag.Bool("expect-kick", false, "wait for onKicked, check the session is unbound from the room, then exit (needs --enter-room)")
@@ -35,7 +36,7 @@ func main() {
 	username := strings.TrimSpace(*user)
 	password := strings.TrimSpace(*pass)
 	if username == "" {
-		fmt.Fprintln(os.Stderr, "usage: client --addr host:port --user name [--password pass] [--register] [--cluster] [--send msg] [--expect-push substr] [--create-room|--enter-room id [--room-server sid] [--say msg] [--kick uid]]")
+		fmt.Fprintln(os.Stderr, "usage: client --addr host:port --user name [--password pass] [--register] [--cluster] [--send msg] [--expect-push substr] [--create-room|--enter-room id [--room-server sid] [--reenter-room] [--say msg] [--kick uid]]")
 		os.Exit(2)
 	}
 
@@ -54,6 +55,10 @@ func main() {
 	}
 	if *expectKick && wantEnter == "" {
 		fmt.Fprintln(os.Stderr, "--expect-kick requires --enter-room")
+		os.Exit(2)
+	}
+	if *reenterRoom && !wantCreate && wantEnter == "" {
+		fmt.Fprintln(os.Stderr, "--reenter-room requires --create-room or --enter-room")
 		os.Exit(2)
 	}
 	if wantCreate {
@@ -106,6 +111,9 @@ func main() {
 			fmt.Fprintf(os.Stderr, "create-room: %v\n", err)
 			os.Exit(1)
 		}
+		if *reenterRoom {
+			reenterInstanceRoom(c, rt, roomID, serverID)
+		}
 		fmt.Printf("logged in as %s via %s (cluster=%v)\n", username, *addr, *cluster)
 		fmt.Printf("room_id=%s\nserver_id=%s\n", roomID, serverID)
 		return
@@ -116,6 +124,9 @@ func main() {
 		if err := request(c, rt("room.enter"), body); err != nil {
 			fmt.Fprintf(os.Stderr, "enter: %v\n", err)
 			os.Exit(1)
+		}
+		if *reenterRoom {
+			reenterInstanceRoom(c, rt, wantEnter, wantServer)
 		}
 	} else if !*skipLobby {
 		if err := request(c, rt("room.join"), nil); err != nil {
@@ -224,6 +235,16 @@ func instancePayload(roomID, serverID, content, kickUID string) map[string]strin
 		body["uid"] = kickUID
 	}
 	return body
+}
+
+// reenterInstanceRoom 在同一会话上再次进入当前实例房，验证重复 enter 幂等成功。
+func reenterInstanceRoom(c *client.Client, rt func(string) string, roomID, serverID string) {
+	body, _ := json.Marshal(instancePayload(roomID, serverID, "", ""))
+	if err := request(c, rt("room.enter"), body); err != nil {
+		fmt.Fprintf(os.Stderr, "reenter: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("reentered %s on the same session\n", roomID)
 }
 
 func createInstanceRoom(c *client.Client, rt func(string) string) (roomID, serverID string, err error) {

@@ -26,7 +26,7 @@ make verify
 | `make wait-healthy` | 轮询 `18081–18084/healthz` |
 | `make cluster-smoke` | 仅烟雾（假定已 up；含跨 frontend 广播） |
 | `make verify-dual-room` | 双 room 叠加 compose + 跨 frontend 烟雾 |
-| `make verify-instance-room` | 实例房 sticky（双 room + 跨 frontend enter/say/kick） |
+| `make verify-instance-room` | 实例房（双 room + 跨 frontend enter/重进/say/kick） |
 | `make test` | `go test ./...` |
 | `make new-service NAME=...` | 生成并挂载业务骨架（默认挂 `account`；`TYPE=` 登记独立 backend；`KIND=group` 为 room 风格模板；`LUBAN=1` 额外生成 Luban 表） |
 | `make obs-check` | 本机检查 `/readyz` 与需 `ADMIN_TOKEN` 的 `/metrics`（compose 仍探 `/healthz`） |
@@ -70,7 +70,18 @@ modules:
 
 未知模块名或把 `account` / `connector` 写入开关也会启动失败。依赖不一致不会自动打开被关模块。关闭模块后，调用其路由应表现为未知路由。关闭模块**不会**删表，迁移仍会执行。详见 [docs/adding-a-service.md](./docs/adding-a-service.md)。
 
-多副本运营心智（何时 Memory/etcd Groups、sticky、扩 connector/room/account、双 room 限制与验收）：见 [docs/multi-replica.md](./docs/multi-replica.md)。集群实例房目录由 owner 续租，TTL **2 分钟**：同一 `serverId` 在窗口内重启仍恢复已知 `roomId`；超时未回来则目录键删除，按 `roomId` 查找立刻失败，带旧 `serverId` 也不能粘到已下线副本。
+## 房间与会话运维
+
+多副本运营（Memory/etcd Groups、frontend sticky、扩容与验收）见 [docs/multi-replica.md](./docs/multi-replica.md)，发布顺序见 [docs/rolling-release.md](./docs/rolling-release.md)。
+
+- **大厅：** 成功 `room.join` 在会话记录 `lobby_joined`，`room.message` 要求该标记且玩家仍在 `lobby`。集群中没有 `roomId` 和 `serverId` 的请求发往服务发现 map 遍历到的第一个 room 副本。
+- **重复进房：** 已绑定且仍在组内的玩家在同一会话再次 `room.enter` 或 `room.join` 幂等成功。
+- **会话同步：** 集群中会话状态推回 connector 失败时请求失败。解绑推送失败会撤销该绑定；集群 account 的邀请与绑队经 `room.bind.check` 向 owner 确认，owner 无法回答时拒绝。
+- **leftover 成员：** 回滚退组失败的房间记在 `inst_leave_room_id` 与 `inst_leave_room_ids`，断线时全部补退。owner 同时在后台重试退组，期间 leftover 成员不占人数、不收广播。
+- **踢人：** `room.kick` 清掉目标会话绑定，集群中经 `connector.session.clearinstbind` 完成。退组后的步骤失败时可重试同一 `kick`；目标已成功重新进房时返回 `409`。
+- **禁用账户：** 账户禁用或缺失的会话会被踢下线并退组，frontend 每 30 秒复查在线会话。集群中 account 以外的进程经 `account.account.checkbind` 复查；查库或 RPC 失败只拒绝请求（`503`）。
+- **重启：** 集群 room owner 以同一 `serverId` 在 2 分钟租约内重启后恢复实例房。仍绑定且在组内的成员可继续 `say` / `exit`，房主可继续 `kick`；其他成员需重新 `enter`。
+- **租约清理：** 集群中超过 2 分钟未回来的 owner 目录键过期，按 `roomId` 的请求立刻失败。owner 连续 4 分钟不在服务发现中后，后台清理它留下的 `inst:{roomId}` Group 和未挂租约的旧目录键。
 
 ## 本地单体（开发）
 
@@ -93,7 +104,7 @@ go run ./cmd/client --addr 127.0.0.1:3250 --user alice
 
 ## 配置热更（Luban JSON）
 
-数据目录默认 `data/cfg`（`LUBAN_DATA_DIR` 可改）。`TbGlobalConfig` 含账号长度、好友/邮箱/大厅限额与商店起始货币；`TbShop` 为商店目录。域通过 `cfg.Get` 读快照。修改 JSON 后：
+数据目录默认 `data/cfg`（`LUBAN_DATA_DIR` 可改）。`TbGlobalConfig` 含账号长度、好友/邮箱/大厅/实例房限额与商店起始货币；`TbShop` 为商店目录。域通过 `cfg.Get` 读快照。修改 JSON 后：
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8008/admin/cfg/reload \
@@ -103,7 +114,7 @@ curl -sS http://127.0.0.1:8008/admin/cfg \
   -H "X-Admin-Token: $ADMIN_TOKEN"
 ```
 
-可选 `CFG_WATCH=1` 监听目录自动 Reload。集群下任一节点本地 reload 成功后会写入 etcd 并经 NATS 广播同一份快照；peer 校验通过后写回本机 JSON，并删除快照中不存在的本地表文件。后加入节点启动时拉取当前快照。详见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)。
+可选 `CFG_WATCH=1` 监听目录自动 Reload。集群下任一节点本地 reload 成功后会写入 etcd 并经 NATS 广播同一份快照；peer 校验通过后写回本机 JSON，并删除快照中不存在的本地表文件。后加入节点启动时拉取当前快照。落盘失败时内存仍切换到新快照，后台会重试落盘；磁盘过期期间 `POST /admin/cfg/reload` 先补写磁盘并返回错误，不发布，修复后需重新修改文件再 reload。`shop` 开启时缺少 `tbshop.json` 会拒绝加载。详见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)。
 
 表代码：`gen/cfg`；策划源与生成脚本见 `configs/luban`、`scripts/gen_luban.sh`（需 .NET + Luban）。
 
@@ -160,24 +171,24 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 
 1. `account.register` / `account.login` → JWT
 2. `connector.bind` `{"token":"..."}`（校验 JWT 后复查账户仍存在且启用；禁用、缺失或查库失败则拒绝绑定）
-3. 已绑定会话访问业务路由时再次复查账户；绑定后被禁用、账户缺失或查库 / 集群 RPC 失败则拒绝该路由。账户禁用或缺失时同时踢掉会话并退组；frontend 每 30 秒复查一次空闲会话。查库 / RPC 失败不会踢会话
-4. `room.join` → `room.message` notify（须先成功 `room.join` 进大厅；未成功进大厅的已绑定会话不会广播。入组后取成员列表或会话推送失败时，失败的 Join 会尽量退组；回滚退组失败留下的 leftover 成员不能发言，重试 `room.join` 成功后按新加入处理）
-5. 实例房：`room.create` / `room.lookup` / `room.enter` / `room.say` / `room.exit` / `room.kick`（`enter` 等按 `roomId` 查目录；`say`/`exit`/`kick` 须会话当前房绑定对准该 `roomId`；失败回滚解绑后的 leftover 成员不得仅凭 Group 成员离开；失败回滚解绑后的 leftover 房主不得仅凭目录房主 uid 或 Group 成员踢人；`exit`/`kick` 可省略 `roomId`，改用会话当前实例房再查目录；可继续带 `serverId`，但必须与目录 owner 一致）
+3. 已绑定会话访问业务路由时再次复查账户：未绑定 `401`，账户缺失 `401`，禁用 `403`，查库 / RPC 失败 `503`。账户禁用或缺失时同时踢掉会话并退组；frontend 每 30 秒复查一次在线会话。查库 / RPC 失败不会踢会话
+4. `room.join` → `room.message` notify（须会话已成功 `room.join` 并带 `lobby_joined`，且仍在 `lobby` 组内；否则不广播）
+5. 实例房：`room.create` / `room.lookup` / `room.enter` / `room.say` / `room.exit` / `room.kick`（按 `roomId` 查目录；`say`/`exit`/`kick` 须会话当前房绑定对准该 `roomId`；`exit`/`kick` 可省略 `roomId`，改用会话当前实例房；可带 `serverId`，但必须与目录 owner 一致）
 6. 示例：`mailbox.send`（可选 `recipient` 发给已接受好友，缺省发给自己；可附带 `item_id`/`quantity`）/ `mailbox.list` / `mailbox.markread` / `mailbox.claim`
 7. 示例：`friends.request` / `friends.accept` / `friends.list` / `friends.remove`
 8. 示例：`inventory.grant`（非 production）/ `inventory.list` / `inventory.consume`
 9. 示例：`shop.list` / `shop.buy`（扣 Luban 起始货币并入账背包；无生产发币路由）
-10. 示例：`roominvite.invite` / `roominvite.list` / `roominvite.accept`（房主或当前成员邀请已接受好友；须会话当前房绑定对准该 `roomId` 且调用者（含房主）仍在组内。失败回滚解绑后的 leftover 成员不得仅凭 Group 成员或目录房主邀请。受邀者凭邀请取 `roomId` 后仍走 `room.enter`）
-11. 示例：`party.create` / `party.invite` / `party.accept` / `party.get` / `party.leave` / `party.enter`（一人一队；队长把队伍绑到自己的实例房须会话当前房绑定对准该 `roomId` 且房主仍在组内。失败回滚解绑后的 leftover 房主不得仅凭目录房主 uid 进房。队员拿到同一 `roomId`/`serverId` 仍走 `room.enter`）
+10. 示例：`roominvite.invite` / `roominvite.list` / `roominvite.accept`（房主或当前成员邀请已接受好友；须会话当前房绑定对准该 `roomId` 且调用者仍在组内。受邀者凭邀请取 `roomId` 后仍走 `room.enter`）
+11. 示例：`party.create` / `party.invite` / `party.accept` / `party.get` / `party.leave` / `party.enter`（一人一队；队长把队伍绑到自己的实例房须会话当前房绑定对准该 `roomId` 且房主仍在组内。队员拿到同一 `roomId`/`serverId` 仍走 `room.enter`）
 12. Push：`onMessage` / `onNewUser` / `onMembers` / `onKicked` / `onRoomInvite` / `onPartyInvite` / `onPartyRoom`
 
 集群（CLI 加 `--cluster`，映射为三元组 `serverType.service.method`）：
 
 - `account.account.register` / `account.account.login`
 - `connector.bind`（仍在 frontend；JWT 合法后仍复查账户启用状态）
-- 已绑定会话的业务路由再次复查账户；禁用、缺失或 CheckBind / 查库失败则拒绝。禁用或缺失时经 `sys.kick` 通知 connector 断开该会话
+- 已绑定会话的业务路由再次复查账户；禁用、缺失或 `account.account.checkbind` / 查库失败则拒绝。禁用或缺失时 backend 经 `sys.kick` 通知 connector 断开该会话
 - `room.room.join` / `room.room.message`
-- 实例房：`room.room.create` / `lookup` / `enter` / `say` / `exit` / `kick`（`enter` 等按 `roomId` 查目录；`say`/`exit`/`kick` 须会话当前房绑定对准该 `roomId`；失败回滚解绑后的 leftover 成员不得仅凭 Group 成员离开；`exit`/`kick` 可省略 `roomId`，改用会话当前实例房再查目录；可继续带 `serverId`，但必须与目录 owner 一致）
+- 实例房：`room.room.create` / `lookup` / `enter` / `say` / `exit` / `kick`（按 `roomId` 查 etcd 目录发往 owner，绑定与权限规则同单体）
 - `account.mailbox.*` / `account.friends.*` / `account.inventory.*` / `account.shop.*` / `account.roominvite.*` / `account.party.*`（与 account 同进程）
 
 ## BTA 应用模板

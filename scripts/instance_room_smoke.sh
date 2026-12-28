@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 实例房 sticky 烟雾：双 room + 跨 connector。
-# Alice 创建实例房 → Bob 用 roomId+serverId 从另一 frontend 进入 → Alice say → Bob 收到 onMessage。
+# 实例房烟雾：双 room + 跨 connector。
+# Alice 创建实例房并在同一会话再 enter → Bob 用 roomId+serverId 从另一 frontend 进入并同会话再 enter
+# → Alice 重连后 enter、同会话再 enter 并 say → Bob 收到 onMessage。
 # 随后 Carol 从另一 frontend 进房 → Alice kick → Carol 收到 onKicked 且会话已解绑。
 #
 # 用法：
@@ -42,7 +43,7 @@ TOKEN="inst_sticky_${SUFFIX}"
 ALICE_LOG="/tmp/pitaya_inst_alice_${SUFFIX}.log"
 BOB_LOG="/tmp/pitaya_inst_bob_${SUFFIX}.log"
 
-echo "== alice creates instance room on $CONNECTOR_A =="
+echo "== alice creates instance room on $CONNECTOR_A and re-enters on the same session =="
 go run ./cmd/client \
 	--addr "$CONNECTOR_A" \
 	--user "$ALICE" \
@@ -50,12 +51,18 @@ go run ./cmd/client \
 	--register \
 	--cluster \
 	--create-room \
+	--reenter-room \
 	| tee "$ALICE_LOG"
 
 ROOM_ID="$(grep -E '^room_id=' "$ALICE_LOG" | tail -1 | cut -d= -f2-)"
 SERVER_ID="$(grep -E '^server_id=' "$ALICE_LOG" | tail -1 | cut -d= -f2-)"
 if [[ -z "$ROOM_ID" || -z "$SERVER_ID" ]]; then
 	echo "failed to parse room_id/server_id from alice create:" >&2
+	cat "$ALICE_LOG" >&2
+	exit 1
+fi
+if ! grep -q "^reentered $ROOM_ID on the same session$" "$ALICE_LOG"; then
+	echo "alice did not re-enter on the creating session:" >&2
 	cat "$ALICE_LOG" >&2
 	exit 1
 fi
@@ -70,6 +77,7 @@ go run ./cmd/client \
 	--cluster \
 	--enter-room "$ROOM_ID" \
 	--room-server "$SERVER_ID" \
+	--reenter-room \
 	--expect-push "$TOKEN" \
 	--timeout 30 \
 	> "$BOB_LOG" 2>&1 &
@@ -98,8 +106,14 @@ if ! grep -q "logged in as" "$BOB_LOG" 2>/dev/null; then
 	exit 1
 fi
 
-echo "== alice re-enters and says (sticky to $SERVER_ID) =="
-# 创建者已在房内；再次 enter 幂等，再 say。
+if ! grep -q "^reentered $ROOM_ID on the same session$" "$BOB_LOG"; then
+	echo "bob did not re-enter on the same session:" >&2
+	cat "$BOB_LOG" >&2
+	exit 1
+fi
+
+echo "== alice reconnects, enters twice on one session, and says (owner $SERVER_ID) =="
+# 创建时的会话已断开；新会话先 enter，再在同一会话 enter 一次，随后 say 验证绑定仍有效。
 go run ./cmd/client \
 	--addr "$CONNECTOR_A" \
 	--user "$ALICE" \
@@ -107,10 +121,11 @@ go run ./cmd/client \
 	--cluster \
 	--enter-room "$ROOM_ID" \
 	--room-server "$SERVER_ID" \
+	--reenter-room \
 	--say "hello $TOKEN from alice"
 
 if ! wait "$BOB_PID"; then
-	echo "instance sticky smoke failed; bob log:" >&2
+	echo "instance room smoke failed; bob log:" >&2
 	cat "$BOB_LOG" >&2 || true
 	exit 1
 fi
@@ -170,4 +185,4 @@ if ! wait "$BOB_PID"; then
 fi
 trap - EXIT
 
-echo "instance-room smoke ok (sticky serverId + cross-frontend say + kick unbind)"
+echo "instance-room smoke ok (directory routing + same-session re-enter + cross-frontend say + kick unbind)"

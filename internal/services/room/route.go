@@ -72,7 +72,8 @@ func SelectRoomServer(
 //     客户端 serverId 若与目录 owner 不一致则拒绝，不改写 payload。
 //  2. exit/kick 省略 roomId：用 frontend 会话上的实例房 roomId 查目录，规则同 1。
 //     会话无实例房、或目录缺失/过期，立刻失败，不得回退 sticky serverId。
-//  3. 大厅等其它方法：无 roomId 但有 serverId 时仍 sticky；否则随机（create/join/message）。
+//  3. 大厅等其它方法（create/join/message）：无 roomId 但有 serverId 时发往该副本，副本不在服务发现中则失败；
+//     两者都没有时取 servers map 遍历到的第一个副本。map 遍历起点不固定，但不保证均匀分布。
 func SelectRoomServerForRoute(
 	ctx context.Context,
 	method string,

@@ -2,13 +2,13 @@
 
 本仓库分层约定：**domain 无 Pitaya 依赖** → **services 薄适配** → **bootstrap 装配 Deps** → **cmd/server 按 `--type` 注册**。
 
-邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）；背包（`inventory`）是读多行表 `TbItem.max_stack` 的配置消费样例。商店（`shop`）读 `TbShop` 目录购买，扣起始货币并入账背包（同一事务）。邮件附件是跨域样例：`mailbox.NewService` 注入背包，`send` 扣发与插信同一事务，`claim` 入账收件人背包。`mailbox.send` 还可带可选 `recipient`：缺省发给自己，发给他人须为已接受好友。好友邀请进房（`roominvite`）挂在 `account`：校验已接受好友，房间是否存在与房主/成员由 Room/Groups/目录判断，邀请还须调用者会话当前房绑定对准该 `roomId`；受邀者 `accept` 后仍走原来的 `room.enter`。组队（`party`）同样挂在 `account`：一人一队，队长把队伍绑到自己的实例房，队员拿到 `roomId`/`serverId` 后仍走 `room.enter`。新服务优先用脚手架生成骨架并自动挂载，再填业务。
+邮箱（`mailbox`）是可运行的金样；好友（`friends`）是第二个可运行样例（申请/接受/列表/解除，持久化关系图，非大厅 sticky）；背包（`inventory`）是读多行表 `TbItem.max_stack` 的配置消费样例。商店（`shop`）读 `TbShop` 目录购买，扣起始货币并入账背包（同一事务）。邮件附件是跨域样例：`mailbox.NewService` 注入背包，`send` 扣发与插信同一事务，`claim` 入账收件人背包。`mailbox.send` 还可带可选 `recipient`：缺省发给自己，发给他人须为已接受好友。好友邀请进房（`roominvite`）挂在 `account`：校验已接受好友，房间是否存在与房主/成员由 Room/Groups/目录判断，邀请还须调用者会话当前房绑定对准该 `roomId` 且调用者仍在组内；受邀者 `accept` 后仍走原来的 `room.enter`。组队（`party`）同样挂在 `account`：一人一队，队长把队伍绑到自己的实例房，队员拿到 `roomId`/`serverId` 后仍走 `room.enter`。新服务优先用脚手架生成骨架并自动挂载，再填业务。
 
 ## 0. 脚手架（推荐）
 
 ```bash
-make new-service NAME=inventory
-# 等价: ./scripts/new-service.sh inventory
+make new-service NAME=quest
+# 等价: ./scripts/new-service.sh quest
 ```
 
 **默认**把需库业务挂在 `account` 同进程，集群短路由前缀为 `account.<name>.*`。只有显式指定独立 backend 时才会登记新的 `--type`。
@@ -17,8 +17,8 @@ make new-service NAME=inventory
 
 | 路径 | 内容 |
 |------|------|
-| `internal/domain/<name>/` | `model.go` / `repository.go` / `service.go` / `service_test.go`（`NewService(repo, cfg)`，与 friends/mailbox 一致） |
-| `internal/services/<name>/` | `deps.go` + `<name>.go` + `<name>_handler_test.go`（已接 `sessionx.RequireUID`；handler 测对照 `mailbox`） |
+| `internal/domain/<name>/` | `model.go` / `repository.go` / `service.go` / `service_test.go`（`NewService(repo, cfg)`，与 friends/inventory 一致） |
+| `internal/services/<name>/` | `deps.go` + `<name>.go` + `<name>_handler_test.go`（已接 `sessionx.RequireUID` 与 `sessionx.AuthReject`；handler 测用 `handlertest.UseMemoryAccounts` 走真实账户复查） |
 | `internal/store/store.go` | `Models` + `Store` 字段 + `fromDB` `NewRepository`（`scaffold:*` 标记块） |
 | `internal/bootstrap/bootstrap.go` | `Platform` 字段 + `NewService(..., cfg.Get)` |
 | `cmd/server/main.go` | `registerX` + monolith；默认再挂 `account` |
@@ -28,9 +28,9 @@ make new-service NAME=inventory
 常用标志：
 
 ```bash
-./scripts/new-service.sh inventory --dry-run    # 打印挂载 diff，不写挂载文件（仍生成骨架）
-./scripts/new-service.sh inventory --no-wire    # 只生成骨架
-./scripts/new-service.sh inventory --wire-only  # 骨架已有时只挂载
+./scripts/new-service.sh quest --dry-run    # 打印挂载 diff，不写挂载文件（仍生成骨架）
+./scripts/new-service.sh quest --no-wire    # 只生成骨架
+./scripts/new-service.sh quest --wire-only  # 骨架已有时只挂载
 ./scripts/new-service.sh quest --type quest     # 挂到独立需库 backend --type quest
 make new-service NAME=quest TYPE=quest
 make new-service NAME=arena KIND=group     # room 风格 Group / sticky，不连库
@@ -38,9 +38,9 @@ make new-service NAME=arena KIND=group     # room 风格 Group / sticky，不连
 make new-service NAME=quest LUBAN=1
 ```
 
-挂载逻辑在 `scripts/lib/wire_service.py`，只改 `// scaffold:...:begin/end` 标记块，可重复执行（幂等）。挂载文件以 `<包名>svc` 别名 import 新服务，避免被挂载点的局部变量遮蔽。自测：`./scripts/new-service_test.sh`。
+挂载逻辑在 `scripts/lib/wire_service.py`，只改 `// scaffold:...:begin/end` 标记块，可重复执行（幂等，gofmt 对齐后也不会重复追加）。挂载文件以 `<包名>svc` 别名 import 新服务，避免被挂载点的局部变量遮蔽。生成骨架前会先校验挂载冲突，被拒绝的名字不留下文件。自测：`./scripts/new-service_test.sh`。
 
-> 优先用单词名（`inventory`）。蛇形名（`quest_log`）会生成包名 `questlog`，能编译但不符合常见 Go 目录=包名习惯。  
+> 优先用单词名（`quest`）。蛇形名（`quest_log`）会生成包名 `questlog`，能编译但不符合常见 Go 目录=包名习惯。  
 > 勿用已有服务 / `--type` / 挂载文件已占用标识（如 `mail`、`acct`、`config`、`db`、`frontend`）；脚本与 `wire_service.py` 会拒绝冲突名。
 
 ### 独立 `--type`（需库 backend）
@@ -53,7 +53,7 @@ make new-service NAME=quest LUBAN=1
 # 登记 --type quest，进程需库；/readyz 会 ping DB
 ./scripts/new-service.sh quest --type quest
 # 第二个服务挂到同一独立 backend
-./scripts/new-service.sh guild --type quest --wire-only   # 须先有骨架；或直接 quest 生成后再做 guild
+./scripts/new-service.sh guild --type quest
 ```
 
 脚手架会额外改：
@@ -79,10 +79,10 @@ go run ./cmd/server --type quest --node_id 20 --health_port 18086
 - 单体仍注册该服务，客户端两段路由 `<name>.ping` 不变。
 - 集群 CLI `--cluster` 发 `quest.quest.ping`（type 与服务名相同时）。
 - `--type account` 或不写 `--type`：行为与原来一致，不登记新 type。
-- 不能把需库业务挂到 `room` / `connector` / `monolith`。
+- 不能把业务挂到 `room` / `connector` / `monolith` / `standalone` / `frontend`。
 - 无库的 Group/sticky 服务用 `--kind group`（见下一节），不要用默认 db 脚手架。
-- 独立进程若与 account 同机跑 SQLite，请换 `DATABASE_DSN`（或改用共享 Postgres/MySQL），避免抢同一文件。
-- `--wire-only` 续挂独立服务时必须再次带上同一个 `--type`。
+- 独立 backend 经 `account.account.checkbind` 向 account 复查账户，因此可以使用自己的库，业务路由需要 account 在线。与 account 同机跑 SQLite 时请换 `DATABASE_DSN`（或改用共享 Postgres/MySQL），避免抢同一文件。
+- `--wire-only` 续挂独立服务时必须再次带上同一个 `--type`。共用已登记 `--type` 时沿用该 type 原有的 `NeedDB`，不要把 db 与 group 服务混在同一 type。
 
 登记后 `cmd/server --type quest` 可启动；BTA / compose 模板本切片不改，需要时自行加 workload。
 
@@ -107,9 +107,10 @@ make new-service NAME=arena KIND=group
 
 - `internal/servertypes/types.go`：`{Name, NeedDB: false}`，`/readyz` **不** ping DB
 - `cmd/server`：独立 `--type` + monolith；connector / 单体挂 `AttachFrontendLeaveHook`；connector 挂 `AddStickyRoute`
+- `internal/modules/extra.go`：登记模块开关
 - `cmd/client`：`independent-services` 前缀
 
-集群需 etcd Groups（与 room 相同）。实例房那种「create 返回 roomId+serverId、权威在 owner 内存」仍以现有 `room` 为金样；脚手架只给可复制的 Join/Leave/sticky 骨架。后续 sticky 请求体带 `serverId`。
+集群需 etcd Groups（与 room 相同）。实例房那种「create 返回 roomId+serverId、权威在 owner 内存」仍以现有 `room` 为金样；脚手架只给可复制的 Join/Leave/sticky 骨架。`Join` 返回本进程 `serverId`，后续 sticky 请求体带上它；不带 `serverId` 时取服务发现 map 遍历到的第一个副本。与其他独立 backend 一样，经 `account.account.checkbind` 复查账户。
 
 ```bash
 AUTH_JWT_SECRET=compose-dev-secret \
@@ -118,14 +119,14 @@ PITAYA_NATS_URL=nats://127.0.0.1:4222 \
 go run ./cmd/server --type arena --node_id 30 --health_port 18087
 ```
 
-BTA / compose 本切片不加该 workload。
+BTA / compose 本切片不加该 workload。`--wire-only` 续挂时须再次带 `--kind group`，自定义 `--type` 也要带上；`--no-wire` 打印的续挂命令已包含这两项。
 
 `Join` / `Leave` 沿用 `room` 的成员与会话处理：
 
 - 已在组内时 `Join` 幂等成功（`ErrMemberAlreadyExists` 视为已在组内）。
-- `Join` 写入 `SessionGroupID` 后 `PushToFront`；推送失败会退组、清掉标记并返回错误。
+- 新加入者或会话尚无 `SessionGroupID` 的成员，`Join` 写入该标记后 `PushToFront`；推送失败会退组、清掉标记并返回错误。已在组内且标记一致时不再推送。
 - `Leave` 退组失败时保留标记并返回错误；`ErrMemberNotFound` / `ErrGroupNotFound` 视为已离开。清除标记后同样 `PushToFront`，推送失败返回错误，可重试 `Leave`。
-- 断线时单体 `OnClose` 与 connector 的 `AttachFrontendLeaveHook` 都会退出默认 group。
+- 断线时单体 `OnClose` 与 connector 的 `AttachFrontendLeaveHook` 都会退出默认 group；`AttachFrontendLeaveHook` 还会退出会话另记的其他 group。
 
 ### 可选 Luban 表（`--luban`）
 
@@ -138,7 +139,7 @@ BTA / compose 本切片不加该 workload。
 | `data/cfg/tb<name>.json` | 示例数据 |
 | `gen/cfg/Tables.go` / `load.go` / `validate.go` | 接入 `Tables.Tb<Name>`、加载流程与 `summary` 的 `<name>_count` |
 
-db 模板在 domain 生成 `s.table()`；group 模板给 `Deps` 加 `Cfg` 并在挂载时注入 `platform.Cfg.Get`。该表在生成骨架时就接入 `gen/cfg`，`--no-wire` 与 `--dry-run` 也会写入，之后 `--wire-only` 无需再带 `--luban`。与已有表重名时拒绝生成。
+db 模板在 `internal/domain/<name>/table.go` 生成 `s.table()`；group 模板给 `Deps` 加 `Cfg`、生成 `h.table()`，并在挂载时注入 `platform.Cfg.Get`。该表在生成骨架时就接入 `gen/cfg`，`--no-wire` 与 `--dry-run` 也会写入，之后 `--wire-only` 不能再带 `--luban`。与已有表重名时拒绝生成。
 
 模块开启时缺表会拒绝加载，关闭该模块时允许缺失。若集群 etcd 中已有 `pitaya/cfg/snapshot`，该快照也必须包含新表文件，否则开启该模块的进程启动失败。升级前可在旧版本进程的 `LUBAN_DATA_DIR` 放入新文件并 `POST /admin/cfg/reload`，把新文件写进快照。扩字段后同步修改 JSON、`Validate` 与读取代码。
 
@@ -158,7 +159,7 @@ db 模板在 domain 生成 `s.table()`；group 模板给 `Deps` 加 `Cfg` 并在
 `make new-service` 会：
 
 1. 把服务名与 Host（集群 `--type`，默认 `account`）写入 `internal/modules/extra.go`（缺省开启）
-2. 在 bootstrap 里用 `p.ModuleOn("<name>")` 包住 `NewService`
+2. db 模板在 bootstrap 里用 `p.ModuleOn("<name>")` 包住 `NewService`
 3. 在 `register<Name>` 开头若模块关闭则直接返回（group 模板还会按开关挂 leave hook / sticky）
 
 若新服务依赖其他模块，在 `extra.go` 对应项补 `Requires: []string{"friends"}` 等。调用方开启而依赖关闭时启动失败，**不要**在代码里自动打开依赖。手工加服务时按同样三处改；漏登记名字时，YAML/环境变量写该名字会因未知模块启动失败。
@@ -197,7 +198,7 @@ deps.go                 # type Deps struct { ... }  — 不依赖 bootstrap
 <name>_handler_test.go  # handler 集成测模板（不启完整 Pitaya）
 ```
 
-Handler 集成测模板在 `internal/services/handlertest`：`Bound(uid)` / `Unbound()` 构造会话 ctx。先用 `UseAccounts(t, st.Accounts, uids...)` 或 `UseMemoryAccounts(t, uids...)` 写入十进制 player_id，绑定会话就会经过真实账户复查。金样：`internal/services/mailbox/mailbox_handler_test.go`（未登录 401、绑定后 send/list、另一玩家看不到邮件）。`friends` / `inventory` / `shop` / `roominvite` / `party` 与大厅 `room.join` / `room.message` 同样有绑定/未绑定覆盖；`room.message` 另须已 `room.join`。脚手架会生成 `<name>_handler_test.go`，实现业务后把断言换成真实路由。
+Handler 集成测模板在 `internal/services/handlertest`：`Bound(uid)` / `Unbound()` 构造会话 ctx。先用 `UseAccounts(t, st.Accounts, uids...)` 或 `UseMemoryAccounts(t, uids...)` 写入十进制 player_id，绑定会话就会经过真实账户复查；未安装账户门时 `Bound` 会放行任意 UID。禁用账户用 `UseDisabledAccounts(t, uids...)` 配合 `DisabledCheck` 断言 `403`。金样：`internal/services/mailbox/mailbox_handler_test.go`（未登录 401、绑定后 send/list、另一玩家看不到邮件）。`friends` / `inventory` / `shop` / `roominvite` / `party` 与大厅 `room.join` / `room.message` 同样有绑定/未绑定覆盖；`room.message` 另须已 `room.join`。脚手架会生成 `<name>_handler_test.go`，实现业务后把断言换成真实路由。
 
 ```go
 type Deps struct {
@@ -215,9 +216,21 @@ func New(d Deps) *Handler { ... }
 ```go
 uid, err := sessionx.RequireUID(ctx)
 if err != nil {
-    return &Resp{Code: 401, Msg: "not logged in"}, nil
+    code, msg := sessionx.AuthReject(err)
+    return &Resp{Code: code, Msg: msg}, nil
 }
 ```
+
+`sessionx.AuthReject` 的映射：
+
+| 错误 | 响应 |
+|------|------|
+| `sessionx.ErrNotBound` | `401 not logged in` |
+| 账户缺失 | `401 account not found` |
+| 账户禁用 | `403 account disabled` |
+| 查库 / `account.account.checkbind` 失败或未安装账户门 | `503 account lookup failed` |
+
+账户禁用或缺失时 `RequireUID` / `RequireSession` 还会踢掉会话。不要把所有错误都写成 `401`。
 
 需要 session 对象（Push / OnClose / Get）时用 `sessionx.RequireSession(ctx)`。  
 `room`、`mailbox`、`friends`、`inventory`、`shop`、`roominvite` 与 `party` 已按此模式接入；不要再手写 `GetSessionFromCtx` + 空 UID 判断。
@@ -243,9 +256,9 @@ DB 边界见 [db-load-layer.md](./db-load-layer.md)。启动走版本化迁移�
 集群路由示例：进程 `--type account` 上的 `mailbox.send` → 客户端发 `account.mailbox.send`（CLI：`--cluster`）。  
 默认 CLI 前缀来自 `cmd/client` 的 `accountColocated`（`scaffold:account-services`）；独立 type 来自 `independentServices`（`scaffold:independent-services`）。新服务名由脚手架追加，无需再改 map。
 
-`cmd/server` 标记块：`scaffold:service-imports` / `deps` / `account-handlers`（monolith 与 account 各一处）/ `monolith-extra-handlers` / `typed-handlers` / `register-funcs`。
+`cmd/server` 标记块：`scaffold:service-imports` / `deps` / `account-handlers`（monolith 与 account 各一处）/ `monolith-extra-handlers` / `typed-handlers` / `register-funcs`；group 模板另用 `frontend-leave`（monolith 与 connector 各一处）/ `frontend-sticky`。模块登记在 `internal/modules/extra.go` 的 `scaffold:modules`。
 
-路由名 = 组件名 + 方法名小写，如 `mailbox.send` / `mailbox.claim` / `friends.request` / `shop.buy` / `roominvite.invite` / `party.create`；占位骨架为 `<name>.ping`。
+路由名 = 组件名 + 方法名小写，如 `mailbox.send` / `mailbox.claim` / `friends.request` / `shop.buy` / `roominvite.invite` / `party.create`；db 占位骨架为 `<name>.ping`，group 骨架为 `<name>.join` / `<name>.leave`。
 
 ## 5. 清单
 
@@ -253,12 +266,12 @@ DB 边界见 [db-load-layer.md](./db-load-layer.md)。启动走版本化迁移�
 - [ ] domain 单元测试（不启 Pitaya）
 - [ ] handler 集成测（`internal/services/<name>/*_handler_test.go`，用 `handlertest`）
 - [ ] 新表已写入三套 driver 的版本化迁移（勿只靠 AutoMigrate；`--kind group` 无表）
-- [ ] handler 使用 `sessionx.RequireUID` / `RequireSession`
+- [ ] handler 使用 `sessionx.RequireUID` / `RequireSession`，错误经 `sessionx.AuthReject` 映射
 - [ ] 模块已登记到 `internal/modules/extra.go`；有依赖则写 `Requires`（脚手架默认已登记、无依赖）
 - [ ] 限额读 `cfg` / `TbGlobalConfig`（需要时）；独立配置表用 `--luban`
 - [ ] `go test ./...`
 - [ ] 单体：`AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250`
-- [ ] 集群：业务挂在带 DB 的 backend（默认 account，或独立 `--type`）；`make verify` 仍覆盖默认集群
+- [ ] 集群：需库业务挂在 account 或独立 `--type`；独立 backend 需要 account 在线以复查账户；`make verify` 仍覆盖默认集群
 
 ## 反模式
 
