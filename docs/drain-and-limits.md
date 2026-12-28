@@ -6,7 +6,7 @@
 
 1. 打开 Pitaya `session.drain`（本仓启动时强制开启，不依赖镜像是否打包 YAML）
 2. frontend 停止 TCP acceptor，不再接受新连接
-3. 新到达的 handler / remote 返回错误 `server draining`（Pitaya 码 `PIT-DRAIN`）
+3. 新到达的 handler / remote 返回错误 `server draining`（Pitaya 码 `PIT-DRAIN`）；`sys.pushsession` 仍放行，以便进行中的操作同步会话状态
 4. 等待进行中的 handler 结束，上限 `DRAIN_TIMEOUT`（默认 `15s`）
 5. frontend 关闭剩余会话，然后进程退出
 

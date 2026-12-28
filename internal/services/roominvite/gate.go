@@ -44,6 +44,7 @@ func (g *localGate) IsMember(ctx context.Context, roomID, uid string) (bool, err
 // clusterGate 集群 account：目录查房是否存在，Groups 查成员。
 // 会话当前房绑定由 Invite 根据 connector 转发的会话快照检查；account 不迁会话、不另开权威。
 type clusterGate struct {
+	owner  room.OwnerBindChecker
 	groups groupChecker
 	loc    locator
 }
@@ -77,4 +78,31 @@ func (g *clusterGate) IsMember(ctx context.Context, roomID, uid string) (bool, e
 		return false, err
 	}
 	return in, nil
+}
+
+// bindRevocationGate 查询 owner 是否撤销了该 uid 的实例房会话绑定。
+type bindRevocationGate interface {
+	BindRevoked(ctx context.Context, roomID, uid string) (bool, error)
+}
+
+func (g *localGate) BindRevoked(ctx context.Context, roomID, uid string) (bool, error) {
+	if g == nil || g.rooms == nil {
+		return false, nil
+	}
+	return g.rooms.InstanceBindRevoked(ctx, roomID, uid)
+}
+
+func (g *clusterGate) BindRevoked(ctx context.Context, roomID, uid string) (bool, error) {
+	if g == nil || g.loc == nil {
+		return false, nil
+	}
+	return room.ClusterBindRevoked(ctx, g.loc, g.owner, roomID, uid)
+}
+
+// WithOwnerBindCheck 让集群门禁再向实例房 owner 查询撤销记录，覆盖撤销记录未能写入目录的情况。
+func WithOwnerBindCheck(g RoomGate, owner room.OwnerBindChecker) RoomGate {
+	if c, ok := g.(*clusterGate); ok && c != nil {
+		c.owner = owner
+	}
+	return g
 }

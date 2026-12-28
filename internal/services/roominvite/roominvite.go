@@ -115,6 +115,16 @@ func (h *Handler) Invite(ctx context.Context, req *InviteReq) (*InviteResp, erro
 	if sessionInstRoomID(s) != roomID {
 		return &InviteResp{Code: 403, Msg: "not room member"}, nil
 	}
+	// 解绑未能推到 connector 时，快照里残留的旧绑定已被 owner 撤销。
+	if gate, ok := h.rooms.(bindRevocationGate); ok {
+		revoked, err := gate.BindRevoked(ctx, roomID, uid)
+		if err != nil {
+			return nil, err
+		}
+		if revoked {
+			return &InviteResp{Code: 403, Msg: "not room member"}, nil
+		}
+	}
 	ok, err := h.canInvite(ctx, roomID, uid, owner)
 	if err != nil {
 		return nil, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,20 @@ type Binding struct {
 type locatorRecord struct {
 	ServerID string `json:"serverId"`
 	Owner    string `json:"owner,omitempty"`
+	// Revoked 是解绑未能推到 connector 的 uid；这些 uid 的陈旧会话绑定不再授权。
+	Revoked []string `json:"revoked,omitempty"`
+	// PendingExit 是 Revoked 中由真实 Exit 退组后留下的 uid；只有这些 uid 重试 exit 时可回收空房。
+	PendingExit []string `json:"pendingExit,omitempty"`
+}
+
+// bindRevocations 是目录项里的撤销绑定状态。
+type bindRevocations struct {
+	revoked     []string
+	pendingExit []string
+}
+
+func (b bindRevocations) clone() bindRevocations {
+	return bindRevocations{revoked: slices.Clone(b.revoked), pendingExit: slices.Clone(b.pendingExit)}
 }
 
 // Locator 跨进程查找实例房 owner。单体用内存；集群用 etcd，供 connector 在客户端只带 roomId 时粘性路由。
@@ -56,8 +71,8 @@ type ownerRefresher interface {
 	RefreshOwner(ctx context.Context, serverID string) error
 }
 
-func encodeLocatorValue(serverID, owner string) (string, error) {
-	raw, err := json.Marshal(locatorRecord{ServerID: serverID, Owner: owner})
+func encodeLocatorValue(serverID, owner string, rev bindRevocations) (string, error) {
+	raw, err := json.Marshal(locatorRecord{ServerID: serverID, Owner: owner, Revoked: rev.revoked, PendingExit: rev.pendingExit})
 	if err != nil {
 		return "", err
 	}
@@ -79,6 +94,18 @@ func parseLocatorValue(raw string) (serverID, owner string) {
 	return raw, ""
 }
 
+func parseLocatorRevoked(raw string) bindRevocations {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "{") {
+		return bindRevocations{}
+	}
+	var rec locatorRecord
+	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+		return bindRevocations{}
+	}
+	return bindRevocations{revoked: rec.Revoked, pendingExit: rec.PendingExit}
+}
+
 func roomIDFromLocatorKey(key string) string {
 	if !strings.HasPrefix(key, LocatorPrefix) {
 		return ""
@@ -88,6 +115,7 @@ func roomIDFromLocatorKey(key string) string {
 
 type memoryEntry struct {
 	Binding
+	revoked   bindRevocations
 	expiresAt time.Time // 零值表示不过期（单体 Memory 目录）
 }
 
@@ -156,6 +184,27 @@ func (m *MemoryLocator) Put(ctx context.Context, roomID, serverID string) error 
 
 // PutOwned 登记 roomId → serverId 与房主 uid。TTL 目录会把该项续到 now+ttl。
 func (m *MemoryLocator) PutOwned(_ context.Context, roomID, serverID, owner string) error {
+	return m.putOwned(roomID, serverID, owner, bindRevocations{}, false)
+}
+
+// putRevokedBinds 写入目录项并替换该房的撤销绑定列表。
+func (m *MemoryLocator) putRevokedBinds(_ context.Context, roomID, serverID, owner string, revoked bindRevocations) error {
+	return m.putOwned(roomID, serverID, owner, revoked, true)
+}
+
+// revokedBinds 返回该房的撤销绑定列表。
+func (m *MemoryLocator) revokedBinds(_ context.Context, roomID string) (bindRevocations, error) {
+	roomID = strings.TrimSpace(roomID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.rooms[roomID]
+	if !ok || m.expiredLocked(e, m.clock()) {
+		return bindRevocations{}, nil
+	}
+	return e.revoked.clone(), nil
+}
+
+func (m *MemoryLocator) putOwned(roomID, serverID, owner string, revoked bindRevocations, replace bool) error {
 	roomID = strings.TrimSpace(roomID)
 	serverID = strings.TrimSpace(serverID)
 	owner = strings.TrimSpace(owner)
@@ -166,8 +215,12 @@ func (m *MemoryLocator) PutOwned(_ context.Context, roomID, serverID, owner stri
 	defer m.mu.Unlock()
 	now := m.clock()
 	m.purgeExpiredLocked(now)
+	if !replace {
+		revoked = m.rooms[roomID].revoked
+	}
 	m.rooms[roomID] = memoryEntry{
 		Binding:   Binding{RoomID: roomID, ServerID: serverID, Owner: owner},
+		revoked:   revoked.clone(),
 		expiresAt: m.expiryLocked(now),
 	}
 	return nil
@@ -493,7 +546,38 @@ func (e *EtcdLocator) Put(ctx context.Context, roomID, serverID string) error {
 }
 
 // PutOwned 写入 roomId 的 serverId 与房主 uid，并挂上本进程租约。
+// 保留本进程已写入的撤销绑定列表；重启恢复由 rebindOwned 先读出再用 putRevokedBinds 写回。
 func (e *EtcdLocator) PutOwned(ctx context.Context, roomID, serverID, owner string) error {
+	return e.putOwned(ctx, roomID, serverID, owner, bindRevocations{}, false)
+}
+
+// putRevokedBinds 写入目录项并替换该房的撤销绑定列表，挂本进程租约。
+func (e *EtcdLocator) putRevokedBinds(ctx context.Context, roomID, serverID, owner string, revoked bindRevocations) error {
+	return e.putOwned(ctx, roomID, serverID, owner, revoked, true)
+}
+
+// revokedBinds 读取该房的撤销绑定列表。
+func (e *EtcdLocator) revokedBinds(ctx context.Context, roomID string) (bindRevocations, error) {
+	if e == nil || e.cli == nil {
+		return bindRevocations{}, fmt.Errorf("room locator closed")
+	}
+	roomID = strings.TrimSpace(roomID)
+	if roomID == "" {
+		return bindRevocations{}, nil
+	}
+	ctx, cancel := withLocatorTimeout(ctx)
+	defer cancel()
+	resp, err := e.cli.Get(ctx, locatorKey(roomID))
+	if err != nil {
+		return bindRevocations{}, fmt.Errorf("room locator get: %w", err)
+	}
+	if len(resp.Kvs) == 0 {
+		return bindRevocations{}, nil
+	}
+	return parseLocatorRevoked(string(resp.Kvs[0].Value)), nil
+}
+
+func (e *EtcdLocator) putOwned(ctx context.Context, roomID, serverID, owner string, revoked bindRevocations, replace bool) error {
 	if e == nil || e.cli == nil {
 		return fmt.Errorf("room locator closed")
 	}
@@ -502,10 +586,6 @@ func (e *EtcdLocator) PutOwned(ctx context.Context, roomID, serverID, owner stri
 	owner = strings.TrimSpace(owner)
 	if roomID == "" || serverID == "" {
 		return fmt.Errorf("room locator: roomId and serverId required")
-	}
-	val, err := encodeLocatorValue(serverID, owner)
-	if err != nil {
-		return fmt.Errorf("room locator encode: %w", err)
 	}
 	if err := e.ensureOwnerLease(ctx); err != nil {
 		return err
@@ -522,6 +602,13 @@ func (e *EtcdLocator) PutOwned(ctx context.Context, roomID, serverID, owner stri
 	}
 	putCtx, cancel := withLocatorTimeout(ctx)
 	defer cancel()
+	if !replace {
+		revoked = parseLocatorRevoked(e.owned[roomID])
+	}
+	val, err := encodeLocatorValue(serverID, owner, revoked)
+	if err != nil {
+		return fmt.Errorf("room locator encode: %w", err)
+	}
 	if _, err := e.cli.Put(putCtx, locatorKey(roomID), val, clientv3.WithLease(e.leaseID)); err != nil {
 		return fmt.Errorf("room locator put: %w", err)
 	}

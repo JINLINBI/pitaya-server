@@ -4,11 +4,14 @@ package drain
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/acceptor"
+	"github.com/topfreegames/pitaya/v3/pkg/constants"
+	pcontext "github.com/topfreegames/pitaya/v3/pkg/context"
 	"github.com/topfreegames/pitaya/v3/pkg/pipeline"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
@@ -91,9 +94,32 @@ func Attach(builder *pitaya.Builder, g *Gate) {
 		builder.HandlerHooks.AfterHandler.PushBack(after)
 	}
 	if builder.RemoteHooks != nil {
-		builder.RemoteHooks.BeforeHandler.PushBack(before)
+		builder.RemoteHooks.BeforeHandler.PushBack(remoteBefore(g, before))
 		builder.RemoteHooks.AfterHandler.PushBack(after)
 	}
+}
+
+// remoteBefore 排空期间仍放行 sys.pushsession，让进行中的 backend 操作能把会话状态同步回 connector。
+func remoteBefore(g *Gate, before pipeline.HandlerTempl) pipeline.HandlerTempl {
+	return func(ctx context.Context, in interface{}) (context.Context, interface{}, error) {
+		if g.Draining() && isSessionPush(ctx) {
+			g.inflight.Add(1)
+			return context.WithValue(ctx, inflightKey{}, true), in, nil
+		}
+		return before(ctx, in)
+	}
+}
+
+func isSessionPush(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	raw, _ := pcontext.GetFromPropagateCtx(ctx, constants.RouteKey).(string)
+	parts := strings.Split(raw, ".")
+	if len(parts) == 3 {
+		parts = parts[1:]
+	}
+	return len(parts) == 2 && parts[0]+"."+parts[1] == constants.SessionPushRoute
 }
 
 func hooks(g *Gate) (pipeline.HandlerTempl, pipeline.AfterHandlerTempl) {

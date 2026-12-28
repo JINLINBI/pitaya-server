@@ -5,6 +5,11 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	pitaya "github.com/topfreegames/pitaya/v3/pkg"
+	"github.com/topfreegames/pitaya/v3/pkg/constants"
+	pcontext "github.com/topfreegames/pitaya/v3/pkg/context"
+	"github.com/topfreegames/pitaya/v3/pkg/pipeline"
 )
 
 func TestGateRejectsAfterBegin(t *testing.T) {
@@ -80,4 +85,34 @@ func TestHoldSessionCount(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("hold did not finish")
+}
+
+func TestDrainingAllowsSessionPushRemote(t *testing.T) {
+	g := New(time.Second)
+	b := &pitaya.Builder{HandlerHooks: pipeline.NewHandlerHooks(), RemoteHooks: pipeline.NewRemoteHooks()}
+	Attach(b, g)
+	g.Begin()
+
+	pushCtx := pcontext.AddToPropagateCtx(context.Background(), constants.RouteKey, constants.SessionPushRoute)
+	ctx, _, err := b.RemoteHooks.BeforeHandler.ExecuteBeforePipeline(pushCtx, nil)
+	if err != nil {
+		t.Fatalf("sys.pushsession should pass while draining: %v", err)
+	}
+	if g.Inflight() != 1 {
+		t.Fatalf("allowed push should be tracked, inflight=%d", g.Inflight())
+	}
+	if _, err := b.RemoteHooks.AfterHandler.ExecuteAfterPipeline(ctx, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if g.Inflight() != 0 {
+		t.Fatalf("after push inflight=%d", g.Inflight())
+	}
+
+	otherCtx := pcontext.AddToPropagateCtx(context.Background(), constants.RouteKey, constants.SessionBindRoute)
+	if _, _, err := b.RemoteHooks.BeforeHandler.ExecuteBeforePipeline(otherCtx, nil); err == nil {
+		t.Fatal("other remotes should still be rejected while draining")
+	}
+	if _, _, err := b.HandlerHooks.BeforeHandler.ExecuteBeforePipeline(pushCtx, nil); err == nil {
+		t.Fatal("handler hooks should still reject while draining")
+	}
 }

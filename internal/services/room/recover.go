@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/topfreegames/pitaya/v3/pkg/constants"
@@ -77,6 +78,17 @@ func (r *Room) ensureOwned(ctx context.Context, roomID string) {
 func (r *Room) rebindOwned(ctx context.Context, roomID, owner string) error {
 	if err := r.app.GroupCreate(ctx, InstanceGroup(roomID)); err != nil && !errors.Is(err, constants.ErrGroupAlreadyExists) {
 		return err
+	}
+	if store, ok := r.loc.(revocationStore); ok {
+		rev, err := store.revokedBinds(ctx, roomID)
+		if err != nil {
+			return err
+		}
+		r.owned.put(roomID, strings.TrimSpace(owner))
+		for _, uid := range rev.revoked {
+			r.owned.revoke(roomID, uid, slices.Contains(rev.pendingExit, uid))
+		}
+		return r.putDirectory(ctx, roomID, r.app.GetServerID(), owner, r.owned.revocations(roomID))
 	}
 	r.owned.put(roomID, strings.TrimSpace(owner))
 	return r.loc.PutOwned(ctx, roomID, r.app.GetServerID(), owner)

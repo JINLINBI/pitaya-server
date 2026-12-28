@@ -252,6 +252,16 @@ func (h *Handler) Enter(ctx context.Context, req *EnterReq) (*EnterResp, error) 
 	if sessionInstRoomID(s) != roomID {
 		return &EnterResp{Code: 403, Msg: "not in room"}, nil
 	}
+	// 解绑未能推到 connector 时，快照里残留的旧绑定已被 owner 撤销。
+	if gate, ok := h.rooms.(bindRevocationGate); ok {
+		revoked, err := gate.BindRevoked(ctx, roomID, uid)
+		if err != nil {
+			return nil, err
+		}
+		if revoked {
+			return &EnterResp{Code: 403, Msg: "not in room"}, nil
+		}
+	}
 	if strings.TrimSpace(owner) == "" || owner != uid {
 		return &EnterResp{Code: 403, Msg: "not room owner"}, nil
 	}
