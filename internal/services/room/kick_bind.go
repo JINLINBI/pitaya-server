@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -161,21 +162,24 @@ func (c *clusterTargetBindClearer) ClearTargetInstanceBind(ctx context.Context, 
 		return fmt.Errorf("no %s servers available", c.frontendType)
 	}
 	req := &sessionpb.ClearInstBindReq{Uid: uid, RoomId: roomID}
+	// 某个 connector 失败时继续尝试其余 connector，最后合并返回全部错误。
+	var errs []error
 	for _, sv := range servers {
 		if sv == nil || sv.ID == "" {
 			continue
 		}
 		reply := &sessionpb.ClearInstBindResp{}
 		if err := c.app.RPCTo(ctx, sv.ID, clearInstBindRoute, reply, req); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("%s: %w", sv.ID, err))
+			continue
 		}
 		if reply.GetCode() != 200 {
 			msg := reply.GetMsg()
 			if msg == "" {
 				msg = "clear instance bind failed"
 			}
-			return fmt.Errorf("%s", msg)
+			errs = append(errs, fmt.Errorf("%s: %s", sv.ID, msg))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }

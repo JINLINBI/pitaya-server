@@ -116,3 +116,35 @@ func TestDrainingAllowsSessionPushRemote(t *testing.T) {
 		t.Fatal("handler hooks should still reject while draining")
 	}
 }
+
+func TestDrainingAllowsClearInstBindRemote(t *testing.T) {
+	g := New(time.Second)
+	b := &pitaya.Builder{HandlerHooks: pipeline.NewHandlerHooks(), RemoteHooks: pipeline.NewRemoteHooks()}
+	Attach(b, g)
+	g.Begin()
+
+	// Pitaya 的 RPCTo 在线上只带两段路由。
+	for _, route := range []string{"session.clearinstbind", "connector.session.clearinstbind"} {
+		routeCtx := pcontext.AddToPropagateCtx(context.Background(), constants.RouteKey, route)
+		ctx, _, err := b.RemoteHooks.BeforeHandler.ExecuteBeforePipeline(routeCtx, nil)
+		if err != nil {
+			t.Fatalf("%s should pass while draining: %v", route, err)
+		}
+		if g.Inflight() != 1 {
+			t.Fatalf("allowed %s should be tracked, inflight=%d", route, g.Inflight())
+		}
+		if _, err := b.RemoteHooks.AfterHandler.ExecuteAfterPipeline(ctx, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if g.Inflight() != 0 {
+			t.Fatalf("after %s inflight=%d", route, g.Inflight())
+		}
+		if _, _, err := b.HandlerHooks.BeforeHandler.ExecuteBeforePipeline(routeCtx, nil); err == nil {
+			t.Fatalf("handler hooks should still reject %s while draining", route)
+		}
+	}
+	other := pcontext.AddToPropagateCtx(context.Background(), constants.RouteKey, "bind.check")
+	if _, _, err := b.RemoteHooks.BeforeHandler.ExecuteBeforePipeline(other, nil); err == nil {
+		t.Fatal("other remotes should still be rejected while draining")
+	}
+}
