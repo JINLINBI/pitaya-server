@@ -210,3 +210,63 @@ func TestEnterAndJoinPropagateOtherAddMemberErrors(t *testing.T) {
 		t.Fatalf("join should propagate add error: %+v err=%v", joined, err)
 	}
 }
+
+type onCloseCountSession struct {
+	*stubSession
+	onClose int
+}
+
+func (s *onCloseCountSession) OnClose(func()) error {
+	s.onClose++
+	return nil
+}
+
+func countOnClose(s *stubSession) (context.Context, *onCloseCountSession) {
+	c := &onCloseCountSession{stubSession: s}
+	return context.WithValue(context.Background(), constants.SessionCtxKey, c), c
+}
+
+func TestReentryDoesNotRepeatOnCloseOrNewUser(t *testing.T) {
+	t.Run("bound enter", func(t *testing.T) {
+		app := newFakeApp("room-10")
+		r := New(app, "connector", nil)
+		roomID := createRealGroupsRoom(t, r)
+		_, bob := boundStub("bob")
+		ctx, sess := countOnClose(bob)
+		for i := 0; i < 2; i++ {
+			if ent, err := r.Enter(ctx, &EnterReq{RoomID: roomID}); err != nil || ent.Code != 200 {
+				t.Fatalf("enter #%d: %+v err=%v", i+1, ent, err)
+			}
+		}
+		if sess.onClose != 1 || app.broadcastCount("onNewUser") != 1 {
+			t.Fatalf("reentry repeated side effects: onClose=%d onNewUser=%d", sess.onClose, app.broadcastCount("onNewUser"))
+		}
+	})
+
+	t.Run("leftover rebind", func(t *testing.T) {
+		app, r, _, bob, roomID := setupLeftoverLeaveMarkerInRoomA(t)
+		ctx, sess := countOnClose(bob)
+		if ent, err := r.Enter(ctx, &EnterReq{RoomID: roomID}); err != nil || ent.Code != 200 {
+			t.Fatalf("leftover rebind: %+v err=%v", ent, err)
+		}
+		if sess.onClose != 1 || app.broadcastCount("onNewUser") != 1 {
+			t.Fatalf("leftover rebind should behave like a new entry: onClose=%d onNewUser=%d", sess.onClose, app.broadcastCount("onNewUser"))
+		}
+	})
+
+	t.Run("lobby rejoin", func(t *testing.T) {
+		app := newFakeApp("room-10")
+		r := New(app, "connector", nil)
+		r.Init()
+		_, alice := boundStub("alice")
+		ctx, sess := countOnClose(alice)
+		for i := 0; i < 2; i++ {
+			if joined, err := r.Join(ctx); err != nil || joined.Code != 200 {
+				t.Fatalf("join #%d: %+v err=%v", i+1, joined, err)
+			}
+		}
+		if sess.onClose != 1 || app.broadcastCount("onNewUser") != 1 {
+			t.Fatalf("rejoin repeated side effects: onClose=%d onNewUser=%d", sess.onClose, app.broadcastCount("onNewUser"))
+		}
+	})
+}

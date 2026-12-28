@@ -138,8 +138,25 @@ func TestLobbyJoinGroupMembersFailDoesNotLeaveMember(t *testing.T) {
 	}
 }
 
+// nthMembersFailApp 让第 failOn 次 GroupMembers 失败，用于触发入组后的成员列表读取错误。
+type nthMembersFailApp struct {
+	*fakeApp
+	failOn int
+	err    error
+}
+
+func (a *nthMembersFailApp) GroupMembers(ctx context.Context, groupName string) ([]string, error) {
+	if a.failOn > 0 {
+		a.failOn--
+		if a.failOn == 0 {
+			return nil, a.err
+		}
+	}
+	return a.fakeApp.GroupMembers(ctx, groupName)
+}
+
 func TestLobbyJoinGroupMembersFailKeepsExistingMember(t *testing.T) {
-	app := newFakeApp("room-10")
+	app := &nthMembersFailApp{fakeApp: newFakeApp("room-10"), err: errString("group members failed")}
 	r := New(app, "connector", nil)
 	r.Init()
 
@@ -149,19 +166,16 @@ func TestLobbyJoinGroupMembersFailKeepsExistingMember(t *testing.T) {
 		t.Fatalf("join: %+v err=%v", joined, err)
 	}
 
-	app.membersErr = errString("group members failed")
-	app.membersFailIfPresent = "alice"
+	app.failOn = 2
 	again, err := r.Join(ctx)
-	if err == nil {
-		t.Fatalf("rejoin should fail when GroupMembers fails after add: %+v", again)
+	if err != app.err {
+		t.Fatalf("rejoin should fail when GroupMembers fails after add: %+v err=%v", again, err)
 	}
 	in, err := app.GroupContainsMember(context.Background(), LobbyGroup, "alice")
 	if err != nil || !in {
 		t.Fatalf("failed rejoin must not remove an existing lobby member in=%v err=%v", in, err)
 	}
 
-	app.membersErr = nil
-	app.membersFailIfPresent = ""
 	r.Message(ctx, &UserMessage{Content: "still in lobby"})
 	if app.broadcastCount("onMessage") != 1 {
 		t.Fatalf("existing member should still broadcast, got %d", app.broadcastCount("onMessage"))

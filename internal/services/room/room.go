@@ -186,11 +186,14 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 	}
 	// 单体：本进程 session 是 frontend，OnClose 可用。
 	// 集群 room backend：OnClose 返回 ErrOnCloseBackend；退组由 connector SessionClose 钩子负责。
-	if err := s.OnClose(func() {
-		_ = r.app.GroupRemoveMember(context.Background(), groupName, uid)
-	}); err != nil {
-		// 忽略 ErrOnCloseBackend；其它错误也不阻断进房。
-		_ = err
+	// 已在大厅的玩家重复 Join 不再追加断线回调。
+	if !already {
+		if err := s.OnClose(func() {
+			_ = r.app.GroupRemoveMember(context.Background(), groupName, uid)
+		}); err != nil {
+			// 忽略 ErrOnCloseBackend；其它错误也不阻断进房。
+			_ = err
+		}
 	}
 	members, err = r.app.GroupMembers(ctx, groupName)
 	if err != nil {
@@ -200,9 +203,11 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 		return nil, err
 	}
 	_ = s.Push("onMembers", &AllMembers{Members: members})
-	_ = r.app.GroupBroadcast(ctx, r.frontendType, groupName, "onNewUser", &NewUser{
-		Content: fmt.Sprintf("New user: %s", uid),
-	})
+	if !already {
+		_ = r.app.GroupBroadcast(ctx, r.frontendType, groupName, "onNewUser", &NewUser{
+			Content: fmt.Sprintf("New user: %s", uid),
+		})
+	}
 	return &JoinResponse{Code: 200, Result: "success"}, nil
 }
 

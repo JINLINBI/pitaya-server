@@ -424,31 +424,37 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 		}
 		already = true
 	}
+	reentry := already && wasBound
 	r.uidRoom[uid] = roomID
 	serverID := r.app.GetServerID()
 	_ = s.Set(SessionInstRoomID, roomID)
 	_ = s.Set(SessionInstServerID, serverID)
 	_ = s.PushToFront(ctx)
 
-	if err := s.OnClose(func() {
-		_ = r.app.GroupRemoveMember(context.Background(), group, uid)
-	}); err != nil {
-		_ = err
+	// 已绑定成员重复进房不再追加断线回调；leftover 成员重新绑定时仍按新进房处理。
+	if !reentry {
+		if err := s.OnClose(func() {
+			_ = r.app.GroupRemoveMember(context.Background(), group, uid)
+		}); err != nil {
+			_ = err
+		}
 	}
 
 	members, err = r.app.GroupMembers(ctx, group)
 	if err != nil {
 		// 只有调用前已绑在该房的成员保留绑定；leftover 成员不得仅凭组内关系获得本次新写入的绑定。
-		if !(already && wasBound) {
+		if !reentry {
 			r.unbindInstanceMember(ctx, s, uid, roomID, group)
 		}
 		return nil, err
 	}
 	r.reconcileLeaveMarkerAfterSuccessfulBind(ctx, s)
 	_ = s.Push("onMembers", &AllMembers{Members: members})
-	_ = r.app.GroupBroadcast(ctx, r.frontendType, group, "onNewUser", &NewUser{
-		Content: fmt.Sprintf("New user: %s", uid),
-	})
+	if !reentry {
+		_ = r.app.GroupBroadcast(ctx, r.frontendType, group, "onNewUser", &NewUser{
+			Content: fmt.Sprintf("New user: %s", uid),
+		})
+	}
 	return &JoinResponse{Code: 200, Result: "success"}, nil
 }
 
