@@ -242,15 +242,18 @@ func (r *Room) reclaimIfEmpty(ctx context.Context, roomID string) {
 			return
 		}
 	}
-	r.deleteInstanceGroup(ctx, "reclaim", group)
+	r.dropInstanceGroup(ctx, "reclaim", roomID, group)
 	r.owned.remove(roomID)
 }
 
-// deleteInstanceGroup 删除实例房 Group；失败只记日志，Group 已不存在视为成功。
-func (r *Room) deleteInstanceGroup(ctx context.Context, op, group string) {
+// dropInstanceGroup 删除实例房 Group 及其索引；失败只记日志，Group 已不存在视为成功。
+// Group 删除失败时保留索引，由后台清理重试。
+func (r *Room) dropInstanceGroup(ctx context.Context, op, roomID, group string) {
 	if err := r.app.GroupDelete(ctx, group); err != nil && !errors.Is(err, constants.ErrGroupNotFound) {
 		log.Printf("room: %s delete group %s failed: %v", op, group, err)
+		return
 	}
+	r.unindexInstanceGroup(ctx, op, roomID)
 }
 
 func (r *Room) reclaimEmptyOwned(ctx context.Context) {
@@ -269,7 +272,7 @@ func (r *Room) rollbackCreatedRoom(ctx context.Context, roomID, group string) {
 			return
 		}
 	}
-	r.deleteInstanceGroup(ctx, "rollback", group)
+	r.dropInstanceGroup(ctx, "rollback", roomID, group)
 	r.owned.remove(roomID)
 }
 
@@ -394,14 +397,17 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	roomID := uuid.NewString()
 	group := InstanceGroup(roomID)
 
+	serverID := r.app.GetServerID()
+	if err := r.indexInstanceGroup(ctx, roomID, serverID); err != nil {
+		return nil, err
+	}
 	if err := r.app.GroupCreate(ctx, group); err != nil {
 		return nil, err
 	}
 	if !r.owned.tryPut(roomID, uid, r.maxRoomsPerProcess()) {
-		r.deleteInstanceGroup(ctx, "create capacity", group)
+		r.dropInstanceGroup(ctx, "create capacity", roomID, group)
 		return &CreateResponse{Code: 503, Result: "room capacity reached"}, nil
 	}
-	serverID := r.app.GetServerID()
 	if r.loc != nil {
 		if err := r.loc.PutOwned(ctx, roomID, serverID, uid); err != nil {
 			r.rollbackCreatedRoom(ctx, roomID, group)

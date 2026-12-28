@@ -46,9 +46,11 @@ func (r *Room) KeepLocatorAlive(ctx context.Context) error {
 		}
 	}
 	if refresher, ok := r.loc.(ownerRefresher); ok {
-		return refresher.RefreshOwner(ctx, self)
+		if err := refresher.RefreshOwner(ctx, self); err != nil {
+			return err
+		}
 	}
-	return nil
+	return r.retryRebinds(ctx)
 }
 
 // StartLocatorKeepAlive 在 room 进程内按 LocatorRefreshInterval 续租。重复调用无效。

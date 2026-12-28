@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
@@ -365,6 +366,10 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 			log.Fatalf("room locator: %v", err)
 		}
 		defer roomLoc.Close()
+		// Groups 与服务发现和目录共用 etcd 时，后台清理过期实例房 Group 与无主旧目录键。
+		if slices.Equal(cfg.Groups.Etcd.Endpoints, cfg.Cluster.SD.Etcd.Endpoints) {
+			roomLoc.EnableCleanup(cfg.Groups.Etcd.Prefix, cfg.Cluster.SD.Etcd.Prefix, svType)
+		}
 		registerRoom(app, "connector", platform, roomLoc, builder.SessionPool)
 		log.Printf("room backend started server_id=%s groups=etcd etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)

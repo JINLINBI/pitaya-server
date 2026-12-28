@@ -84,11 +84,15 @@ func (r *Room) ensureOwned(ctx context.Context, roomID string) {
 
 // rebindOwned 先回写目录并续上租约，成功后才登记到 registry。
 // 回写失败时不新增持有；重复 Recover 时已持有的房间保持原样。
+// 目录写入报错时结果可能已生效，记下该房供 KeepLocatorAlive 重试恢复。
 func (r *Room) rebindOwned(ctx context.Context, roomID, owner string) error {
+	self := r.app.GetServerID()
+	if err := r.indexInstanceGroup(ctx, roomID, self); err != nil {
+		return err
+	}
 	if err := r.app.GroupCreate(ctx, InstanceGroup(roomID)); err != nil && !errors.Is(err, constants.ErrGroupAlreadyExists) {
 		return err
 	}
-	self := r.app.GetServerID()
 	if store, ok := r.loc.(revocationStore); ok {
 		rev, err := store.revokedBinds(ctx, roomID)
 		if err != nil {
@@ -96,18 +100,58 @@ func (r *Room) rebindOwned(ctx context.Context, roomID, owner string) error {
 		}
 		merged := mergeRevocations(r.owned.revocations(roomID), rev)
 		if err := r.putDirectory(ctx, roomID, self, owner, merged); err != nil {
+			r.markRebindRetry(roomID)
 			return err
 		}
 		r.owned.put(roomID, strings.TrimSpace(owner))
+		delete(r.rebindRetry, roomID)
 		for _, uid := range rev.revoked {
 			r.owned.revoke(roomID, uid, slices.Contains(rev.pendingExit, uid))
 		}
 		return nil
 	}
 	if err := r.loc.PutOwned(ctx, roomID, self, owner); err != nil {
+		r.markRebindRetry(roomID)
 		return err
 	}
 	r.owned.put(roomID, strings.TrimSpace(owner))
+	delete(r.rebindRetry, roomID)
+	return nil
+}
+
+func (r *Room) markRebindRetry(roomID string) {
+	if r.owned.has(roomID) {
+		return
+	}
+	if r.rebindRetry == nil {
+		r.rebindRetry = make(map[string]struct{})
+	}
+	r.rebindRetry[roomID] = struct{}{}
+}
+
+// retryRebinds 重试目录写入结果未知的恢复。调用方须持有 instMu。
+// 目录键已消失或改属其它进程时放弃；出错时保留剩余记录，下一拍再试。
+func (r *Room) retryRebinds(ctx context.Context) error {
+	for roomID := range r.rebindRetry {
+		if r.owned.has(roomID) {
+			delete(r.rebindRetry, roomID)
+			continue
+		}
+		sid, owner, found, err := r.loc.GetOwned(ctx, roomID)
+		if err != nil {
+			return fmt.Errorf("room rebind retry %s: %w", roomID, err)
+		}
+		if !found || strings.TrimSpace(sid) != r.app.GetServerID() {
+			delete(r.rebindRetry, roomID)
+			if loc, ok := r.loc.(interface{ forgetUncertain(string) }); ok {
+				loc.forgetUncertain(roomID)
+			}
+			continue
+		}
+		if err := r.rebindOwned(ctx, roomID, owner); err != nil {
+			return fmt.Errorf("room rebind retry %s: %w", roomID, err)
+		}
+	}
 	return nil
 }
 

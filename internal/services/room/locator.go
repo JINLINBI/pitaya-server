@@ -340,9 +340,15 @@ type EtcdLocator struct {
 	owned   map[string]string // 本进程写入的 roomID → 编码值，续租失败后重挂
 	// pendingReattach 是换租约后尚未挂到当前租约的 roomID。
 	pendingReattach map[string]struct{}
-	ownerStarted    bool
-	keepCancel      context.CancelFunc
-	closed          bool
+	// uncertain 是写入报错、结果未知且尚未进入 owned 的 roomID → 编码值。
+	uncertain map[string]string
+	// leaseChanged 唤醒 keepaliveLoop，使其跟随当前租约并补挂未完成的键。
+	leaseChanged chan struct{}
+	cleanup      *cleanupLayout
+	indexed      map[string]struct{}
+	ownerStarted bool
+	keepCancel   context.CancelFunc
+	closed       bool
 }
 
 // NewEtcdLocator 连接 etcd；endpoints 为空则失败。
@@ -403,6 +409,12 @@ func (e *EtcdLocator) grantLocked(ctx context.Context) error {
 
 func (e *EtcdLocator) keepaliveLoop(ctx context.Context) {
 	var errLog leaseErrorLog
+	e.mu.Lock()
+	if e.leaseChanged == nil {
+		e.leaseChanged = make(chan struct{}, 1)
+	}
+	changed := e.leaseChanged
+	e.mu.Unlock()
 	for {
 		if ctx.Err() != nil {
 			return
@@ -416,9 +428,11 @@ func (e *EtcdLocator) keepaliveLoop(ctx context.Context) {
 		if closed || cli == nil || leaseID == 0 {
 			return
 		}
-		ch, err := cli.KeepAlive(ctx, leaseID)
+		streamCtx, stopStream := context.WithCancel(ctx)
+		ch, err := cli.KeepAlive(streamCtx, leaseID)
 		if err != nil {
-			if !e.recoverLease(ctx, &errLog) {
+			stopStream()
+			if !e.recoverLease(ctx, leaseID, &errLog) {
 				return
 			}
 			continue
@@ -432,11 +446,24 @@ func (e *EtcdLocator) keepaliveLoop(ctx context.Context) {
 		for alive {
 			select {
 			case <-ctx.Done():
+				stopStream()
 				return
+			case <-changed:
+				e.mu.Lock()
+				current := e.leaseID
+				pending := len(e.pendingReattach) > 0
+				e.mu.Unlock()
+				if current != leaseID {
+					// RefreshOwner 已换租约，改为续当前租约。
+					alive = false
+				} else if pending && retry == nil {
+					retry = time.After(leaseRetryDelay)
+				}
 			case <-retry:
 				retry = nil
 				if err := e.retryReattach(ctx); err != nil {
-					if ctx.Err() != nil {
+					if ctx.Err() != nil || e.isClosed() {
+						stopStream()
 						return
 					}
 					errLog.report(time.Now(), err)
@@ -446,28 +473,43 @@ func (e *EtcdLocator) keepaliveLoop(ctx context.Context) {
 				}
 			case ka, ok := <-ch:
 				if !ok || ka == nil {
-					if !e.recoverLease(ctx, &errLog) {
+					stopStream()
+					if !e.recoverLease(ctx, leaseID, &errLog) {
 						return
 					}
 					alive = false
 				}
 			}
 		}
+		stopStream()
+	}
+}
+
+func (e *EtcdLocator) isClosed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.closed
+}
+
+func (e *EtcdLocator) notifyLeaseLocked() {
+	select {
+	case e.leaseChanged <- struct{}{}:
+	default:
 	}
 }
 
 // recoverLease 重新申请租约并重挂目录键；失败时限频记日志并等待后再返回。
 // 返回 false 表示续租循环应退出。
-func (e *EtcdLocator) recoverLease(ctx context.Context, errLog *leaseErrorLog) bool {
+func (e *EtcdLocator) recoverLease(ctx context.Context, stale clientv3.LeaseID, errLog *leaseErrorLog) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	err := e.regrantAndReattach(ctx)
+	err := e.regrantAndReattach(ctx, stale)
 	if err == nil {
 		errLog.reset()
 		return true
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || e.isClosed() {
 		return false
 	}
 	errLog.report(time.Now(), err)
@@ -516,15 +558,20 @@ func (l *leaseErrorLog) reset() {
 	*l = leaseErrorLog{}
 }
 
-func (e *EtcdLocator) regrantAndReattach(ctx context.Context) error {
+// regrantAndReattach 替换已失效的 stale 租约。若租约已被别处替换，则沿用当前租约。
+func (e *EtcdLocator) regrantAndReattach(ctx context.Context, stale clientv3.LeaseID) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed || e.cli == nil {
 		return fmt.Errorf("room locator closed")
 	}
+	if e.leaseID != stale {
+		return nil
+	}
 	if err := e.grantLocked(ctx); err != nil {
 		return err
 	}
+	defer e.notifyLeaseLocked()
 	return e.reattachLocked(ctx)
 }
 
@@ -532,6 +579,7 @@ func (e *EtcdLocator) reattachLocked(ctx context.Context) error {
 	if e.leaseID == 0 || e.cli == nil {
 		return fmt.Errorf("room locator: no lease")
 	}
+	e.adoptUncertainLocked(ctx)
 	e.pendingReattach = make(map[string]struct{}, len(e.owned))
 	for roomID := range e.owned {
 		e.pendingReattach[roomID] = struct{}{}
@@ -579,7 +627,38 @@ func (e *EtcdLocator) RefreshOwner(ctx context.Context, _ string) error {
 	if err == nil {
 		return nil
 	}
-	return e.regrantAndReattach(ctx)
+	return e.regrantAndReattach(ctx, leaseID)
+}
+
+func (e *EtcdLocator) forgetUncertain(roomID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.uncertain, roomID)
+}
+
+// adoptUncertainLocked 在换租约时接管仍指向本进程、结果未知的目录键，避免它们留在旧租约上。
+// 读取失败时保留记录，交给下一次续租拍重试恢复。
+func (e *EtcdLocator) adoptUncertainLocked(ctx context.Context) {
+	for roomID, val := range e.uncertain {
+		getCtx, cancel := withLocatorTimeout(ctx)
+		resp, err := e.cli.Get(getCtx, locatorKey(roomID))
+		cancel()
+		if err != nil {
+			return
+		}
+		delete(e.uncertain, roomID)
+		if len(resp.Kvs) == 0 {
+			continue
+		}
+		cur := string(resp.Kvs[0].Value)
+		want, _ := parseLocatorValue(val)
+		if sid, _ := parseLocatorValue(cur); sid == want {
+			if e.owned == nil {
+				e.owned = make(map[string]string)
+			}
+			e.owned[roomID] = cur
+		}
+	}
 }
 
 // Close 停止续租并关闭客户端。不撤销租约，以便同一 serverId 在窗口内重启后仍能读到目录键。
@@ -705,6 +784,12 @@ func (e *EtcdLocator) putOwned(ctx context.Context, roomID, serverID, owner stri
 		return fmt.Errorf("room locator encode: %w", err)
 	}
 	if _, err := e.cli.Put(putCtx, locatorKey(roomID), val, clientv3.WithLease(e.leaseID)); err != nil {
+		if _, ok := e.owned[roomID]; !ok {
+			if e.uncertain == nil {
+				e.uncertain = make(map[string]string)
+			}
+			e.uncertain[roomID] = val
+		}
 		return fmt.Errorf("room locator put: %w", err)
 	}
 	if e.owned == nil {
@@ -712,6 +797,7 @@ func (e *EtcdLocator) putOwned(ctx context.Context, roomID, serverID, owner stri
 	}
 	e.owned[roomID] = val
 	delete(e.pendingReattach, roomID)
+	delete(e.uncertain, roomID)
 	return nil
 }
 
@@ -792,5 +878,6 @@ func (e *EtcdLocator) Delete(ctx context.Context, roomID string) error {
 		delete(e.owned, roomID)
 	}
 	delete(e.pendingReattach, roomID)
+	delete(e.uncertain, roomID)
 	return nil
 }

@@ -33,19 +33,22 @@ func memberGone(err error) bool {
 	return errors.Is(err, constants.ErrMemberNotFound) || errors.Is(err, constants.ErrGroupNotFound)
 }
 
-// AfterInit 在 Pitaya 启动组件后开始后台补退 leftover 成员。
+// AfterInit 在 Pitaya 启动组件后开始后台补退 leftover 成员与租约残留清理。
 func (r *Room) AfterInit() {
 	r.startLeftoverRetry()
+	r.startLeaseCleanup()
 }
 
-// BeforeShutdown 停止后台补退循环，并等它退出。
+// BeforeShutdown 停止后台循环，并等它们退出。
 func (r *Room) BeforeShutdown() {
 	r.stopLeftoverRetry()
+	r.stopLeaseCleanup()
 }
 
-// Shutdown 确保后台补退循环已停止。
+// Shutdown 确保后台循环已停止。
 func (r *Room) Shutdown() {
 	r.stopLeftoverRetry()
+	r.stopLeaseCleanup()
 }
 
 func (r *Room) startLeftoverRetry() {
