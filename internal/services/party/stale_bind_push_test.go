@@ -85,3 +85,43 @@ func TestStaleConnectorBindCannotPartyEnter(t *testing.T) {
 		})
 	}
 }
+
+type ownerBindCheck struct {
+	revoked bool
+	err     error
+}
+
+func (o *ownerBindCheck) OwnerBindRevoked(context.Context, string, string, string) (bool, error) {
+	return o.revoked, o.err
+}
+
+func TestClusterPartyEnterConsultsOwnerBindCheck(t *testing.T) {
+	app := newPartyFakeApp("room-10")
+	loc := room.NewMemoryLocator()
+	rooms := room.New(app, "connector", nil)
+	rooms.SetLocator(loc)
+	alice := &partyConnector{uid: "alice", front: map[string]interface{}{}}
+	created, err := rooms.Create(alice.request(), &room.CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+	h := setupClusterParty(t, loc)
+	check := &ownerBindCheck{revoked: true}
+	h.rooms = WithOwnerBindCheck(h.rooms, check)
+	if pty, err := h.Create(alice.request()); err != nil || pty.Code != 200 {
+		t.Fatalf("create party: %+v err=%v", pty, err)
+	}
+	req := &EnterReq{RoomID: created.RoomID}
+
+	if ent, err := h.Enter(alice.request(), req); err != nil || ent.Code != 403 {
+		t.Fatalf("owner-revoked bind must not party.enter: %+v err=%v", ent, err)
+	}
+	check.revoked, check.err = false, errors.New("rpc down")
+	if ent, err := h.Enter(alice.request(), req); !errors.Is(err, check.err) {
+		t.Fatalf("failed owner check must fail party.enter: %+v err=%v", ent, err)
+	}
+	check.err = nil
+	if ent, err := h.Enter(alice.request(), req); err != nil || ent.Code != 200 {
+		t.Fatalf("allowed bind should party.enter: %+v err=%v", ent, err)
+	}
+}

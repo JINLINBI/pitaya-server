@@ -188,7 +188,7 @@ func TestEtcdLocatorKeepsRevokedBinds(t *testing.T) {
 	if err := loc.PutOwned(ctx, roomID, "room-10", "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if err := loc.PutRevokedBinds(ctx, roomID, "room-10", "alice", []string{"bob"}); err != nil {
+	if err := loc.putRevokedBinds(ctx, roomID, "room-10", "alice", bindRevocations{revoked: []string{"bob", "carol"}, pendingExit: []string{"carol"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := loc.PutOwned(ctx, roomID, "room-10", "alice"); err != nil {
@@ -210,8 +210,11 @@ func TestEtcdLocatorKeepsRevokedBinds(t *testing.T) {
 	if err := r.rebindOwned(ctx, roomID, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if !r.owned.isRevoked(roomID, "bob") {
+	if !r.owned.isRevoked(roomID, "bob") || r.owned.isPendingExit(roomID, "bob") {
 		t.Fatal("rebind should restore revoked bind")
+	}
+	if !r.owned.isPendingExit(roomID, "carol") {
+		t.Fatal("rebind should restore pending exit")
 	}
 	if revoked, err := LocatorBindRevoked(ctx, restarted, roomID, "bob"); err != nil || !revoked {
 		t.Fatalf("rebind should keep revoked bind in directory: revoked=%v err=%v", revoked, err)

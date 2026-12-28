@@ -437,3 +437,122 @@ func TestCreateUnbindPushFailureRevokesOwnerBind(t *testing.T) {
 	ctx, _ = alice.request()
 	mustExitRoom(t, r2, ctx, roomID)
 }
+
+// emptyRoom 创建房间后让房主断线，留下一间空房。
+func emptyRoom(t *testing.T, app *fakeApp, r *Room) string {
+	t.Helper()
+	alice := newConnectorSession("alice")
+	roomID := clusterCreate(t, r, alice)
+	_, s := alice.request()
+	removeFrontendSessionGroups(app, s)
+	return roomID
+}
+
+func requireExitKeepsRoom(t *testing.T, r *Room, c *connectorSession, roomID string) {
+	t.Helper()
+	ctx, _ := c.request()
+	mustExitRoom(t, r, ctx, roomID)
+	if got := c.get(SessionInstRoomID); got != "" {
+		t.Fatalf("exit should clear the stale connector bind, got %q", got)
+	}
+	if !r.owned.has(roomID) {
+		t.Fatal("exit without a prior real Exit must not reclaim the empty room")
+	}
+	if _, found, err := r.loc.Lookup(context.Background(), roomID); err != nil || !found {
+		t.Fatalf("directory entry should stay, found=%v err=%v", found, err)
+	}
+}
+
+func TestExitAfterFailedJoinDoesNotReclaimEmptyRoom(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		name := "same owner"
+		if restart {
+			name = "after recovery"
+		}
+		t.Run(name, func(t *testing.T) {
+			app := newFakeApp("room-10")
+			r := New(app, "connector", nil)
+			roomID := emptyRoom(t, app, r)
+			bob := newConnectorSession("bob")
+			app.membersErr = errors.New("members failed")
+			app.membersFailIfPresent = "bob"
+			bob.failCall(2, false)
+			ctx, _ := bob.request()
+			if _, err := r.Enter(ctx, &EnterReq{RoomID: roomID}); !errors.Is(err, errPush) {
+				t.Fatalf("enter should fail, err=%v", err)
+			}
+			app.membersErr, app.membersFailIfPresent = nil, ""
+			bob.heal()
+			if inGroup(app, roomID, "bob") || bob.get(SessionInstRoomID) != roomID {
+				t.Fatal("setup should leave a removed member with a stale connector bind")
+			}
+			if restart {
+				r = recoverRoom(t, app, r)
+			}
+			requireExitKeepsRoom(t, r, bob, roomID)
+		})
+	}
+}
+
+func recoverRoom(t *testing.T, app *fakeApp, r *Room) *Room {
+	t.Helper()
+	if err := r.KeepLocatorAlive(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	next := New(app, "connector", nil)
+	next.SetLocator(r.loc)
+	if err := next.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return next
+}
+
+func TestExitAfterOtherFailedUnbindDoesNotReclaimEmptyRoom(t *testing.T) {
+	cases := map[string]func(r *Room, ctx context.Context, roomID string) error{
+		"forgetIfLeft": func(r *Room, ctx context.Context, _ string) error {
+			_, err := r.Create(ctx, &CreateReq{})
+			return err
+		},
+		"idempotent exit": func(r *Room, ctx context.Context, roomID string) error {
+			_, err := r.Exit(ctx, &ExitReq{RoomID: roomID})
+			return err
+		},
+	}
+	for name, op := range cases {
+		t.Run(name, func(t *testing.T) {
+			app := newFakeApp("room-10")
+			r := New(app, "connector", nil)
+			roomID := emptyRoom(t, app, r)
+			bob := newConnectorSession("bob")
+			bob.front[SessionInstRoomID] = roomID
+			bob.failAll()
+			ctx, _ := bob.request()
+			if err := op(r, ctx, roomID); !errors.Is(err, errPush) {
+				t.Fatalf("setup should fail on push, err=%v", err)
+			}
+			bob.heal()
+			requireExitKeepsRoom(t, recoverRoom(t, app, r), bob, roomID)
+		})
+	}
+}
+
+func TestDeferredExitReclaimSurvivesRecovery(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	alice := newConnectorSession("alice")
+	roomID := clusterCreate(t, r, alice)
+	alice.failAll()
+	for i := 0; i < 2; i++ {
+		ctx, _ := alice.request()
+		if _, err := r.Exit(ctx, &ExitReq{RoomID: roomID}); !errors.Is(err, errPush) {
+			t.Fatalf("exit #%d should fail on push, err=%v", i+1, err)
+		}
+	}
+	alice.heal()
+	next := recoverRoom(t, app, r)
+	ctx, _ := alice.request()
+	mustExitRoom(t, next, ctx, roomID)
+	if next.owned.has(roomID) {
+		t.Fatal("retried real Exit should reclaim the empty room after recovery")
+	}
+}

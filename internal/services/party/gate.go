@@ -30,7 +30,8 @@ func (g *localGate) Lookup(ctx context.Context, roomID string) (string, string, 
 // clusterGate 集群 account：只查 etcd 目录，不连 room 内存。
 // 会话当前房绑定由 Enter 根据 connector 转发的会话快照检查；account 不迁会话、不另开权威。
 type clusterGate struct {
-	loc locator
+	owner room.OwnerBindChecker
+	loc   locator
 }
 
 // NewClusterGate 用 etcd 目录判断房间。
@@ -61,5 +62,13 @@ func (g *clusterGate) BindRevoked(ctx context.Context, roomID, uid string) (bool
 	if g == nil || g.loc == nil {
 		return false, nil
 	}
-	return room.LocatorBindRevoked(ctx, g.loc, roomID, uid)
+	return room.ClusterBindRevoked(ctx, g.loc, g.owner, roomID, uid)
+}
+
+// WithOwnerBindCheck 让集群门禁再向实例房 owner 查询撤销记录，覆盖撤销记录未能写入目录的情况。
+func WithOwnerBindCheck(g RoomGate, owner room.OwnerBindChecker) RoomGate {
+	if c, ok := g.(*clusterGate); ok && c != nil {
+		c.owner = owner
+	}
+	return g
 }

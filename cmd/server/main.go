@@ -349,8 +349,9 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 				log.Fatalf("room locator: %v", err)
 			}
 			defer roomLoc.Close()
-			registerRoomInvite(app, platform, roominvite.NewClusterGate(app, roomLoc), app)
-			registerParty(app, platform, party.NewClusterGate(roomLoc), app)
+			ownerBinds := room.NewClusterOwnerBindChecker(app)
+			registerRoomInvite(app, platform, roominvite.WithOwnerBindCheck(roominvite.NewClusterGate(app, roomLoc), ownerBinds), app)
+			registerParty(app, platform, party.WithOwnerBindCheck(party.NewClusterGate(roomLoc), ownerBinds), app)
 		}
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
@@ -508,6 +509,11 @@ func registerRoom(app pitaya.Pitaya, frontendType string, platform *bootstrap.Pl
 		}
 		// 集群绑定在 connector；room backend 不能直接改 frontend 会话。
 		r.SetTargetBindClearer(room.NewClusterTargetBindClearer(app, frontendType))
+		// account 的邀请与绑队向 owner 查询已撤销的实例房绑定。
+		app.RegisterRemote(room.NewBindRemote(r),
+			component.WithName("bind"),
+			component.WithNameFunc(strings.ToLower),
+		)
 	} else if pool != nil {
 		r.SetFrontendSessions(pool)
 	}

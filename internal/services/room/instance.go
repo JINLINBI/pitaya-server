@@ -513,6 +513,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 // 省略 roomId 时用会话当前实例房。仅当退出的是会话当前房时清 session。
 // GroupRemoveMember 失败时不得解开绑定或报成功，以便重试 exit 或断线钩子仍能按会话 roomId 退组。
 // 解绑推送到 connector 失败时返回错误并暂不回收空房，重试 exit 完成清理。
+// 只有真实退组后留下的撤销记录才允许重试时回收空房；失败进房等其他撤销记录不会触发回收。
 // 显式 exit 且空房时才回收 Group / registry / 目录。owner 进程重启后 uidRoom 不重建，仍绑在该房且仍在组内的会话可以继续 exit。
 func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
@@ -552,6 +553,7 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 		return nil, err
 	}
 	revoked := r.owned.isRevoked(roomID, uid)
+	pendingExit := r.owned.isPendingExit(roomID, uid)
 	if !in {
 		// 已不在组内：若 session 仍记着本房，清掉陈旧标记（幂等 exit），避免永久 409。
 		if cur == roomID {
@@ -563,7 +565,7 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 			if err := r.pushUnbind(ctx, s, roomID); err != nil {
 				return nil, err
 			}
-			if revoked {
+			if pendingExit {
 				r.reclaimIfEmpty(ctx, roomID)
 			}
 			return &JoinResponse{Code: 200, Result: "success"}, nil
@@ -582,7 +584,7 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	if cur == roomID {
 		clearSessionInstanceBind(s)
 		clearSessionLeavePending(s, roomID)
-		if err := r.pushUnbind(ctx, s, roomID); err != nil {
+		if err := r.pushUnbindAs(ctx, s, roomID, true); err != nil {
 			return nil, err
 		}
 	}

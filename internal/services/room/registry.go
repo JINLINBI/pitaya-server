@@ -6,10 +6,10 @@ import (
 )
 
 // roomMeta 本进程实例房权威元数据；owner 为创建者 uid，供踢人鉴权。
-// revoked 记录解绑未能推到 connector 的 uid。
+// revoked 记录解绑未能推到 connector 的 uid；值为 true 表示由真实 Exit 退组后留下。
 type roomMeta struct {
 	owner   string
-	revoked map[string]struct{}
+	revoked map[string]bool
 }
 
 // registry 本进程持有的实例房间（权威状态只在 owner 节点）。
@@ -35,32 +35,45 @@ func (r *registry) isRevoked(roomID, uid string) bool {
 	return ok
 }
 
-func (r *registry) setRevoked(roomID, uid string, on bool) {
+func (r *registry) isPendingExit(roomID, uid string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.rooms[roomID].revoked[uid]
+}
+
+// revoke 记录撤销；已有的真实 Exit 标记不会被后续普通撤销覆盖。
+func (r *registry) revoke(roomID, uid string, pendingExit bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	meta, ok := r.rooms[roomID]
 	if !ok {
 		return
 	}
-	if on {
-		if meta.revoked == nil {
-			meta.revoked = make(map[string]struct{})
-		}
-		meta.revoked[uid] = struct{}{}
-	} else {
-		delete(meta.revoked, uid)
+	if meta.revoked == nil {
+		meta.revoked = make(map[string]bool)
 	}
+	meta.revoked[uid] = meta.revoked[uid] || pendingExit
 	r.rooms[roomID] = meta
 }
 
-func (r *registry) revokedList(roomID string) []string {
+func (r *registry) unrevoke(roomID, uid string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var out []string
-	for uid := range r.rooms[roomID].revoked {
-		out = append(out, uid)
+	delete(r.rooms[roomID].revoked, uid)
+}
+
+func (r *registry) revocations(roomID string) bindRevocations {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out bindRevocations
+	for uid, pendingExit := range r.rooms[roomID].revoked {
+		out.revoked = append(out.revoked, uid)
+		if pendingExit {
+			out.pendingExit = append(out.pendingExit, uid)
+		}
 	}
-	slices.Sort(out)
+	slices.Sort(out.revoked)
+	slices.Sort(out.pendingExit)
 	return out
 }
 

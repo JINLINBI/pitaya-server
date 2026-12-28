@@ -104,3 +104,41 @@ func TestStaleConnectorBindCannotInvite(t *testing.T) {
 		}
 	}
 }
+
+type ownerBindCheck struct {
+	revoked bool
+	err     error
+}
+
+func (o *ownerBindCheck) OwnerBindRevoked(context.Context, string, string, string) (bool, error) {
+	return o.revoked, o.err
+}
+
+func TestClusterInviteConsultsOwnerBindCheck(t *testing.T) {
+	app := newInviteFakeApp("room-10")
+	loc := room.NewMemoryLocator()
+	rooms := room.New(app, "connector", nil)
+	rooms.SetLocator(loc)
+	alice := &inviteConnector{uid: "alice", front: map[string]interface{}{}}
+	created, err := rooms.Create(alice.request(), &room.CreateReq{})
+	if err != nil || created.Code != 200 {
+		t.Fatalf("create: %+v err=%v", created, err)
+	}
+	h, fr := setupClusterInvite(t, app, loc)
+	check := &ownerBindCheck{revoked: true}
+	h.rooms = WithOwnerBindCheck(h.rooms, check)
+	befriendHandler(t, fr, "alice", "carol")
+	req := &InviteReq{RoomID: created.RoomID, UID: "carol"}
+
+	if inv, err := h.Invite(alice.request(), req); err != nil || inv.Code != 403 {
+		t.Fatalf("owner-revoked bind must not invite: %+v err=%v", inv, err)
+	}
+	check.revoked, check.err = false, errors.New("rpc down")
+	if inv, err := h.Invite(alice.request(), req); !errors.Is(err, check.err) {
+		t.Fatalf("failed owner check must fail invite: %+v err=%v", inv, err)
+	}
+	check.err = nil
+	if inv, err := h.Invite(alice.request(), req); err != nil || inv.Code != 200 {
+		t.Fatalf("allowed bind should invite: %+v err=%v", inv, err)
+	}
+}
