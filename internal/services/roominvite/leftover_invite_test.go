@@ -43,6 +43,9 @@ func (f *inviteFakeApp) GroupCreate(_ context.Context, groupName string) error {
 func (f *inviteFakeApp) GroupDelete(_ context.Context, groupName string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if _, ok := f.groups[groupName]; !ok {
+		return constants.ErrGroupNotFound
+	}
 	delete(f.groups, groupName)
 	return nil
 }
@@ -52,8 +55,7 @@ func (f *inviteFakeApp) GroupAddMember(_ context.Context, groupName, uid string)
 	defer f.mu.Unlock()
 	g, ok := f.groups[groupName]
 	if !ok {
-		g = make(map[string]struct{})
-		f.groups[groupName] = g
+		return constants.ErrGroupNotFound
 	}
 	if _, in := g[uid]; in {
 		return constants.ErrMemberAlreadyExists
@@ -68,9 +70,14 @@ func (f *inviteFakeApp) GroupRemoveMember(_ context.Context, groupName, uid stri
 	if f.removeMemberErr != nil {
 		return f.removeMemberErr
 	}
-	if g, ok := f.groups[groupName]; ok {
-		delete(g, uid)
+	g, ok := f.groups[groupName]
+	if !ok {
+		return constants.ErrGroupNotFound
 	}
+	if _, in := g[uid]; !in {
+		return constants.ErrMemberNotFound
+	}
+	delete(g, uid)
 	return nil
 }
 
@@ -87,7 +94,10 @@ func (f *inviteFakeApp) GroupMembers(_ context.Context, groupName string) ([]str
 			}
 		}
 	}
-	g := f.groups[groupName]
+	g, ok := f.groups[groupName]
+	if !ok {
+		return nil, constants.ErrGroupNotFound
+	}
 	out := make([]string, 0, len(g))
 	for uid := range g {
 		out = append(out, uid)
@@ -100,7 +110,7 @@ func (f *inviteFakeApp) GroupContainsMember(_ context.Context, groupName, uid st
 	defer f.mu.Unlock()
 	g, ok := f.groups[groupName]
 	if !ok {
-		return false, nil
+		return false, constants.ErrGroupNotFound
 	}
 	_, in := g[uid]
 	return in, nil
@@ -109,10 +119,19 @@ func (f *inviteFakeApp) GroupContainsMember(_ context.Context, groupName, uid st
 func (f *inviteFakeApp) GroupCountMembers(_ context.Context, groupName string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.groups[groupName]), nil
+	g, ok := f.groups[groupName]
+	if !ok {
+		return 0, constants.ErrGroupNotFound
+	}
+	return len(g), nil
 }
 
-func (f *inviteFakeApp) GroupBroadcast(context.Context, string, string, string, interface{}) error {
+func (f *inviteFakeApp) GroupBroadcast(_ context.Context, _, groupName, _ string, _ interface{}) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.groups[groupName]; !ok {
+		return constants.ErrGroupNotFound
+	}
 	return nil
 }
 

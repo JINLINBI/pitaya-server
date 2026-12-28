@@ -128,7 +128,7 @@ func clearSessionLeavePending(s session.Session, roomID string) {
 // 当前房已写入 SessionInstRoomID。标记指向刚进入的同一间房时可以清掉，断线仍按当前绑定退组。
 // 标记指向另一间房且玩家仍是该房 leftover 成员时必须保留，以便断线补退。
 // 只有玩家已不在标记房间时才清掉陈旧标记并 PushToFront，集群断线读的是 connector 会话。
-// GroupContainsMember 出错时保留标记，避免误丢 leftover 补退。
+// Group 已删除（ErrGroupNotFound）视为不在该房；其他 GroupContainsMember 错误保留标记，避免误丢 leftover 补退。
 // 失败回滚仍由 unbindInstanceMember 留下 SessionInstLeaveRoomID，不得走这条路径。
 func (r *Room) reconcileLeaveMarkerAfterSuccessfulBind(ctx context.Context, s session.Session) {
 	if r == nil || s == nil {
@@ -139,7 +139,7 @@ func (r *Room) reconcileLeaveMarkerAfterSuccessfulBind(ctx context.Context, s se
 		return
 	}
 	if leaveID != sessionInstRoomID(s) {
-		in, err := r.app.GroupContainsMember(ctx, InstanceGroup(leaveID), s.UID())
+		in, err := r.containsInstanceMember(ctx, leaveID, s.UID())
 		if err != nil || in {
 			return
 		}
@@ -198,13 +198,14 @@ func (r *Room) rollbackCreatedRoom(ctx context.Context, roomID, group string) {
 // 先 GroupRemoveMember，再解开当前房绑定，避免断线钩子在解绑之后看不到 roomId。
 // Create 必须在 rollbackCreatedRoom 之前调用：失败响应不得让客户端收不到 roomId 却仍被 409 挡住。
 // Enter 只退该加入者，不删仍有既有成员的房间。退组失败时仍清本地绑定，并留下 SessionInstLeaveRoomID 供断线补退；房间继续由本进程持有。
+// 成员已不在（ErrMemberNotFound）或 Group 已删除（ErrGroupNotFound）视为已退组，不留补退标记。
 func (r *Room) unbindInstanceMember(ctx context.Context, s session.Session, uid, roomID, group string) {
 	removeErr := r.app.GroupRemoveMember(ctx, group, uid)
 	if r.uidRoom[uid] == roomID {
 		delete(r.uidRoom, uid)
 	}
 	clearSessionInstanceBind(s)
-	if removeErr != nil {
+	if removeErr != nil && !errors.Is(removeErr, constants.ErrMemberNotFound) && !errors.Is(removeErr, constants.ErrGroupNotFound) {
 		markSessionLeavePending(s, roomID)
 	} else {
 		clearSessionLeavePending(s, roomID)
@@ -212,14 +213,24 @@ func (r *Room) unbindInstanceMember(ctx context.Context, s session.Session, uid,
 	_ = s.PushToFront(ctx)
 }
 
-// clearStaleUID 若 uidRoom 指向的房已明确不含该 uid，清掉陈旧映射（断线退组或被踢后）。
-// GroupContainsMember 出错时保留映射（避免瞬时故障误放行二次进房）。
+// containsInstanceMember 查询玩家是否在实例房 Group 内；Group 已删除（ErrGroupNotFound）视为非成员。
+// 其他错误原样返回，由调用方保留现有状态。
+func (r *Room) containsInstanceMember(ctx context.Context, roomID, uid string) (bool, error) {
+	in, err := r.app.GroupContainsMember(ctx, InstanceGroup(roomID), uid)
+	if errors.Is(err, constants.ErrGroupNotFound) {
+		return false, nil
+	}
+	return in, err
+}
+
+// clearStaleUID 若 uidRoom 指向的房已明确不含该 uid，清掉陈旧映射（断线退组、被踢或房间已回收后）。
+// GroupContainsMember 出现 ErrGroupNotFound 以外的错误时保留映射（避免瞬时故障误放行二次进房）。
 func (r *Room) clearStaleUID(ctx context.Context, uid string) {
 	rid, ok := r.uidRoom[uid]
 	if !ok || rid == "" {
 		return
 	}
-	in, err := r.app.GroupContainsMember(ctx, InstanceGroup(rid), uid)
+	in, err := r.containsInstanceMember(ctx, rid, uid)
 	if err != nil {
 		return
 	}
@@ -228,13 +239,14 @@ func (r *Room) clearStaleUID(ctx context.Context, uid string) {
 	}
 }
 
-// forgetIfLeft 若会话仍记着某实例房但已不在组内（被踢 / 断线），清掉标记以免永久 409。
+// forgetIfLeft 若会话仍记着某实例房但已不在组内（被踢 / 断线 / 房间已回收），清掉标记以免永久 409。
+// GroupContainsMember 出现 ErrGroupNotFound 以外的错误时保留会话绑定。
 func (r *Room) forgetIfLeft(ctx context.Context, s session.Session) {
 	cur := sessionInstRoomID(s)
 	if cur == "" {
 		return
 	}
-	in, err := r.app.GroupContainsMember(ctx, InstanceGroup(cur), s.UID())
+	in, err := r.containsInstanceMember(ctx, cur, s.UID())
 	if err != nil || in {
 		return
 	}
