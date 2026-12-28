@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
 	"gorm.io/gorm"
@@ -51,6 +52,7 @@ func writeAttachCfg(t *testing.T) string {
 
 func loadAttachTables(t *testing.T, dir string) *gencfg.Tables {
 	t.Helper()
+	cfgtest.FillDir(t, dir)
 	tables, err := gencfg.NewTables(dir)
 	if err != nil {
 		t.Fatal(err)

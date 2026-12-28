@@ -28,7 +28,7 @@ make verify
 | `make verify-dual-room` | 双 room 叠加 compose + 跨 frontend 烟雾 |
 | `make verify-instance-room` | 实例房 sticky（双 room + 跨 frontend enter/say） |
 | `make test` | `go test ./...` |
-| `make new-service NAME=...` | 生成并挂载业务骨架（默认挂 `account`；`TYPE=` 登记独立 backend；`KIND=group` 为 room 风格模板） |
+| `make new-service NAME=...` | 生成并挂载业务骨架（默认挂 `account`；`TYPE=` 登记独立 backend；`KIND=group` 为 room 风格模板；`LUBAN=1` 额外生成 Luban 表） |
 | `make obs-check` | 本机检查 `/readyz` 与需 `ADMIN_TOKEN` 的 `/metrics`（compose 仍探 `/healthz`） |
 | `make up-postgres` / `make up-mysql` | 默认 SQLite 集群之上叠加 Postgres 或 MySQL（account 改连共享库） |
 | `make migrate-up` / `migrate-down` / `migrate-status` | 版本化迁移 |

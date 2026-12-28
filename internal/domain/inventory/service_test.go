@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
 )
 
@@ -56,6 +57,7 @@ func writeCfgDir(t *testing.T, itemJSON string) string {
 
 func loadTables(t *testing.T, dataDir string) *gencfg.Tables {
 	t.Helper()
+	cfgtest.FillDir(t, dataDir)
 	tables, err := gencfg.NewTables(dataDir)
 	if err != nil {
 		t.Fatal(err)

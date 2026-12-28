@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	acctdomain "github.com/JINLINBI/pitaya-server/internal/domain/account"
 	friendsdomain "github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	invdomain "github.com/JINLINBI/pitaya-server/internal/domain/inventory"
@@ -92,6 +93,7 @@ func handlerWithInv(t *testing.T) (*Handler, *invdomain.Service) {
 	if err := os.WriteFile(filepath.Join(dir, "tbshop.json"), []byte(`[{"sku":"health_potion","item_id":2001,"price":10,"stock":100,"buy_limit":5}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	cfgtest.FillDir(t, dir)
 	tables, err := gencfg.NewTables(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -187,6 +189,7 @@ func handlerWithFriendsInv(t *testing.T) (*Handler, *invdomain.Service, *friends
 	if err := os.WriteFile(filepath.Join(dir, "tbshop.json"), []byte(`[{"sku":"health_potion","item_id":2001,"price":10,"stock":100,"buy_limit":5}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	cfgtest.FillDir(t, dir)
 	tables, err := gencfg.NewTables(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -330,6 +333,7 @@ func TestMailboxHandlerWithoutInventory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "tbshop.json"), []byte(`[{"sku":"health_potion","item_id":2001,"price":10,"stock":100,"buy_limit":5}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	cfgtest.FillDir(t, dir)
 	tables, err := gencfg.NewTables(dir)
 	if err != nil {
 		t.Fatal(err)

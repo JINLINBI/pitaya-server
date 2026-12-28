@@ -34,9 +34,11 @@ make new-service NAME=inventory
 ./scripts/new-service.sh quest --type quest     # 挂到独立需库 backend --type quest
 make new-service NAME=quest TYPE=quest
 make new-service NAME=arena KIND=group     # room 风格 Group / sticky，不连库
+./scripts/new-service.sh quest --luban     # 额外生成一张 Luban 表
+make new-service NAME=quest LUBAN=1
 ```
 
-挂载逻辑在 `scripts/lib/wire_service.py`，只改 `// scaffold:...:begin/end` 标记块，可重复执行（幂等）。自测：`./scripts/new-service_test.sh`。
+挂载逻辑在 `scripts/lib/wire_service.py`，只改 `// scaffold:...:begin/end` 标记块，可重复执行（幂等）。挂载文件以 `<包名>svc` 别名 import 新服务，避免被挂载点的局部变量遮蔽。自测：`./scripts/new-service_test.sh`。
 
 > 优先用单词名（`inventory`）。蛇形名（`quest_log`）会生成包名 `questlog`，能编译但不符合常见 Go 目录=包名习惯。  
 > 勿用已有服务 / `--type` / 挂载文件已占用标识（如 `mail`、`acct`、`config`、`db`、`frontend`）；脚本与 `wire_service.py` 会拒绝冲突名。
@@ -117,6 +119,28 @@ go run ./cmd/server --type arena --node_id 30 --health_port 18087
 ```
 
 BTA / compose 本切片不加该 workload。
+
+`Join` / `Leave` 沿用 `room` 的成员与会话处理：
+
+- 已在组内时 `Join` 幂等成功（`ErrMemberAlreadyExists` 视为已在组内）。
+- `Join` 写入 `SessionGroupID` 后 `PushToFront`；推送失败会退组、清掉标记并返回错误。
+- `Leave` 退组失败时保留标记并返回错误；`ErrMemberNotFound` / `ErrGroupNotFound` 视为已离开。清除标记后同样 `PushToFront`，推送失败返回错误，可重试 `Leave`。
+- 断线时单体 `OnClose` 与 connector 的 `AttachFrontendLeaveHook` 都会退出默认 group。
+
+### 可选 Luban 表（`--luban`）
+
+默认脚手架不改 `gen/cfg` 与 `data/cfg`。需要为新服务配一张表时加 `--luban`（或 `make new-service NAME=quest LUBAN=1`），db 与 group 模板都支持：
+
+| 路径 | 内容 |
+|------|------|
+| `gen/cfg/Tb<Name>.go` | `<Name>Config`、`<Name>Table`、`Validate` 与加载函数（对照 `TbItem`） |
+| `gen/cfg/tb<name>_test.go` | 加载与缺表测试 |
+| `data/cfg/tb<name>.json` | 示例数据 |
+| `gen/cfg/Tables.go` / `load.go` / `validate.go` | 接入 `Tables.Tb<Name>`、加载流程与 `summary` 的 `<name>_count` |
+
+db 模板在 domain 生成 `s.table()`；group 模板给 `Deps` 加 `Cfg` 并在挂载时注入 `platform.Cfg.Get`。该表在生成骨架时就接入 `gen/cfg`，`--no-wire` 与 `--dry-run` 也会写入，之后 `--wire-only` 无需再带 `--luban`。与已有表重名时拒绝生成。
+
+模块开启时缺表会拒绝加载，关闭该模块时允许缺失。若集群 etcd 中已有 `pitaya/cfg/snapshot`，该快照也必须包含新表文件，否则开启该模块的进程启动失败。升级前可在旧版本进程的 `LUBAN_DATA_DIR` 放入新文件并 `POST /admin/cfg/reload`，把新文件写进快照。扩字段后同步修改 JSON、`Validate` 与读取代码。
 
 ## 模块开关
 
@@ -231,7 +255,7 @@ DB 边界见 [db-load-layer.md](./db-load-layer.md)。启动走版本化迁移�
 - [ ] 新表已写入三套 driver 的版本化迁移（勿只靠 AutoMigrate；`--kind group` 无表）
 - [ ] handler 使用 `sessionx.RequireUID` / `RequireSession`
 - [ ] 模块已登记到 `internal/modules/extra.go`；有依赖则写 `Requires`（脚手架默认已登记、无依赖）
-- [ ] 限额读 `cfg` / `TbGlobalConfig`（需要时）
+- [ ] 限额读 `cfg` / `TbGlobalConfig`（需要时）；独立配置表用 `--luban`
 - [ ] `go test ./...`
 - [ ] 单体：`AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250`
 - [ ] 集群：业务挂在带 DB 的 backend（默认 account，或独立 `--type`）；`make verify` 仍覆盖默认集群

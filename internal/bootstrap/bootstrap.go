@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
 	"github.com/JINLINBI/pitaya-server/internal/domain/account"
 	// scaffold:domain-imports:begin
 	"github.com/JINLINBI/pitaya-server/internal/domain/friends"
@@ -76,7 +77,14 @@ func Init(serverType string, cluster bool, mods *modules.Set) (*Platform, error)
 	}
 	needDB := env.NeedDB(serverType)
 
-	cfg, err := cfgmgr.NewManager(settings.LubanDataDir)
+	// 已关闭模块的配置表允许缺失；开启模块缺表时拒绝加载。
+	var disabled []string
+	for _, spec := range modules.Catalog() {
+		if !mods.Enabled(spec.Name) {
+			disabled = append(disabled, spec.Name)
+		}
+	}
+	cfg, err := cfgmgr.NewManager(settings.LubanDataDir, gencfg.AllowMissingModuleTables(disabled...))
 	if err != nil {
 		return nil, fmt.Errorf("cfg: %w", err)
 	}

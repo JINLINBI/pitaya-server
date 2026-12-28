@@ -13,10 +13,11 @@ luban:
 # 生成业务服务骨架并挂载：make new-service NAME=inventory
 # 独立 backend：make new-service NAME=quest TYPE=quest
 # room 风格 Group/sticky：make new-service NAME=arena KIND=group
+# 额外生成 Luban 表：make new-service NAME=quest LUBAN=1
 new-service:
-	@test -n "$(NAME)" || (echo "用法: make new-service NAME=<name> [TYPE=<backend>] [KIND=db|group]" >&2; exit 1)
+	@test -n "$(NAME)" || (echo "用法: make new-service NAME=<name> [TYPE=<backend>] [KIND=db|group] [LUBAN=1]" >&2; exit 1)
 	chmod +x ./scripts/new-service.sh
-	./scripts/new-service.sh "$(NAME)" $(if $(TYPE),--type "$(TYPE)",) $(if $(KIND),--kind "$(KIND)",)
+	./scripts/new-service.sh "$(NAME)" $(if $(TYPE),--type "$(TYPE)",) $(if $(KIND),--kind "$(KIND)",) $(if $(filter 1 true yes,$(LUBAN)),--luban,)
 
 # 脚手架 dry-run + 探测挂载自测（还原挂载文件）
 test-new-service:

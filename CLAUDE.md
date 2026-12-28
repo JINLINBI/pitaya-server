@@ -86,7 +86,7 @@ docs/rolling-release.md       滚动发布清单（限流 + SIGTERM 排空；不
 | `connector` | 集群 frontend；TCP acceptor；需 etcd + nats |
 | `room` | 集群 backend；大厅 handler；需 etcd + nats |
 | `account` | 集群 backend；账户/邮箱/好友/背包/商店/房间邀请/组队与 DB；仅 Register handler；需 etcd + nats |
-| 脚手架 `--type` | 独立集群 backend；`make new-service NAME=... TYPE=...` 登记；需库时 `NeedDB` 与 `/readyz` DB ping 包含该 type；默认仍把新持久化服务挂在 `account` |
+| 脚手架 `--type` | 独立集群 backend；`make new-service NAME=... TYPE=...` 登记；需库时 `NeedDB` 与 `/readyz` DB ping 包含该 type；默认仍把新持久化服务挂在 `account`；`LUBAN=1` 额外生成 Luban 表 |
 
 环境变量（集群）：
 

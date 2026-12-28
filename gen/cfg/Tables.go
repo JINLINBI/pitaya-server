@@ -9,39 +9,13 @@ import (
 	"strings"
 )
 
-// errMissingTable 某张 JSON 表在快照/目录中不存在（升级前集群快照可能缺新表）。
-var errMissingTable = errors.New("missing table")
-
-// Tables Luban 聚合根。
+// Tables Luban 聚合根。加载入口见 load.go。
 type Tables struct {
 	TbGlobalConfig *GlobalConfig
 	TbItem         *ItemTable
 	TbShop         *ShopTable
-}
-
-// NewTables 从 data 目录加载 JSON 表（与 Luban data_json 布局一致）。
-func NewTables(dataDir string) (*Tables, error) {
-	loader := jsonLoader(dataDir)
-	return newTablesFromLoader(loader)
-}
-
-func newTablesFromLoader(loader func(string) ([]byte, error)) (*Tables, error) {
-	g, err := loadGlobal(loader)
-	if err != nil {
-		return nil, err
-	}
-	items, err := loadItems(loader)
-	if err != nil {
-		return nil, err
-	}
-	shop, err := loadShop(loader)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateShopItems(items, shop); err != nil {
-		return nil, err
-	}
-	return &Tables{TbGlobalConfig: g, TbItem: items, TbShop: shop}, nil
+	// scaffold:tables:begin
+	// scaffold:tables:end
 }
 
 func loadGlobal(loader func(string) ([]byte, error)) (*GlobalConfig, error) {
@@ -104,7 +78,7 @@ func emptyShopTable() *ShopTable {
 func loadShop(loader func(string) ([]byte, error)) (*ShopTable, error) {
 	raw, err := loader("tbshop")
 	if err != nil {
-		if errors.Is(err, errMissingTable) {
+		if errors.Is(err, errOptionalTable) {
 			return emptyShopTable(), nil
 		}
 		return nil, fmt.Errorf("load tbshop: %w", err)

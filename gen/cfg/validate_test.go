@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 )
 
 func TestGlobalConfigValidate(t *testing.T) {
@@ -71,6 +73,7 @@ func TestNewTablesLoadsItemCatalog(t *testing.T) {
   }]`)
 	write("tbitem.json", `[{"id": 9, "name": "gem", "max_stack": 20}]`)
 	write("tbshop.json", `[{"sku":"gem","item_id":9,"price":5,"stock":10,"buy_limit":2}]`)
+	cfgtest.FillDir(t, dir)
 	tables, err := NewTables(dir)
 	if err != nil {
 		t.Fatal(err)

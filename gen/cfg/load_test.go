@@ -1,9 +1,16 @@
 package cfg
 
-import "testing"
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
+)
 
 func TestNewTablesFromFiles(t *testing.T) {
-	tables, err := NewTablesFromFiles(map[string][]byte{
+	tables, err := NewTablesFromFiles(cfgtest.FillFiles(t, map[string][]byte{
 		"tbglobalconfig.json": []byte(`[{
 			"min_username_len": 3,
 			"max_username_len": 32,
@@ -19,7 +26,7 @@ func TestNewTablesFromFiles(t *testing.T) {
 		}]`),
 		"tbitem.json": []byte(`[{"id": 2001, "name": "health_potion", "max_stack": 3}]`),
 		"tbshop.json": []byte(`[{"sku":"health_potion","item_id":2001,"price":10,"stock":20,"buy_limit":5}]`),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +51,8 @@ func TestNewTablesFromFilesFailClosed(t *testing.T) {
 	}
 }
 
-func legacyGlobalAndItems() map[string][]byte {
-	return map[string][]byte{
+func legacyGlobalAndItems(t *testing.T) map[string][]byte {
+	return cfgtest.FillFiles(t, map[string][]byte{
 		"tbglobalconfig.json": []byte(`[{
 			"min_username_len": 3,
 			"max_username_len": 32,
@@ -60,13 +67,39 @@ func legacyGlobalAndItems() map[string][]byte {
 			"max_rooms_per_process": 64
 		}]`),
 		"tbitem.json": []byte(`[{"id": 2001, "name": "health_potion", "max_stack": 3}]`),
+	})
+}
+
+func TestNewTablesMissingShopFails(t *testing.T) {
+	files := legacyGlobalAndItems(t)
+	if _, err := NewTablesFromFiles(files); !errors.Is(err, errMissingTable) {
+		t.Fatalf("missing tbshop.json: err=%v, want errMissingTable", err)
+	}
+	if _, err := NewTablesFromFiles(files, AllowMissingModuleTables("mailbox")); !errors.Is(err, errMissingTable) {
+		t.Fatalf("other disabled module: err=%v, want errMissingTable", err)
+	}
+	dir := t.TempDir()
+	for name, raw := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := NewTables(dir); !errors.Is(err, errMissingTable) {
+		t.Fatalf("missing tbshop.json on disk: err=%v, want errMissingTable", err)
+	}
+	if _, err := NewTables(dir, AllowMissingModuleTables("shop")); err != nil {
+		t.Fatalf("shop disabled: %v", err)
+	}
+	files["tbshop.json"] = []byte(`[]`)
+	if _, err := NewTablesFromFiles(files, AllowMissingModuleTables("shop")); err == nil {
+		t.Fatal("present empty tbshop.json must fail even when shop is disabled")
 	}
 }
 
-func TestNewTablesFromFilesMissingShop(t *testing.T) {
-	tables, err := NewTablesFromFiles(legacyGlobalAndItems())
+func TestNewTablesFromFilesMissingShopWhenDisabled(t *testing.T) {
+	tables, err := NewTablesFromFiles(legacyGlobalAndItems(t), AllowMissingModuleTables("shop"))
 	if err != nil {
-		t.Fatalf("pre-shop snapshot must load: %v", err)
+		t.Fatalf("snapshot without shop must load when shop is disabled: %v", err)
 	}
 	if tables.TbShop == nil {
 		t.Fatal("TbShop must be empty table, not nil")
@@ -80,7 +113,7 @@ func TestNewTablesFromFilesMissingShop(t *testing.T) {
 }
 
 func TestNewTablesFromFilesEmptyShopFails(t *testing.T) {
-	files := legacyGlobalAndItems()
+	files := legacyGlobalAndItems(t)
 	files["tbshop.json"] = []byte(`[]`)
 	if _, err := NewTablesFromFiles(files); err == nil {
 		t.Fatal("present empty tbshop.json must fail")
@@ -88,7 +121,7 @@ func TestNewTablesFromFilesEmptyShopFails(t *testing.T) {
 }
 
 func TestNewTablesFromFilesInvalidShopFails(t *testing.T) {
-	files := legacyGlobalAndItems()
+	files := legacyGlobalAndItems(t)
 	files["tbshop.json"] = []byte(`[{"sku":"x","item_id":2001,"price":0,"stock":1,"buy_limit":1}]`)
 	if _, err := NewTablesFromFiles(files); err == nil {
 		t.Fatal("invalid tbshop.json must fail")

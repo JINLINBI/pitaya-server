@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 )
 
 type blockingGetStore struct {
@@ -583,24 +585,24 @@ func (s *dropWatchStore) GetWithRevision(ctx context.Context) (Snapshot, bool, i
 func TestCatchUpAppliesLegacySnapshotWithoutShop(t *testing.T) {
 	dir := t.TempDir()
 	writeGoodTables(t, dir)
-	m, err := NewManager(dir)
+	m, err := NewManager(dir, shopDisabled)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if m.Get().TbShop == nil || m.Get().TbShop.Len() == 0 {
 		t.Fatal("image disk should load shop catalog")
 	}
-	legacy := map[string][]byte{
+	legacy := cfgtest.FillFiles(t, map[string][]byte{
 		"tbglobalconfig.json": []byte(goodCfg),
 		"tbitem.json":         []byte(goodItems),
-	}
+	})
 	store := &MemoryStore{}
 	if err := store.Put(context.Background(), snapshotFromFiles("peer", legacy)); err != nil {
 		t.Fatal(err)
 	}
 	m.SetStore(store)
 	if err := m.CatchUp(context.Background()); err != nil {
-		t.Fatalf("pre-shop snapshot must catch up: %v", err)
+		t.Fatalf("snapshot without shop must catch up when shop is disabled: %v", err)
 	}
 	if m.Get().TbShop == nil || m.Get().TbShop.Len() != 0 {
 		t.Fatalf("want empty shop catalog after legacy catch-up")
