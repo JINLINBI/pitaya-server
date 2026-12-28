@@ -11,7 +11,7 @@ import (
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
-// pushSession 把实例房会话状态推到 connector。单体 frontend 会话本身就是权威，视为成功。
+// pushSession 把大厅和实例房会话状态推到 connector。单体 frontend 会话本身就是权威，视为成功。
 func pushSession(ctx context.Context, s session.Session) error {
 	err := s.PushToFront(ctx)
 	if errors.Is(err, constants.ErrFrontSessionCantPushToFront) {
