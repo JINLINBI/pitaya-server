@@ -68,6 +68,9 @@ func (f *fakeApp) GroupAddMember(_ context.Context, groupName, uid string) error
 		g = make(map[string]struct{})
 		f.groups[groupName] = g
 	}
+	if _, in := g[uid]; in {
+		return constants.ErrMemberAlreadyExists
+	}
 	g[uid] = struct{}{}
 	return nil
 }
