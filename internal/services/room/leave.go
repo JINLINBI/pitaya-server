@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"log"
 	"strings"
 
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
@@ -33,8 +34,7 @@ func removeFrontendSessionGroups(app groupMemberRemover, s session.Session) {
 	if uid == "" {
 		return
 	}
-	ctx := context.Background()
-	_ = app.GroupRemoveMember(ctx, LobbyGroup, uid)
+	leaveGroupOnClose(app, LobbyGroup, uid)
 	seen := map[string]struct{}{}
 	for _, roomID := range append([]string{sessionString(s, SessionInstRoomID)}, sessionLeavePending(s)...) {
 		if roomID == "" {
@@ -44,7 +44,15 @@ func removeFrontendSessionGroups(app groupMemberRemover, s session.Session) {
 			continue
 		}
 		seen[roomID] = struct{}{}
-		_ = app.GroupRemoveMember(ctx, InstanceGroup(roomID), uid)
+		leaveGroupOnClose(app, InstanceGroup(roomID), uid)
+	}
+}
+
+// leaveGroupOnClose 在会话断开时退组，意外失败只记日志。
+// 成员已不在组内或 Group 不存在时视为已退组。
+func leaveGroupOnClose(app groupMemberRemover, group, uid string) {
+	if err := app.GroupRemoveMember(context.Background(), group, uid); err != nil && !memberGone(err) {
+		log.Printf("room: disconnect remove %s from %s failed: %v", uid, group, err)
 	}
 }
 

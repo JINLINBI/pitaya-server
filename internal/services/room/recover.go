@@ -59,6 +59,7 @@ func (r *Room) Recover(ctx context.Context) error {
 }
 
 // ensureOwned 在本机 registry 未命中时，若目录仍指向本进程则懒恢复该房。
+// 恢复失败时记日志，该房仍不在 registry 中，下一次请求会重新尝试。
 // 调用方须已持有 instMu。
 func (r *Room) ensureOwned(ctx context.Context, roomID string) {
 	roomID = strings.TrimSpace(roomID)
@@ -66,30 +67,66 @@ func (r *Room) ensureOwned(ctx context.Context, roomID string) {
 		return
 	}
 	sid, owner, found, err := r.loc.GetOwned(ctx, roomID)
-	if err != nil || !found {
+	if err != nil {
+		log.Printf("room: lazy recover lookup %s failed: %v", roomID, err)
+		return
+	}
+	if !found {
 		return
 	}
 	if strings.TrimSpace(sid) != r.app.GetServerID() {
 		return
 	}
-	_ = r.rebindOwned(ctx, roomID, owner)
+	if err := r.rebindOwned(ctx, roomID, owner); err != nil {
+		log.Printf("room: lazy recover %s failed: %v", roomID, err)
+	}
 }
 
+// rebindOwned 先回写目录并续上租约，成功后才登记到 registry。
+// 回写失败时不新增持有；重复 Recover 时已持有的房间保持原样。
 func (r *Room) rebindOwned(ctx context.Context, roomID, owner string) error {
 	if err := r.app.GroupCreate(ctx, InstanceGroup(roomID)); err != nil && !errors.Is(err, constants.ErrGroupAlreadyExists) {
 		return err
 	}
+	self := r.app.GetServerID()
 	if store, ok := r.loc.(revocationStore); ok {
 		rev, err := store.revokedBinds(ctx, roomID)
 		if err != nil {
+			return err
+		}
+		merged := mergeRevocations(r.owned.revocations(roomID), rev)
+		if err := r.putDirectory(ctx, roomID, self, owner, merged); err != nil {
 			return err
 		}
 		r.owned.put(roomID, strings.TrimSpace(owner))
 		for _, uid := range rev.revoked {
 			r.owned.revoke(roomID, uid, slices.Contains(rev.pendingExit, uid))
 		}
-		return r.putDirectory(ctx, roomID, r.app.GetServerID(), owner, r.owned.revocations(roomID))
+		return nil
+	}
+	if err := r.loc.PutOwned(ctx, roomID, self, owner); err != nil {
+		return err
 	}
 	r.owned.put(roomID, strings.TrimSpace(owner))
-	return r.loc.PutOwned(ctx, roomID, r.app.GetServerID(), owner)
+	return nil
+}
+
+// mergeRevocations 按 registry.revoke 的规则合并撤销记录，结果去重并排序。
+func mergeRevocations(cur, next bindRevocations) bindRevocations {
+	all := make(map[string]bool, len(cur.revoked)+len(next.revoked))
+	for _, rev := range []bindRevocations{cur, next} {
+		for _, uid := range rev.revoked {
+			all[uid] = all[uid] || slices.Contains(rev.pendingExit, uid)
+		}
+	}
+	var out bindRevocations
+	for uid, pendingExit := range all {
+		out.revoked = append(out.revoked, uid)
+		if pendingExit {
+			out.pendingExit = append(out.pendingExit, uid)
+		}
+	}
+	slices.Sort(out.revoked)
+	slices.Sort(out.pendingExit)
+	return out
 }
