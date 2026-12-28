@@ -22,6 +22,32 @@ func TestBuiltinNeedDB(t *testing.T) {
 	}
 }
 
+func TestHostsAccounts(t *testing.T) {
+	cases := []struct {
+		typ  string
+		want bool
+	}{
+		{"monolith", true},
+		{"standalone", true},
+		{"account", true},
+		{" ACCOUNT ", true},
+		{"connector", false},
+		{"room", false},
+		{"quest", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := HostsAccounts(c.typ); got != c.want {
+			t.Fatalf("%q: HostsAccounts want %v got %v", c.typ, c.want, got)
+		}
+	}
+	for _, b := range ExtraBackends() {
+		if HostsAccounts(b.Name) {
+			t.Fatalf("extra backend %q should not host accounts", b.Name)
+		}
+	}
+}
+
 func TestKnownAndCluster(t *testing.T) {
 	if !Known("monolith") || !Known("connector") || !Known("account") || !Known("room") {
 		t.Fatal("builtin types should be known")

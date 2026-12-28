@@ -958,6 +958,9 @@ fi
 
 if [[ "$NO_WIRE" -eq 1 ]]; then
   WIRE_HINT="./scripts/new-service.sh ${NAME} --wire-only"
+  if [[ "$KIND" == "group" ]]; then
+    WIRE_HINT="${WIRE_HINT} --kind group"
+  fi
   if [[ "$BACKEND_TYPE" != "account" ]]; then
     WIRE_HINT="${WIRE_HINT} --type ${BACKEND_TYPE}"
   fi

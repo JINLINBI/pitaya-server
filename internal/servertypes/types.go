@@ -104,6 +104,17 @@ func NeedDB(serverType string) bool {
 	return false
 }
 
+// HostsAccounts 该进程是否持有玩家账户库（monolith / standalone / account）。
+// 其余集群进程（含需库的独立 backend）经 account.account.checkbind 复查账户。
+func HostsAccounts(serverType string) bool {
+	switch normalize(serverType) {
+	case "monolith", "standalone", "account":
+		return true
+	default:
+		return false
+	}
+}
+
 // KnownHelp 启动失败时提示的 --type 列表。
 func KnownHelp() string {
 	parts := []string{"connector", "room", "account", "monolith"}

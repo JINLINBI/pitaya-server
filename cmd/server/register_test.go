@@ -83,7 +83,7 @@ func startLiveMonolith(t *testing.T, platform *bootstrap.Platform, opts ...func(
 		room.AttachFrontendLeaveHook(builder.SessionPool, &app)
 	}
 	app = builder.Build()
-	attachAccountGate(app, platform)
+	attachAccountGate(app, platform, "monolith")
 	t.Cleanup(func() {
 		sessionx.SetAccountGate(nil)
 		sessionx.SetDemoLogin(false)
