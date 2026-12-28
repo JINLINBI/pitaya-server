@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 	"time"
@@ -37,18 +38,26 @@ func (r *Room) KeepLocatorAlive(ctx context.Context) error {
 	r.instMu.Lock()
 	defer r.instMu.Unlock()
 
+	r.dropLostRooms()
 	for _, id := range r.owned.ids() {
 		if !r.owned.has(id) {
 			continue
 		}
 		if err := r.putDirectory(ctx, id, self, r.owned.owner(id), r.owned.revocations(id)); err != nil {
+			if errors.Is(err, errGroupLost) {
+				continue
+			}
 			return err
 		}
 	}
 	if refresher, ok := r.loc.(ownerRefresher); ok {
-		return refresher.RefreshOwner(ctx, self)
+		err := refresher.RefreshOwner(ctx, self)
+		r.dropLostRooms()
+		if err != nil {
+			return err
+		}
 	}
-	return nil
+	return r.retryRebinds(ctx)
 }
 
 // StartLocatorKeepAlive 在 room 进程内按 LocatorRefreshInterval 续租。重复调用无效。

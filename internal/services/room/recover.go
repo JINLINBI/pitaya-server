@@ -63,7 +63,11 @@ func (r *Room) Recover(ctx context.Context) error {
 // 调用方须已持有 instMu。
 func (r *Room) ensureOwned(ctx context.Context, roomID string) {
 	roomID = strings.TrimSpace(roomID)
-	if r == nil || roomID == "" || r.owned.has(roomID) || r.loc == nil {
+	if r == nil || roomID == "" {
+		return
+	}
+	r.dropLostRooms()
+	if r.owned.has(roomID) || r.loc == nil {
 		return
 	}
 	sid, owner, found, err := r.loc.GetOwned(ctx, roomID)
@@ -84,11 +88,26 @@ func (r *Room) ensureOwned(ctx context.Context, roomID string) {
 
 // rebindOwned 先回写目录并续上租约，成功后才登记到 registry。
 // 回写失败时不新增持有；重复 Recover 时已持有的房间保持原样。
+// 恢复失败时记下该房，供 KeepLocatorAlive 重试。
 func (r *Room) rebindOwned(ctx context.Context, roomID, owner string) error {
+	if err := r.tryRebindOwned(ctx, roomID, owner); err != nil {
+		if !errors.Is(err, errGroupLost) {
+			r.markRebindRetry(roomID)
+		}
+		return err
+	}
+	delete(r.rebindRetry, roomID)
+	return nil
+}
+
+func (r *Room) tryRebindOwned(ctx context.Context, roomID, owner string) error {
+	self := r.app.GetServerID()
+	if err := r.indexInstanceGroup(ctx, roomID, self); err != nil {
+		return err
+	}
 	if err := r.app.GroupCreate(ctx, InstanceGroup(roomID)); err != nil && !errors.Is(err, constants.ErrGroupAlreadyExists) {
 		return err
 	}
-	self := r.app.GetServerID()
 	if store, ok := r.loc.(revocationStore); ok {
 		rev, err := store.revokedBinds(ctx, roomID)
 		if err != nil {
@@ -109,6 +128,75 @@ func (r *Room) rebindOwned(ctx context.Context, roomID, owner string) error {
 	}
 	r.owned.put(roomID, strings.TrimSpace(owner))
 	return nil
+}
+
+// markRebindRetry 记录待重试的恢复，数量不超过本进程房间上限。
+func (r *Room) markRebindRetry(roomID string) {
+	if r.owned.has(roomID) {
+		return
+	}
+	if _, ok := r.rebindRetry[roomID]; ok {
+		return
+	}
+	if len(r.rebindRetry) >= r.maxRoomsPerProcess() {
+		if loc, ok := r.loc.(interface{ forgetUnowned(string) }); ok {
+			loc.forgetUnowned(roomID)
+		}
+		return
+	}
+	if r.rebindRetry == nil {
+		r.rebindRetry = make(map[string]struct{})
+	}
+	r.rebindRetry[roomID] = struct{}{}
+}
+
+// retryRebinds 重试失败的恢复。调用方须持有 instMu。
+// 目录键已消失或改属其它进程时放弃，并清掉目录中残留的本地记录；出错时保留剩余记录，下一拍再试。
+func (r *Room) retryRebinds(ctx context.Context) error {
+	for roomID := range r.rebindRetry {
+		if r.owned.has(roomID) {
+			delete(r.rebindRetry, roomID)
+			continue
+		}
+		sid, owner, found, err := r.loc.GetOwned(ctx, roomID)
+		if err != nil {
+			return fmt.Errorf("room rebind retry %s: %w", roomID, err)
+		}
+		if !found || strings.TrimSpace(sid) != r.app.GetServerID() {
+			delete(r.rebindRetry, roomID)
+			if loc, ok := r.loc.(interface{ forgetUnowned(string) }); ok {
+				loc.forgetUnowned(roomID)
+			}
+			continue
+		}
+		if err := r.rebindOwned(ctx, roomID, owner); err != nil {
+			if errors.Is(err, errGroupLost) {
+				delete(r.rebindRetry, roomID)
+				continue
+			}
+			return fmt.Errorf("room rebind retry %s: %w", roomID, err)
+		}
+	}
+	return nil
+}
+
+// dropLostRooms 丢掉 Group 已被其它副本清理的实例房。调用方须持有 instMu。
+// 成员关系已随 Group 删除，重新发布只会得到空房；丢掉后玩家可重新建房或进房。
+func (r *Room) dropLostRooms() {
+	loc := r.cleanupLocator()
+	if loc == nil {
+		return
+	}
+	for _, roomID := range loc.takeLostGroups() {
+		r.owned.remove(roomID)
+		delete(r.rebindRetry, roomID)
+		for uid, rid := range r.uidRoom {
+			if rid == roomID {
+				delete(r.uidRoom, uid)
+			}
+		}
+		log.Printf("room: dropped %s after its group was cleaned up", roomID)
+	}
 }
 
 // mergeRevocations 按 registry.revoke 的规则合并撤销记录，结果去重并排序。
