@@ -3,6 +3,7 @@ package cfgmgr
 import (
 	"context"
 	"encoding/json"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -167,7 +168,7 @@ func TestApplyRemotePrunesLeftoverJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m, err := NewManager(dir)
+	m, err := NewManager(dir, shopDisabled)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,10 +176,10 @@ func TestApplyRemotePrunesLeftoverJSON(t *testing.T) {
 		t.Fatal("local disk should load shop catalog")
 	}
 
-	legacy := map[string][]byte{
+	legacy := cfgtest.FillFiles(t, map[string][]byte{
 		"tbglobalconfig.json": []byte(tighterCfg),
 		"tbitem.json":         []byte(goodItems),
-	}
+	})
 	snap := snapshotFromFiles("peer", legacy)
 	if err := m.ApplyRemote(snap); err != nil {
 		t.Fatal(err)
@@ -272,15 +273,15 @@ func TestApplyRemoteFailClosedKeepsLeftoverFiles(t *testing.T) {
 func TestApplyRemotePrunesLeftoverWhenHashAlreadyMatches(t *testing.T) {
 	dir := t.TempDir()
 	writeGoodTables(t, dir)
-	m, err := NewManager(dir)
+	m, err := NewManager(dir, shopDisabled)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	legacy := map[string][]byte{
+	legacy := cfgtest.FillFiles(t, map[string][]byte{
 		"tbglobalconfig.json": []byte(goodCfg),
 		"tbitem.json":         []byte(goodItems),
-	}
+	})
 	snap := snapshotFromFiles("peer", legacy)
 	if err := m.ApplyRemote(snap); err != nil {
 		t.Fatal(err)

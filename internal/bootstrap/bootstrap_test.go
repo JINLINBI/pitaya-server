@@ -1,8 +1,10 @@
 package bootstrap
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/JINLINBI/pitaya-server/internal/modules"
@@ -92,5 +94,51 @@ func TestInitUnknownModuleFails(t *testing.T) {
 	_, err := modules.Load(filepath.Join(t.TempDir(), "missing.yaml"))
 	if err == nil {
 		t.Fatal("unknown module should fail")
+	}
+}
+
+func TestInitMissingShopTableFollowsModuleSwitch(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(repoRoot(t), "data", "cfg")
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() == "tbshop.json" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, e.Name()), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("DATABASE_DSN", filepath.Join(t.TempDir(), "pitaya.db"))
+	t.Setenv("DATABASE_DRIVER", "sqlite")
+	t.Setenv("LUBAN_DATA_DIR", dir)
+	t.Setenv("AUTH_JWT_SECRET", "dev-secret-for-tests")
+
+	if p, err := Init("monolith", false, nil); err == nil {
+		p.Close()
+		t.Fatal("shop enabled without tbshop.json must fail")
+	} else if !strings.Contains(err.Error(), "tbshop") {
+		t.Fatalf("err=%v, want missing tbshop", err)
+	}
+
+	t.Setenv("PITAYA_MODULE_SHOP", "0")
+	mods, err := modules.Load(filepath.Join(t.TempDir(), "missing.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Init("monolith", false, mods)
+	if err != nil {
+		t.Fatalf("shop disabled without tbshop.json: %v", err)
+	}
+	t.Cleanup(p.Close)
+	if p.Cfg.Get().TbShop.Len() != 0 {
+		t.Fatal("want empty shop catalog")
 	}
 }

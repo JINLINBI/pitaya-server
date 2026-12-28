@@ -2,6 +2,7 @@ package shop
 
 import (
 	"context"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -44,6 +45,7 @@ func writeCfgDir(t *testing.T, globalExtra, itemJSON, shopJSON string) string {
 
 func loadTables(t *testing.T, dataDir string) *gencfg.Tables {
 	t.Helper()
+	cfgtest.FillDir(t, dataDir)
 	tables, err := gencfg.NewTables(dataDir)
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +223,7 @@ func TestBuyOverflowRollsBack(t *testing.T) {
 }
 
 func TestListBuyOnLegacySnapshotWithoutShop(t *testing.T) {
-	tables, err := gencfg.NewTablesFromFiles(map[string][]byte{
+	tables, err := gencfg.NewTablesFromFiles(cfgtest.FillFiles(t, map[string][]byte{
 		"tbglobalconfig.json": []byte(`[
   {
     "min_username_len": 3, "max_username_len": 32, "max_friends": 50,
@@ -231,7 +233,7 @@ func TestListBuyOnLegacySnapshotWithoutShop(t *testing.T) {
   }
 ]`),
 		"tbitem.json": []byte(`[{"id": 2001, "name": "health_potion", "max_stack": 99}]`),
-	})
+	}), gencfg.AllowMissingModuleTables("shop"))
 	if err != nil {
 		t.Fatal(err)
 	}

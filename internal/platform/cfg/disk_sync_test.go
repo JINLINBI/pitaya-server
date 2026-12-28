@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -42,12 +43,12 @@ func diskHash(t *testing.T, dir string) string {
 	return hashFiles(files)
 }
 
-func remoteSnapshot(global string) Snapshot {
-	return snapshotFromFiles("peer", map[string][]byte{
+func remoteSnapshot(t *testing.T, global string) Snapshot {
+	return snapshotFromFiles("peer", cfgtest.FillFiles(t, map[string][]byte{
 		"tbglobalconfig.json": []byte(global),
 		"tbitem.json":         []byte(goodItems),
 		"tbshop.json":         []byte(goodShop),
-	})
+	}))
 }
 
 func captureCfgLog(t *testing.T) *bytes.Buffer {
@@ -69,7 +70,7 @@ func newStaleDiskManager(t *testing.T) (m *Manager, dir string, store *MemorySto
 		t.Fatal(err)
 	}
 	store = &MemoryStore{}
-	snap = remoteSnapshot(tighterCfg)
+	snap = remoteSnapshot(t, tighterCfg)
 	if err := store.Put(context.Background(), snap); err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +274,7 @@ func TestAdminReloadSurfacesDiskRepair(t *testing.T) {
 
 func TestNewerSnapshotReplacesPendingDiskWrite(t *testing.T) {
 	m, dir, store, _, unblock := newStaleDiskManager(t)
-	newer := remoteSnapshot(strings.Replace(tighterCfg, `"max_friends": 7`, `"max_friends": 9`, 1))
+	newer := remoteSnapshot(t, strings.Replace(tighterCfg, `"max_friends": 7`, `"max_friends": 9`, 1))
 	if err := store.Put(context.Background(), newer); err != nil {
 		t.Fatal(err)
 	}

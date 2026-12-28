@@ -3,6 +3,7 @@ package mailbox
 import (
 	"context"
 	"errors"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -51,6 +52,7 @@ func writeAttachCfg(t *testing.T) string {
 
 func loadAttachTables(t *testing.T, dir string) *gencfg.Tables {
 	t.Helper()
+	cfgtest.FillDir(t, dir)
 	tables, err := gencfg.NewTables(dir)
 	if err != nil {
 		t.Fatal(err)

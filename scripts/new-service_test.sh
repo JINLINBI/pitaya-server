@@ -26,9 +26,21 @@ cp cmd/server/main.go "$BACKUP/server_main.go"
 cp cmd/client/main.go "$BACKUP/client_main.go"
 cp internal/servertypes/types.go "$BACKUP/types.go"
 cp internal/modules/extra.go "$BACKUP/extra.go"
+cp -r gen/cfg "$BACKUP/gen_cfg"
+cp -r data/cfg "$BACKUP/data_cfg"
+
+LUBAN_PROBE="xz_luban"
+LUBAN_DOMAIN="internal/domain/${LUBAN_PROBE}"
+LUBAN_SVC="internal/services/${LUBAN_PROBE}"
+LUBAN_GROUP="xzlubangroup"
+LUBAN_GROUP_SVC="internal/services/${LUBAN_GROUP}"
 
 cleanup() {
   rm -rf "$DOMAIN" "$SVC" "$TYPE_DOMAIN" "$TYPE_SVC" "$GROUP_SVC"
+  rm -rf "$LUBAN_DOMAIN" "$LUBAN_SVC" "$LUBAN_GROUP_SVC"
+  rm -rf gen/cfg data/cfg
+  cp -r "$BACKUP/gen_cfg" gen/cfg
+  cp -r "$BACKUP/data_cfg" data/cfg
   cp "$BACKUP/store.go" internal/store/store.go
   cp "$BACKUP/bootstrap.go" internal/bootstrap/bootstrap.go
   cp "$BACKUP/server_main.go" cmd/server/main.go
@@ -178,6 +190,36 @@ if [[ -d "internal/domain/${GROUP_PROBE}" ]]; then
 fi
 # 默认探测名仍挂 account
 grep -q "\"${PROBE}\"" cmd/client/main.go
+
+echo "== 默认脚手架不生成 Luban 表 =="
+diff -r "$BACKUP/gen_cfg" gen/cfg
+diff -r "$BACKUP/data_cfg" data/cfg
+
+echo "== --luban 生成并接入 Luban 表 =="
+if ./scripts/new-service.sh item --luban --no-wire >/tmp/new-service-luban-conflict.txt 2>&1; then
+  echo "错误: 期望拒绝与 TbItem 冲突的 Luban 表" >&2
+  exit 1
+fi
+grep -q "Luban 表冲突" /tmp/new-service-luban-conflict.txt
+test ! -e internal/domain/item
+make -s new-service NAME="$LUBAN_PROBE" LUBAN=1 >/tmp/new-service-luban.txt
+test -f gen/cfg/TbXzLuban.go
+test -f data/cfg/tbxzluban.json
+grep -q "TbXzLuban" gen/cfg/Tables.go
+grep -Eq '"tbxzluban": +"'"${LUBAN_PROBE}"'"' gen/cfg/load.go
+grep -q "t.TbXzLuban" "${LUBAN_DOMAIN}/table.go"
+./scripts/new-service.sh "$LUBAN_GROUP" --kind group --luban --no-wire >/dev/null
+./scripts/new-service.sh "$LUBAN_GROUP" --kind group --wire-only >/dev/null
+grep -q "d.Cfg = platform.Cfg.Get" cmd/server/main.go
+if ./scripts/new-service.sh "$LUBAN_PROBE" --luban --wire-only >/dev/null 2>&1; then
+  echo "错误: 期望拒绝 --luban --wire-only" >&2
+  exit 1
+fi
+go test ./gen/cfg/ "./${LUBAN_DOMAIN}/" "./${LUBAN_SVC}/" "./${LUBAN_GROUP_SVC}/"
+go test ./internal/platform/cfg/ ./internal/domain/... ./internal/services/inventory/ ./internal/services/mailbox/ ./internal/services/shop/
+
+echo "== group 模板成员与会话回归 =="
+cp scripts/testdata/group_regression_test.go "${GROUP_SVC}/group_regression_test.go"
 
 echo "== go test/build =="
 go test "./internal/domain/${PROBE}/" "./internal/services/${PROBE}/"

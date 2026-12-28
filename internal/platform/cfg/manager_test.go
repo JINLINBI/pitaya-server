@@ -2,6 +2,8 @@ package cfgmgr
 
 import (
 	"context"
+	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,7 +61,11 @@ func writeGoodTables(t *testing.T, dir string) {
 	writeGlobal(t, dir, goodCfg)
 	writeItems(t, dir, goodItems)
 	writeShop(t, dir, goodShop)
+	cfgtest.FillDir(t, dir)
 }
+
+// shopDisabled 允许缺 tbshop.json，对应 shop 模块关闭。
+var shopDisabled = gencfg.AllowMissingModuleTables("shop")
 
 func TestManagerReloadChangesBehavior(t *testing.T) {
 	dir := t.TempDir()

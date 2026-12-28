@@ -1,6 +1,7 @@
 package shop
 
 import (
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -38,6 +39,7 @@ func handlerWithShop(t *testing.T) *Handler {
 	if err := os.WriteFile(filepath.Join(dir, "tbshop.json"), []byte(`[{"sku":"health_potion","item_id":2001,"price":10,"stock":100,"buy_limit":5}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	cfgtest.FillDir(t, dir)
 	tables, err := gencfg.NewTables(dir)
 	if err != nil {
 		t.Fatal(err)

@@ -574,12 +574,24 @@ def wire_server_group(root: Path, name: str, pkg: str, pascal: str, backend_type
     )
     any_changed |= ch
 
+    deps_go = root / "internal/services" / name / "deps.go"
+    if deps_go.is_file() and re.search(r"\bCfg\s+func\(\) \*gencfg\.Tables", read(deps_go)):
+        new_handler = (
+            f'\td := {pkg}.Deps{{App: app, FrontendType: "connector"}}\n'
+            f"\tif platform != nil && platform.Cfg != nil {{\n"
+            f"\t\td.Cfg = platform.Cfg.Get\n"
+            f"\t}}\n"
+            f"\th := {pkg}.New(d)\n"
+        )
+    else:
+        new_handler = f'\th := {pkg}.New({pkg}.Deps{{App: app, FrontendType: "connector"}})\n'
+
     reg_snippet = (
         f"func register{pascal}(app pitaya.Pitaya, platform *bootstrap.Platform) {{\n"
         f'\tif !platform.ModuleOn("{name}") {{\n'
         f"\t\treturn\n"
         f"\t}}\n"
-        f'\th := {pkg}.New({pkg}.Deps{{App: app, FrontendType: "connector"}})\n'
+        f"{new_handler}"
         f"\tapp.Register(h,\n"
         f'\t\tcomponent.WithName("{name}"),\n'
         f"\t\tcomponent.WithNameFunc(strings.ToLower),\n"
@@ -621,9 +633,71 @@ def wire_servertypes(root: Path, backend_type: str, need_db: bool = True) -> tup
     return path, before, text, ch
 
 
+def check_luban(root: Path, pkg: str, pascal: str) -> None:
+    """确认新 Luban 表不会覆盖已有表或标识。"""
+    cfg_dir = root / "gen/cfg"
+    for path in (
+        cfg_dir / f"Tb{pascal}.go",
+        cfg_dir / f"tb{pkg}_test.go",
+        root / "data/cfg" / f"tb{pkg}.json",
+    ):
+        if path.exists():
+            fail(f"Luban 表冲突: 已存在 {path.relative_to(root)}")
+    idents = [f"{pascal}Config", f"{pascal}Table", f"Tb{pascal}", f"load{pascal}"]
+    for path in sorted(cfg_dir.glob("*.go")):
+        text = read(path)
+        for ident in idents:
+            if re.search(rf"\b{re.escape(ident)}\b", text):
+                fail(f"Luban 表冲突: {path.relative_to(root)} 已有标识 {ident}")
+        if f'"tb{pkg}"' in text:
+            fail(f"Luban 表冲突: {path.relative_to(root)} 已加载 tb{pkg}")
+    for rel, markers in (
+        ("gen/cfg/Tables.go", ["tables"]),
+        ("gen/cfg/load.go", ["module-tables", "load-tables"]),
+        ("gen/cfg/validate.go", ["summary"]),
+    ):
+        path = root / rel
+        text = read(path)
+        for marker in markers:
+            ensure_block(text, marker, path)
+
+
+def wire_luban(root: Path, name: str, pkg: str, pascal: str) -> None:
+    """把脚手架生成的 Luban 表接入 gen/cfg 聚合加载。"""
+    tables = root / "gen/cfg/Tables.go"
+    text, _ = append_line_to_blocks(read(tables), "tables", f"Tb{pascal} *{pascal}Table", tables)
+    write(tables, text)
+
+    load = root / "gen/cfg/load.go"
+    text, _ = append_line_to_blocks(read(load), "module-tables", f'"tb{pkg}": "{name}",', load)
+    text, _ = append_snippet_to_blocks(
+        text,
+        "load-tables",
+        f"\tif err := load{pascal}(loader, tables); err != nil {{\n\t\treturn nil, err\n\t}}\n",
+        load,
+        f"load{pascal}(",
+    )
+    write(load, text)
+
+    validate = root / "gen/cfg/validate.go"
+    text, _ = append_snippet_to_blocks(
+        read(validate),
+        "summary",
+        f"\tif t.Tb{pascal} != nil {{\n\t\tout[\"{name}_count\"] = int32(t.Tb{pascal}.Len())\n\t}}\n",
+        validate,
+        f"t.Tb{pascal} ",
+    )
+    write(validate, text)
+    gofmt([tables, load, validate])
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="脚手架：挂载业务服务到 store/bootstrap/cmd")
-    ap.add_argument("mode", choices=["apply", "dry-run"], help="apply 写盘；dry-run 只打印 diff")
+    ap.add_argument(
+        "mode",
+        choices=["apply", "dry-run", "luban-check", "luban"],
+        help="apply 写盘；dry-run 只打印 diff；luban-check/luban 检查并接入 Luban 表",
+    )
     ap.add_argument("--root", required=True, help="仓库根目录")
     ap.add_argument("--name", required=True, help="服务名（目录名，可含下划线）")
     ap.add_argument("--pkg", required=True, help="Go 包名")
@@ -649,8 +723,20 @@ def main() -> None:
         backend_type = name
     if kind == "group" and backend_type == "account":
         fail("--kind group 不能挂到 account")
+    if args.mode == "luban-check":
+        check_luban(root, pkg, pascal)
+        return
+    if args.mode == "luban":
+        wire_luban(root, name, pkg, pascal)
+        return
     backend_type = validate_backend_type(root, name, backend_type)
 
+    if args.mode == "luban-check":
+        check_luban(root, pkg, pascal)
+        return
+    if args.mode == "luban":
+        wire_luban(root, name, pkg, pascal)
+        return
     check_collisions(root, name, pkg, pascal, backend_type)
 
     if kind == "group":

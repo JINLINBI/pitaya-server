@@ -17,6 +17,7 @@ import (
 // Reload 失败时保留旧表（fail-closed）；成功才 Store。
 type Manager struct {
 	dataDir string
+	opts    []gencfg.LoadOption
 	val     atomic.Pointer[gencfg.Tables]
 
 	mu       sync.Mutex
@@ -36,9 +37,9 @@ type Manager struct {
 	watchStop atomic.Pointer[context.CancelFunc]
 }
 
-// NewManager 加载并返回配置管理器。
-func NewManager(dataDir string) (*Manager, error) {
-	m := &Manager{dataDir: dataDir}
+// NewManager 加载并返回配置管理器。opts 对启动、Reload 与集群快照一律生效。
+func NewManager(dataDir string, opts ...gencfg.LoadOption) (*Manager, error) {
+	m := &Manager{dataDir: dataDir, opts: opts}
 	if err := m.Reload(context.Background()); err != nil {
 		return nil, err
 	}
@@ -132,7 +133,7 @@ func (m *Manager) reload(ctx context.Context, mode notifyMode) error {
 		log.Printf("cfg reload failed (keeping previous): %v", err)
 		return fmt.Errorf("cfg reload: %w", err)
 	}
-	tables, err := loadTablesFromFiles(files)
+	tables, err := gencfg.NewTablesFromFiles(files, m.opts...)
 	if err != nil {
 		m.applyMu.Unlock()
 		log.Printf("cfg reload failed (keeping previous): %v", err)
@@ -246,7 +247,7 @@ func (m *Manager) SeedIfEmpty(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("cfg seed: %w", err)
 	}
-	if _, err := loadTablesFromFiles(files); err != nil {
+	if _, err := gencfg.NewTablesFromFiles(files, m.opts...); err != nil {
 		return fmt.Errorf("cfg seed: %w", err)
 	}
 	local := snapshotFromFiles(origin, files)
@@ -369,7 +370,7 @@ func (m *Manager) applyRemote(snap Snapshot) error {
 	if err != nil {
 		return fmt.Errorf("cfg remote: %w", err)
 	}
-	tables, err := loadTablesFromFiles(files)
+	tables, err := gencfg.NewTablesFromFiles(files, m.opts...)
 	if err != nil {
 		return fmt.Errorf("cfg remote: %w", err)
 	}

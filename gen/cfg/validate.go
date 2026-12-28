@@ -124,5 +124,7 @@ func (t *Tables) Summary() map[string]int32 {
 	if t.TbShop != nil {
 		out["shop_count"] = int32(t.TbShop.Len())
 	}
+	// scaffold:summary:begin
+	// scaffold:summary:end
 	return out
 }

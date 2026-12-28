@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
 )
 
 // Snapshot 一次成功加载后的 JSON 表快照，供集群 peer 应用同一份数据。
@@ -107,10 +105,6 @@ func filesFromSnapshot(snap Snapshot) (map[string][]byte, error) {
 		return nil, fmt.Errorf("snapshot hash mismatch")
 	}
 	return files, nil
-}
-
-func loadTablesFromFiles(files map[string][]byte) (*gencfg.Tables, error) {
-	return gencfg.NewTablesFromFiles(files)
 }
 
 func writeSnapshotFiles(dataDir string, files map[string][]byte) error {
