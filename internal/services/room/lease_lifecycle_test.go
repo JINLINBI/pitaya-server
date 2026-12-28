@@ -243,6 +243,9 @@ type fakeEtcd struct {
 	rev       int64
 	data      map[string]*mvccpb.KeyValue
 	getErr    error
+	putErr    error
+	failPut   string
+	txns      int
 	beforeTxn func()
 }
 
@@ -312,6 +315,12 @@ func (f *fakeEtcd) keysLocked(op clientv3.Op) []string {
 func (f *fakeEtcd) Put(_ context.Context, key, val string, opts ...clientv3.OpOption) (*clientv3.PutResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.putErr != nil {
+		return nil, f.putErr
+	}
+	if key == f.failPut {
+		return nil, errString("put failed")
+	}
 	f.putLocked(key, val, opInt(clientv3.OpPut(key, val, opts...), "leaseID"))
 	return &clientv3.PutResponse{}, nil
 }
@@ -369,6 +378,7 @@ func (t *fakeTxn) Else(...clientv3.Op) clientv3.Txn { return t }
 
 func (t *fakeTxn) Commit() (*clientv3.TxnResponse, error) {
 	f := t.f
+	f.txns++
 	if hook := f.beforeTxn; hook != nil {
 		f.beforeTxn = nil
 		hook()
@@ -398,10 +408,17 @@ func (t *fakeTxn) Commit() (*clientv3.TxnResponse, error) {
 		}
 	}
 	for _, op := range t.ops {
-		if !op.IsDelete() {
+		switch {
+		case op.IsDelete():
+			f.deleteLocked(op)
+		case op.IsPut():
+			if f.putErr != nil {
+				return nil, f.putErr
+			}
+			f.putLocked(string(op.KeyBytes()), string(op.ValueBytes()), opInt(op, "leaseID"))
+		default:
 			return nil, errors.New("unsupported txn op")
 		}
-		f.deleteLocked(op)
 	}
 	return &clientv3.TxnResponse{Succeeded: true}, nil
 }
@@ -651,4 +668,167 @@ func TestCleanupLoopStopsOnShutdown(t *testing.T) {
 			t.Fatal("cleanup should stop on shutdown")
 		}
 	})
+}
+
+func TestDroppedRebindRetryForgetsAdoptedKey(t *testing.T) {
+	captureRoomLogs(t)
+	ctx := context.Background()
+	kv := &appliedThenFailKV{stubLocatorKV: newStubLocatorKV()}
+	if err := newStubEtcdLocator(t, kv).PutOwned(ctx, "rid-1", "room-10", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	loc := newStubEtcdLocator(t, kv)
+	loc.cli.Lease = newSwitchLease(1)
+	r := New(newFakeApp("room-10"), "connector", nil)
+	r.SetLocator(loc)
+	kv.failNext = true
+	lazyRecover(r, "rid-1")
+	if err := loc.RefreshOwner(ctx, "room-10"); err != nil {
+		t.Fatal(err)
+	}
+	if !locatorOwnedHas(loc, "rid-1") {
+		t.Fatal("regrant should adopt the key")
+	}
+	kv.drop(locatorKey("rid-1"))
+	if err := r.KeepLocatorAlive(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if locatorOwnedHas(loc, "rid-1") {
+		t.Fatal("dropped rebind retry should forget the adopted key")
+	}
+	loc.mu.Lock()
+	err := loc.reattachLocked(ctx)
+	loc.mu.Unlock()
+	if err != nil || kv.has(locatorKey("rid-1")) {
+		t.Fatalf("a later reattach must not restore the dropped key: err=%v", err)
+	}
+}
+
+type revokedErrLocator struct {
+	*MemoryLocator
+	err error
+}
+
+func (l *revokedErrLocator) revokedBinds(ctx context.Context, roomID string) (bindRevocations, error) {
+	if l.err != nil {
+		return bindRevocations{}, l.err
+	}
+	return l.MemoryLocator.revokedBinds(ctx, roomID)
+}
+
+func TestKeepLocatorAliveRetriesEarlyRebindFailures(t *testing.T) {
+	ctx := context.Background()
+	t.Run("group create", func(t *testing.T) {
+		captureRoomLogs(t)
+		app := &groupErrApp{fakeApp: newFakeApp("room-10"), createErr: errString("group create failed")}
+		loc := NewMemoryLocator()
+		_ = loc.PutOwned(ctx, "rid-1", "room-10", "alice")
+		r := New(app, "connector", nil)
+		r.SetLocator(loc)
+		lazyRecover(r, "rid-1")
+		app.createErr = nil
+		if err := r.KeepLocatorAlive(ctx); err != nil || !r.owned.has("rid-1") {
+			t.Fatalf("keepalive should retry after GroupCreate failure: err=%v", err)
+		}
+	})
+	t.Run("revocations", func(t *testing.T) {
+		captureRoomLogs(t)
+		loc := &revokedErrLocator{MemoryLocator: NewMemoryLocator(), err: errString("revocation read failed")}
+		_ = loc.PutOwned(ctx, "rid-1", "room-10", "alice")
+		r := New(newFakeApp("room-10"), "connector", nil)
+		r.SetLocator(loc)
+		lazyRecover(r, "rid-1")
+		loc.err = nil
+		if err := r.KeepLocatorAlive(ctx); err != nil || !r.owned.has("rid-1") {
+			t.Fatalf("keepalive should retry after revocation read failure: err=%v", err)
+		}
+	})
+	t.Run("group index", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		f.loc.cli.Lease = newSwitchLease(0)
+		f.kv.set(locatorKey("rid-1"), `{"serverId":"room-10","owner":"alice"}`)
+		f.kv.failPut = groupIndexKey("rid-1")
+		lazyRecover(f.r, "rid-1")
+		f.kv.failPut = ""
+		if err := f.r.KeepLocatorAlive(ctx); err != nil || !f.r.owned.has("rid-1") {
+			t.Fatalf("keepalive should retry after index failure: err=%v", err)
+		}
+	})
+}
+
+func TestRebindRetrySetIsBounded(t *testing.T) {
+	captureRoomLogs(t)
+	ctx := context.Background()
+	app := &groupErrApp{fakeApp: newFakeApp("room-10"), createErr: errString("group create failed")}
+	loc := NewMemoryLocator()
+	r := New(app, "connector", nil)
+	r.SetLocator(loc)
+	for i := range defaultMaxRoomsPerProcess + 5 {
+		id := fmt.Sprintf("rid-%d", i)
+		_ = loc.PutOwned(ctx, id, "room-10", "alice")
+		lazyRecover(r, id)
+	}
+	if n := len(r.rebindRetry); n != defaultMaxRoomsPerProcess {
+		t.Fatalf("rebind retries=%d want %d", n, defaultMaxRoomsPerProcess)
+	}
+}
+
+func TestReturningOwnerDropsCleanedRoom(t *testing.T) {
+	for _, mode := range []string{"reattach", "pending", "request"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			f := newCleanupFixture(t)
+			lease := newSwitchLease(0)
+			f.loc.cli.Lease = lease
+			ownerCtx, _ := boundStub("alice")
+			gone := mustCreateRoom(t, f.r, ownerCtx)
+			otherCtx, _ := boundStub("bob")
+			kept := mustCreateRoom(t, f.r, otherCtx)
+
+			if err := f.r.KeepLocatorAlive(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if f.kv.txns != 0 {
+				t.Fatalf("normal keepalive should not use transactions, got %d", f.kv.txns)
+			}
+
+			// 分区期间目录键过期，其它副本清理了 gone 的 Group 与索引。
+			f.kv.drop(locatorKey(gone))
+			f.kv.drop(locatorKey(kept))
+			f.kv.drop(groupIndexKey(gone))
+			_ = f.r.app.GroupDelete(ctx, InstanceGroup(gone))
+
+			switch mode {
+			case "reattach", "request":
+				if err := f.loc.regrantAndReattach(ctx, 1); err != nil {
+					t.Fatal(err)
+				}
+			case "pending":
+				f.kv.putErr = errString("etcd down")
+				if err := f.loc.regrantAndReattach(ctx, 1); err == nil {
+					t.Fatal("regrant should fail to reattach")
+				}
+				f.kv.putErr = nil
+			}
+			if mode == "request" {
+				look, err := f.r.Lookup(ownerCtx, &LookupReq{RoomID: gone})
+				if err != nil || look.Code != 404 {
+					t.Fatalf("lookup of a cleaned room: %+v err=%v", look, err)
+				}
+			}
+			if err := f.r.KeepLocatorAlive(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if f.kv.has(locatorKey(gone)) || f.r.owned.has(gone) || locatorOwnedHas(f.loc, gone) {
+				t.Fatal("a cleaned room must be dropped and not republished")
+			}
+			if _, ok := f.r.uidRoom["alice"]; ok {
+				t.Fatal("dropped room should release its member mapping")
+			}
+			if f.kv.lease(locatorKey(kept)) != 2 || !f.r.owned.has(kept) {
+				t.Fatal("a room whose group survived should be reattached")
+			}
+			mustCreateRoom(t, f.r, ownerCtx)
+		})
+	}
 }

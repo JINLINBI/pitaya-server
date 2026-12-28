@@ -2,6 +2,7 @@ package room
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -81,7 +82,26 @@ func (e *EtcdLocator) indexGroup(ctx context.Context, roomID, serverID string) e
 	if e.closed || e.cli == nil {
 		return fmt.Errorf("room locator closed")
 	}
+	if _, lost := e.lostGroups[roomID]; lost {
+		return errGroupLost
+	}
 	if _, ok := e.indexed[roomID]; ok {
+		_, pending := e.pendingReattach[roomID]
+		_, guarded := e.guardedPuts[roomID]
+		if !pending && !guarded {
+			return nil
+		}
+		// 换租约后先确认索引仍在，避免为已清理的房间重建 Group。
+		ctx, cancel := withLocatorTimeout(ctx)
+		defer cancel()
+		resp, err := e.cli.Get(ctx, groupIndexKey(roomID), clientv3.WithCountOnly())
+		if err != nil {
+			return fmt.Errorf("room group index get: %w", err)
+		}
+		if resp.Count == 0 {
+			e.markGroupLostLocked(roomID)
+			return errGroupLost
+		}
 		return nil
 	}
 	ctx, cancel := withLocatorTimeout(ctx)
@@ -103,6 +123,7 @@ func (e *EtcdLocator) unindexGroup(ctx context.Context, roomID string) error {
 		return nil
 	}
 	delete(e.indexed, roomID)
+	delete(e.guardedPuts, roomID)
 	if e.closed || e.cli == nil {
 		return fmt.Errorf("room locator closed")
 	}
@@ -122,7 +143,11 @@ func (r *Room) cleanupLocator() *EtcdLocator {
 // indexInstanceGroup 在创建 Group 前记下 owner，使目录键过期后仍能识别该 Group 的归属。
 func (r *Room) indexInstanceGroup(ctx context.Context, roomID, serverID string) error {
 	if loc := r.cleanupLocator(); loc != nil {
-		return loc.indexGroup(ctx, roomID, serverID)
+		err := loc.indexGroup(ctx, roomID, serverID)
+		if errors.Is(err, errGroupLost) {
+			r.dropLostRooms()
+		}
+		return err
 	}
 	return nil
 }
@@ -431,6 +456,7 @@ func (s *cleanupSweep) sweepOwnIndex(ctx context.Context, roomID string, conds [
 	}
 	if deleted {
 		delete(s.loc.indexed, roomID)
+		delete(s.loc.guardedPuts, roomID)
 		log.Printf("room: deleted leftover group %s", InstanceGroup(roomID))
 	}
 	return nil

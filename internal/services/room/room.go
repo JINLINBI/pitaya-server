@@ -93,7 +93,7 @@ type Room struct {
 	frontendSessions sessionByUID      // 单体 frontend 会话池；成功 kick 后清目标绑定
 	targetBinds      TargetBindClearer // 集群：向 connector 清目标会话绑定
 	leftoverRetry    leftoverRetry
-	rebindRetry      map[string]struct{} // 目录写入结果未知的恢复，受 instMu 保护
+	rebindRetry      map[string]struct{} // 待重试的恢复，受 instMu 保护
 	leaseCleanup     leaseCleanup
 }
 

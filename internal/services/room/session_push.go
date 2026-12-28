@@ -69,7 +69,11 @@ func (r *Room) InstanceBindRevoked(ctx context.Context, roomID, uid string) (boo
 // putDirectory 回写本进程持有房间的目录项，并带上撤销绑定列表。
 func (r *Room) putDirectory(ctx context.Context, roomID, serverID, owner string, rev bindRevocations) error {
 	if store, ok := r.loc.(revocationStore); ok {
-		return store.putRevokedBinds(ctx, roomID, serverID, owner, rev)
+		err := store.putRevokedBinds(ctx, roomID, serverID, owner, rev)
+		if errors.Is(err, errGroupLost) {
+			r.dropLostRooms()
+		}
+		return err
 	}
 	return r.loc.PutOwned(ctx, roomID, serverID, owner)
 }

@@ -3,6 +3,7 @@ package room
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -346,6 +347,10 @@ type EtcdLocator struct {
 	leaseChanged chan struct{}
 	cleanup      *cleanupLayout
 	indexed      map[string]struct{}
+	// lostGroups 是重挂时发现 Group 索引已被清理的 roomID，等待 Room 丢弃。
+	lostGroups map[string]struct{}
+	// guardedPuts 是换租约时不在 owned 中的已索引房间，下次写入须确认索引仍在。
+	guardedPuts  map[string]struct{}
 	ownerStarted bool
 	keepCancel   context.CancelFunc
 	closed       bool
@@ -584,6 +589,14 @@ func (e *EtcdLocator) reattachLocked(ctx context.Context) error {
 	for roomID := range e.owned {
 		e.pendingReattach[roomID] = struct{}{}
 	}
+	for roomID := range e.indexed {
+		if _, ok := e.owned[roomID]; !ok {
+			if e.guardedPuts == nil {
+				e.guardedPuts = make(map[string]struct{})
+			}
+			e.guardedPuts[roomID] = struct{}{}
+		}
+	}
 	return e.reattachPendingLocked(ctx)
 }
 
@@ -593,9 +606,9 @@ func (e *EtcdLocator) reattachPendingLocked(ctx context.Context) error {
 	for roomID := range e.pendingReattach {
 		if val, ok := e.owned[roomID]; ok {
 			putCtx, cancel := withLocatorTimeout(ctx)
-			_, err := e.cli.Put(putCtx, locatorKey(roomID), val, clientv3.WithLease(e.leaseID))
+			err := e.reattachPutLocked(putCtx, roomID, val)
 			cancel()
-			if err != nil {
+			if err != nil && !errors.Is(err, errGroupLost) {
 				return fmt.Errorf("room locator reattach %s: %w", roomID, err)
 			}
 		}
@@ -630,10 +643,65 @@ func (e *EtcdLocator) RefreshOwner(ctx context.Context, _ string) error {
 	return e.regrantAndReattach(ctx, leaseID)
 }
 
-func (e *EtcdLocator) forgetUncertain(roomID string) {
+// forgetUnowned 丢掉本进程不再持有的房间的本地目录记录，不改 etcd 中的键。
+func (e *EtcdLocator) forgetUnowned(roomID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	delete(e.uncertain, roomID)
+	delete(e.owned, roomID)
+	delete(e.pendingReattach, roomID)
+	delete(e.indexed, roomID)
+	delete(e.guardedPuts, roomID)
+}
+
+// errGroupLost 表示该房的 Group 索引已被清理，不得再写回目录。
+var errGroupLost = errors.New("room group was cleaned up")
+
+// reattachPutLocked 把目录键写到当前租约。已登记索引的房间只在索引仍在时写入，
+// 索引已被清理则放弃该房。
+func (e *EtcdLocator) reattachPutLocked(ctx context.Context, roomID, val string) error {
+	if _, ok := e.indexed[roomID]; !ok {
+		_, err := e.cli.Put(ctx, locatorKey(roomID), val, clientv3.WithLease(e.leaseID))
+		return err
+	}
+	resp, err := e.cli.Txn(ctx).
+		If(present(groupIndexKey(roomID))).
+		Then(clientv3.OpPut(locatorKey(roomID), val, clientv3.WithLease(e.leaseID))).
+		Commit()
+	if err != nil {
+		return err
+	}
+	if resp.Succeeded {
+		return nil
+	}
+	e.markGroupLostLocked(roomID)
+	return errGroupLost
+}
+
+func (e *EtcdLocator) markGroupLostLocked(roomID string) {
+	delete(e.owned, roomID)
+	delete(e.pendingReattach, roomID)
+	delete(e.uncertain, roomID)
+	delete(e.indexed, roomID)
+	delete(e.guardedPuts, roomID)
+	if e.lostGroups == nil {
+		e.lostGroups = make(map[string]struct{})
+	}
+	e.lostGroups[roomID] = struct{}{}
+}
+
+func (e *EtcdLocator) takeLostGroups() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.lostGroups) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(e.lostGroups))
+	for id := range e.lostGroups {
+		ids = append(ids, id)
+	}
+	clear(e.lostGroups)
+	return ids
 }
 
 // adoptUncertainLocked 在换租约时接管仍指向本进程、结果未知的目录键，避免它们留在旧租约上。
@@ -783,7 +851,20 @@ func (e *EtcdLocator) putOwned(ctx context.Context, roomID, serverID, owner stri
 	if err != nil {
 		return fmt.Errorf("room locator encode: %w", err)
 	}
-	if _, err := e.cli.Put(putCtx, locatorKey(roomID), val, clientv3.WithLease(e.leaseID)); err != nil {
+	if _, lost := e.lostGroups[roomID]; lost {
+		return errGroupLost
+	}
+	_, pending := e.pendingReattach[roomID]
+	_, guarded := e.guardedPuts[roomID]
+	if pending || guarded {
+		err = e.reattachPutLocked(putCtx, roomID, val)
+		if errors.Is(err, errGroupLost) {
+			return err
+		}
+	} else {
+		_, err = e.cli.Put(putCtx, locatorKey(roomID), val, clientv3.WithLease(e.leaseID))
+	}
+	if err != nil {
 		if _, ok := e.owned[roomID]; !ok {
 			if e.uncertain == nil {
 				e.uncertain = make(map[string]string)
@@ -798,6 +879,7 @@ func (e *EtcdLocator) putOwned(ctx context.Context, roomID, serverID, owner stri
 	e.owned[roomID] = val
 	delete(e.pendingReattach, roomID)
 	delete(e.uncertain, roomID)
+	delete(e.guardedPuts, roomID)
 	return nil
 }
 
@@ -879,5 +961,6 @@ func (e *EtcdLocator) Delete(ctx context.Context, roomID string) error {
 	}
 	delete(e.pendingReattach, roomID)
 	delete(e.uncertain, roomID)
+	delete(e.guardedPuts, roomID)
 	return nil
 }
