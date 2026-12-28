@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -18,10 +17,32 @@ type AccountGate interface {
 	EnsureBindable(ctx context.Context, playerID string) error
 }
 
+// DemoUIDPrefix 是演示登录 UID 的前缀，保证演示 UID 不会与十进制 player_id 重合。
+const DemoUIDPrefix = "demo:"
+
 var (
-	gateMu sync.RWMutex
-	gate   AccountGate
+	gateMu      sync.RWMutex
+	gate        AccountGate
+	demoEnabled bool
 )
+
+// DemoUID 返回演示登录绑定的 UID。
+func DemoUID(username string) string {
+	return DemoUIDPrefix + username
+}
+
+// SetDemoLogin 设置本进程是否允许演示会话跳过账户复查。缺省关闭。
+func SetDemoLogin(enabled bool) {
+	gateMu.Lock()
+	demoEnabled = enabled
+	gateMu.Unlock()
+}
+
+func demoLoginEnabled() bool {
+	gateMu.RLock()
+	defer gateMu.RUnlock()
+	return demoEnabled
+}
 
 // SetAccountGate 设置进程级账户复查门。业务路由 fail-closed：未设置则拒绝。
 func SetAccountGate(g AccountGate) {
@@ -106,21 +127,17 @@ func AuthReject(err error) (int, string) {
 }
 
 func recheckAccount(ctx context.Context, uid string) error {
-	uid = strings.TrimSpace(uid)
-	// JWT bind 的 UID 是十进制 player_id；ALLOW_DEMO_LOGIN 绑的是用户名，保持原演示路径。
-	if !numericPlayerID(uid) {
+	// 只有开启演示登录时，connector.login 绑定的演示 UID 才跳过复查。
+	// 其余 UID 一律交给账户门；非十进制 UID 会被真实账户门判为账户不存在。
+	if demoLoginEnabled() && strings.HasPrefix(uid, DemoUIDPrefix) && len(uid) > len(DemoUIDPrefix) {
 		return nil
 	}
+	uid = strings.TrimSpace(uid)
 	g := currentGate()
 	if g == nil {
 		return domain.ErrAccountLookup
 	}
 	return g.EnsureBindable(ctx, uid)
-}
-
-func numericPlayerID(uid string) bool {
-	id, err := strconv.ParseUint(uid, 10, 64)
-	return err == nil && id > 0
 }
 
 // AllowAllGate 测试用：已绑定会话一律视为账户仍启用。

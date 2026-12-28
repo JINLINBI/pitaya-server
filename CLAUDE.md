@@ -62,7 +62,7 @@ internal/services/shop        shop.list / shop.buy（扣货币并入账背包；
 internal/services/roominvite  roominvite.invite / list / accept（房主或当前成员邀请好友；受邀者凭邀请取 roomId）
 internal/services/party       party.create / invite / accept / get / leave / enter（队长绑实例房；队员仍 room.enter）
 internal/services/connector   connector.bind（JWT，并复查账户仍启用）；ALLOW_DEMO_LOGIN 时 connector.login
-internal/sessionx             业务路由须已 Bind，并复查账户仍启用（禁用 / 缺失 / 查库或 RPC 失败则拒绝）
+internal/sessionx             业务路由须已 Bind，并复查账户仍启用（禁用 / 缺失 / 查库或 RPC 失败则拒绝）；禁用或缺失时踢掉会话，frontend 定期复查空闲会话
 internal/services/room        大厅聊天
 internal/health               /healthz 存活、/readyz 就绪；ADMIN_TOKEN 时 /metrics、cfg 读写、session dump 与 pprof
 internal/obs                  请求 JSON 日志与 bind/join/RPC error 计数
@@ -111,7 +111,7 @@ CLI / 容器参数（对齐 BTA workload）：
 - `ADMIN_TOKEN`（配置后启用热更 API、`GET /admin/cfg`、`GET /metrics`、session dump 与 pprof；reload 响应带 hash 与 summary）
 - `PITAYA_CONFIG` / `--config`（Pitaya YAML；缺省 `configs/pitaya.yaml`）
 - `PITAYA_MODULE_<NAME>`（覆盖模块开关，如 `PITAYA_MODULE_SHOP=0`；未知名字启动失败）
-- `ALLOW_DEMO_LOGIN`（默认关）
+- `ALLOW_DEMO_LOGIN`（默认关；演示 UID 为 `demo:<username>`，集群各进程都开启时演示会话才跳过账户复查）
 
 配置热更约定见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)（校验 fail-closed、集群 etcd 持久化 + NATS 广播同一份快照）。
 
@@ -119,7 +119,7 @@ CLI / 容器参数（对齐 BTA workload）：
 
 ### 客户端路由
 
-单体两段：`account.register` → `connector.bind` → `room.join`（大厅 `room.message` 须会话已成功 join 且仍在 lobby 组内；入组后取成员列表或会话推送失败时，失败的 Join 会尽量退组，回滚后留下的 leftover 成员不能发言。实例房 `room.say` / `room.exit` 须会话当前房绑定对准该 `roomId` 且仍在组内）/ `mailbox.*` / `friends.*` / `inventory.*` / `shop.*` / `roominvite.*` / `party.*`。`connector.bind` 与之后的业务路由都会复查账户仍存在且启用；查库或集群 CheckBind RPC 失败则拒绝。
+单体两段：`account.register` → `connector.bind` → `room.join`（大厅 `room.message` 须会话已成功 join 且仍在 lobby 组内；入组后取成员列表或会话推送失败时，失败的 Join 会尽量退组，回滚后留下的 leftover 成员不能发言。实例房 `room.say` / `room.exit` 须会话当前房绑定对准该 `roomId` 且仍在组内）/ `mailbox.*` / `friends.*` / `inventory.*` / `shop.*` / `roominvite.*` / `party.*`。`connector.bind` 与之后的业务路由都会复查账户仍存在且启用；查库或集群 CheckBind RPC 失败则拒绝。已绑定会话的账户被禁用或缺失时会被踢下线并退组，frontend 每 30 秒复查空闲会话；查库或 RPC 失败不踢会话。
 
 集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`、`account.friends.*`、`account.inventory.*`、`account.shop.*`、`account.roominvite.*`、`account.party.*`；独立 `--type` 为 `<type>.<service>.*`；`connector.bind` 仍两段。
 

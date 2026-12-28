@@ -143,6 +143,7 @@ func connDeps(app pitaya.Pitaya, p *bootstrap.Platform) connector.Deps {
 
 func attachAccountGate(app pitaya.Pitaya, p *bootstrap.Platform) {
 	sessionx.SetAccountGate(connDeps(app, p).Accounts)
+	sessionx.SetDemoLogin(p.Settings.AllowDemoLogin)
 }
 
 func acctDeps(p *bootstrap.Platform) account.Deps {
@@ -230,7 +231,7 @@ func applyServerIdentity(builder *pitaya.Builder, svType string, nodeID int) str
 
 func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platform, cfg *config.PitayaConfig) {
 	builder := pitaya.NewDefaultBuilder(true, "connector", pitaya.Standalone, map[string]string{}, *cfg)
-	acc := acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port))
+	acc := sessionx.WrapAcceptor(acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port)))
 	builder.AddAcceptor(acc)
 	attachGroups(builder, false, cfg)
 	sid := applyServerIdentity(builder, "connector", nodeID)
@@ -273,7 +274,7 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 	serverwire.ApplyClusterEnv(cfg)
 
 	builder := pitaya.NewDefaultBuilder(true, "connector", pitaya.Cluster, map[string]string{}, *cfg)
-	acc := acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port))
+	acc := sessionx.WrapAcceptor(acceptor.NewTCPAcceptor(fmt.Sprintf(":%d", port)))
 	builder.AddAcceptor(acc)
 	attachGroups(builder, true, cfg)
 	sid := applyServerIdentity(builder, "connector", nodeID)
@@ -382,6 +383,13 @@ func registerFrontend(app pitaya.Pitaya, platform *bootstrap.Platform, pool sess
 		component.WithName("connector"),
 		component.WithNameFunc(strings.ToLower),
 	)
+	// 定期复查空闲会话，账户禁用或缺失时踢下线。
+	if pool != nil {
+		rechecker := sessionx.NewRechecker(pool, sessionx.DefaultRecheckInterval)
+		if err := app.RegisterModuleAfter(rechecker, "sessionRecheck"); err != nil {
+			log.Fatalf("session recheck module: %v", err)
+		}
+	}
 	// 集群 room.kick 成功后由 connector 清目标会话绑定；内部 RPC，不是客户端路由。
 	if cluster && pool != nil && (platform == nil || platform.ModuleOn("room")) {
 		app.RegisterRemote(connector.NewSessionRemote(pool),

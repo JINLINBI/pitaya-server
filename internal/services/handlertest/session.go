@@ -7,14 +7,22 @@ import (
 
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	"github.com/topfreegames/pitaya/v3/pkg/constants"
+	"github.com/topfreegames/pitaya/v3/pkg/networkentity"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
+// nopEntity 承接账户失效时的踢会话调用。
+type nopEntity struct{ networkentity.NetworkEntity }
+
+func (nopEntity) Kick(context.Context) error { return nil }
+func (nopEntity) Close() error               { return nil }
+
 // Bound 返回带已 Bind UID 的请求上下文。
+// 未安装账户门时安装 AllowAllGate，让非数字测试 UID 通过复查。
 func Bound(uid string) context.Context {
 	sessionx.SetAccountGateIfNil(sessionx.AllowAllGate{})
 	pool := session.NewSessionPool()
-	s := pool.NewSession(nil, false, uid)
+	s := pool.NewSession(nopEntity{}, false, uid)
 	return context.WithValue(context.Background(), constants.SessionCtxKey, s)
 }
 

@@ -82,7 +82,7 @@ go run ./cmd/server --type monolith --port 3250
 go run ./cmd/client --addr 127.0.0.1:3250 --user alice --password secret --register
 ```
 
-无密码 demo 登录（仅开发，`ALLOW_DEMO_LOGIN=1`）：
+无密码 demo 登录（仅开发，`ALLOW_DEMO_LOGIN=1`）。演示会话的 UID 为 `demo:<username>`，不会与真实 `player_id` 重合；集群下 connector 与各 backend 都要开启 `ALLOW_DEMO_LOGIN`，演示会话才能跳过账户复查：
 
 ```bash
 ALLOW_DEMO_LOGIN=1 go run ./cmd/server --type monolith --port 3250
@@ -158,7 +158,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 
 1. `account.register` / `account.login` → JWT
 2. `connector.bind` `{"token":"..."}`（校验 JWT 后复查账户仍存在且启用；禁用、缺失或查库失败则拒绝绑定）
-3. 已绑定会话访问业务路由时再次复查账户；绑定后被禁用、账户缺失或查库 / 集群 RPC 失败则拒绝该路由
+3. 已绑定会话访问业务路由时再次复查账户；绑定后被禁用、账户缺失或查库 / 集群 RPC 失败则拒绝该路由。账户禁用或缺失时同时踢掉会话并退组；frontend 每 30 秒复查一次空闲会话。查库 / RPC 失败不会踢会话
 4. `room.join` → `room.message` notify（须先成功 `room.join` 进大厅；未成功进大厅的已绑定会话不会广播。入组后取成员列表或会话推送失败时，失败的 Join 会尽量退组；回滚退组失败留下的 leftover 成员不能发言，重试 `room.join` 成功后按新加入处理）
 5. 实例房：`room.create` / `room.lookup` / `room.enter` / `room.say` / `room.exit` / `room.kick`（`enter` 等按 `roomId` 查目录；`say`/`exit`/`kick` 须会话当前房绑定对准该 `roomId`；失败回滚解绑后的 leftover 成员不得仅凭 Group 成员离开；失败回滚解绑后的 leftover 房主不得仅凭目录房主 uid 或 Group 成员踢人；`exit`/`kick` 可省略 `roomId`，改用会话当前实例房再查目录；可继续带 `serverId`，但必须与目录 owner 一致）
 6. 示例：`mailbox.send`（可选 `recipient` 发给已接受好友，缺省发给自己；可附带 `item_id`/`quantity`）/ `mailbox.list` / `mailbox.markread` / `mailbox.claim`
@@ -173,7 +173,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 
 - `account.account.register` / `account.account.login`
 - `connector.bind`（仍在 frontend；JWT 合法后仍复查账户启用状态）
-- 已绑定会话的业务路由再次复查账户；禁用、缺失或 CheckBind / 查库失败则拒绝
+- 已绑定会话的业务路由再次复查账户；禁用、缺失或 CheckBind / 查库失败则拒绝。禁用或缺失时经 `sys.kick` 通知 connector 断开该会话
 - `room.room.join` / `room.room.message`
 - 实例房：`room.room.create` / `lookup` / `enter` / `say` / `exit` / `kick`（`enter` 等按 `roomId` 查目录；`say`/`exit`/`kick` 须会话当前房绑定对准该 `roomId`；失败回滚解绑后的 leftover 成员不得仅凭 Group 成员离开；`exit`/`kick` 可省略 `roomId`，改用会话当前实例房再查目录；可继续带 `serverId`，但必须与目录 owner 一致）
 - `account.mailbox.*` / `account.friends.*` / `account.inventory.*` / `account.shop.*` / `account.roominvite.*` / `account.party.*`（与 account 同进程）

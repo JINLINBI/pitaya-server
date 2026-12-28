@@ -27,7 +27,7 @@ func resetGate(t *testing.T) {
 
 func boundCtx(uid string) context.Context {
 	pool := session.NewSessionPool()
-	s := pool.NewSession(nil, false, uid)
+	s := pool.NewSession(&kickEntity{}, false, uid)
 	return context.WithValue(context.Background(), constants.SessionCtxKey, s)
 }
 
