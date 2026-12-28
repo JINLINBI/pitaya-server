@@ -59,12 +59,7 @@ func ClearFrontendInstanceBind(s session.Session, roomID string) error {
 	if err := s.Set(SessionInstServerID, ""); err != nil {
 		return err
 	}
-	if sessionInstLeaveRoomID(s) == roomID {
-		if err := s.Set(SessionInstLeaveRoomID, ""); err != nil {
-			return err
-		}
-	}
-	return nil
+	return dropSessionLeavePending(s, roomID)
 }
 
 func clearTargetSessionBind(ctx context.Context, s session.Session, roomID string) error {
