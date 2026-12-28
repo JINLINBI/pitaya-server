@@ -35,6 +35,26 @@ const LobbyGroup = "lobby"
 
 const groupName = LobbyGroup
 
+// SessionLobbyJoined 记录该会话已成功 room.join，值为玩家 uid。
+// 失败 Join 回滚退组失败后留下的 leftover 成员没有该标记，不能发言。
+const SessionLobbyJoined = "lobby_joined"
+
+func sessionLobbyJoined(s session.Session) bool {
+	v, _ := s.Get(SessionLobbyJoined).(string)
+	uid := s.UID()
+	return uid != "" && v == uid
+}
+
+// rollbackLobbyJoin 回滚未成功的大厅 Join：尽量退组，并清掉可能已写到 connector 的加入标记。
+func (r *Room) rollbackLobbyJoin(ctx context.Context, s session.Session, err error) error {
+	_ = r.app.GroupRemoveMember(ctx, groupName, s.UID())
+	if v, _ := s.Get(SessionLobbyJoined).(string); v == "" {
+		return err
+	}
+	_ = s.Set(SessionLobbyJoined, "")
+	return withRollbackErr(err, pushSession(ctx, s))
+}
+
 // UserMessage 聊天消息。
 type UserMessage struct {
 	Name    string `json:"name"`
@@ -153,8 +173,9 @@ func (r *Room) Init() {
 }
 
 // Join 加入大厅并推送成员列表。
-// 新加入者已入组后若 GroupMembers 失败：尽量退组，失败响应不得把该玩家留在大厅。
-// 原先已在大厅的再 Join 幂等成功；若随后 GroupMembers 失败也不退组：他们本来就是成员。
+// 成功加入后在会话上记录 SessionLobbyJoined 并推到 connector。
+// 新加入者或 leftover 成员入组后若 GroupMembers 或会话推送失败：尽量退组并清掉加入标记。
+// 调用前已成功加入且仍在组内的玩家再 Join 幂等成功；若随后 GroupMembers 失败也不退组。
 func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -184,10 +205,11 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 		}
 		already = true
 	}
+	rejoin := already && sessionLobbyJoined(s)
 	// 单体：本进程 session 是 frontend，OnClose 可用。
 	// 集群 room backend：OnClose 返回 ErrOnCloseBackend；退组由 connector SessionClose 钩子负责。
-	// 已在大厅的玩家重复 Join 不再追加断线回调。
-	if !already {
+	// 已成功加入大厅的玩家重复 Join 不再追加断线回调；leftover 成员重试仍按新加入处理。
+	if !rejoin {
 		if err := s.OnClose(func() {
 			_ = r.app.GroupRemoveMember(context.Background(), groupName, uid)
 		}); err != nil {
@@ -197,13 +219,22 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 	}
 	members, err = r.app.GroupMembers(ctx, groupName)
 	if err != nil {
-		if !already {
-			_ = r.app.GroupRemoveMember(ctx, groupName, uid)
+		if !rejoin {
+			err = r.rollbackLobbyJoin(ctx, s, err)
 		}
 		return nil, err
 	}
+	if !rejoin {
+		err := s.Set(SessionLobbyJoined, uid)
+		if err == nil {
+			err = pushSession(ctx, s)
+		}
+		if err != nil {
+			return nil, r.rollbackLobbyJoin(ctx, s, err)
+		}
+	}
 	_ = s.Push("onMembers", &AllMembers{Members: members})
-	if !already {
+	if !rejoin {
 		_ = r.app.GroupBroadcast(ctx, r.frontendType, groupName, "onNewUser", &NewUser{
 			Content: fmt.Sprintf("New user: %s", uid),
 		})
@@ -212,13 +243,17 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 }
 
 // Message 广播大厅聊天。须已绑定且已 room.join；展示名取自会话，忽略客户端 name 防冒充。
-// 未进大厅的已绑定会话与实例房 Say 非成员一样丢弃，不广播。
+// 未成功进大厅的已绑定会话与实例房 Say 非成员一样丢弃，不广播。
+// 失败 Join 回滚后仍留在 lobby 组内的 leftover 成员没有 SessionLobbyJoined，同样丢弃。
 func (r *Room) Message(ctx context.Context, msg *UserMessage) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
 		return
 	}
 	if !r.allowChat(s, "room.message") {
+		return
+	}
+	if !sessionLobbyJoined(s) {
 		return
 	}
 	uid := s.UID()
