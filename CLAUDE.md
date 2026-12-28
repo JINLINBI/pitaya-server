@@ -23,6 +23,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 make verify
 # 双 room 验收（compose 叠加 + 第二 room 健康口 18085）
 make verify-dual-room
+# 实例房验收（双 room + 跨 frontend enter/重进/say/kick）
+make verify-instance-room
 
 # 单体（同进程 connector + account + mailbox + friends + inventory + shop + roominvite + party + room）
 AUTH_JWT_SECRET=dev-secret go run ./cmd/server --type monolith --port 3250
@@ -43,7 +45,7 @@ make build && make test
 ## 架构
 
 ```
-cmd/server                    monolith | connector | account | room
+cmd/server                    monolith | connector | account | room | 脚手架 --type
 internal/bootstrap            装配 store / JWT / cfg.Manager / domain services
 internal/platform             db（仅连接）, auth, cfg 热更, env（集群校验 JWT/etcd/nats）, ratelimit, drain, sqlitebak
 internal/store                Models + 版本化迁移 + Repository 构造
@@ -54,16 +56,16 @@ internal/domain/inventory     背包示例领域（读 TbItem.max_stack，无 Pi
 internal/domain/shop          商店示例领域（读 TbShop + 起始货币，购买入背包）
 internal/domain/roominvite    实例房好友邀请领域（已接受好友；无 Pitaya 依赖）
 internal/domain/party         组队示例领域（一人一队；无 Pitaya 依赖）
-internal/services/account     account.register / account.login；集群内部 RPC CheckBind 供 bind 与业务路由复查
+internal/services/account     account.register / account.login；集群内部 RPC account.account.checkbind 供 bind 与业务路由复查
 internal/services/mailbox     mailbox.send / list / markread / claim（send 可选 recipient 发给已接受好友，缺省自己；可附带背包道具）
 internal/services/friends     friends.request / accept / list / remove
 internal/services/inventory   inventory.grant（非 production）/ list / consume
 internal/services/shop        shop.list / shop.buy（扣货币并入账背包；无生产发币路由）
 internal/services/roominvite  roominvite.invite / list / accept（房主或当前成员邀请好友；受邀者凭邀请取 roomId）
 internal/services/party       party.create / invite / accept / get / leave / enter（队长绑实例房；队员仍 room.enter）
-internal/services/connector   connector.bind（JWT，并复查账户仍启用）；ALLOW_DEMO_LOGIN 时 connector.login
+internal/services/connector   connector.bind（JWT，并复查账户仍启用）；ALLOW_DEMO_LOGIN 时 connector.login；内部 RPC connector.session.clearinstbind
 internal/sessionx             业务路由须已 Bind，并复查账户仍启用（禁用 / 缺失 / 查库或 RPC 失败则拒绝）；禁用或缺失时踢掉会话，frontend 定期复查空闲会话
-internal/services/room        大厅聊天
+internal/services/room        大厅聊天与实例房；内部 RPC room.bind.check
 internal/health               /healthz 存活、/readyz 就绪；ADMIN_TOKEN 时 /metrics、cfg 读写、session dump 与 pprof
 internal/obs                  请求 JSON 日志与 bind/join/RPC error 计数
 gen/cfg + data/cfg            Luban 生成物与 JSON 数据（全局限额 + 道具目录 + 商店目录）
@@ -75,7 +77,7 @@ docs/sqlite-backup.md         SQLite 备份与恢复
 docs/drain-and-limits.md      SIGTERM 排空与敏感路由限流
 docs/cfg-hot-reload.md        Luban 热更、校验、集群 NATS 广播快照
 docs/observability.md         /healthz vs /readyz、请求日志、薄计数、pprof
-docs/rolling-release.md       滚动发布清单（限流 + SIGTERM 排空；不改 compose/BTA 探针）
+docs/rolling-release.md       滚动发布清单（内部 RPC 依赖 + 限流 + SIGTERM 排空；不改 compose/BTA 探针）
 ```
 
 ### 运行模式
@@ -85,7 +87,7 @@ docs/rolling-release.md       滚动发布清单（限流 + SIGTERM 排空；不
 | `monolith` / `standalone` | `pitaya.Standalone`；同进程 connector + account + mailbox + friends + inventory + shop + roominvite + party + room；无需 etcd/nats |
 | `connector` | 集群 frontend；TCP acceptor；需 etcd + nats |
 | `room` | 集群 backend；大厅 handler；需 etcd + nats |
-| `account` | 集群 backend；账户/邮箱/好友/背包/商店/房间邀请/组队与 DB；仅 Register handler；需 etcd + nats |
+| `account` | 集群 backend；账户/邮箱/好友/背包/商店/房间邀请/组队与 DB；Register handler 并提供 checkbind 内部 RPC；需 etcd + nats |
 | 脚手架 `--type` | 独立集群 backend；`make new-service NAME=... TYPE=...` 登记；需库时 `NeedDB` 与 `/readyz` DB ping 包含该 type；默认仍把新持久化服务挂在 `account`；`LUBAN=1` 额外生成 Luban 表 |
 
 环境变量（集群）：
@@ -113,17 +115,28 @@ CLI / 容器参数（对齐 BTA workload）：
 - `PITAYA_MODULE_<NAME>`（覆盖模块开关，如 `PITAYA_MODULE_SHOP=0`；未知名字启动失败）
 - `ALLOW_DEMO_LOGIN`（默认关；演示 UID 为 `demo:<username>`，集群各进程都开启时演示会话才跳过账户复查）
 
-配置热更约定见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)（校验 fail-closed、集群 etcd 持久化 + NATS 广播同一份快照）。
+配置热更约定见 [docs/cfg-hot-reload.md](./docs/cfg-hot-reload.md)（校验 fail-closed、集群 etcd 持久化 + NATS 广播同一份快照）。远端快照落盘失败时内存仍切换，后台重试落盘；磁盘过期期间 admin reload 先补写并返回错误，不发布。`shop` 开启时缺少 `tbshop.json` 会拒绝加载。
 
 集群启动时 `env.Validate` 会校验 etcd / nats / JWT，失败信息为多行列表。
 
 ### 客户端路由
 
-单体两段：`account.register` → `connector.bind` → `room.join`（大厅 `room.message` 须会话已成功 join 且仍在 lobby 组内；入组后取成员列表或会话推送失败时，失败的 Join 会尽量退组，回滚后留下的 leftover 成员不能发言。实例房 `room.say` / `room.exit` 须会话当前房绑定对准该 `roomId` 且仍在组内）/ `mailbox.*` / `friends.*` / `inventory.*` / `shop.*` / `roominvite.*` / `party.*`。`connector.bind` 与之后的业务路由都会复查账户仍存在且启用；查库或集群 CheckBind RPC 失败则拒绝。已绑定会话的账户被禁用或缺失时会被踢下线并退组，frontend 每 30 秒复查空闲会话；查库或 RPC 失败不踢会话。
+单体两段：`account.register` → `connector.bind` → `room.join` / `room.message` / `mailbox.*` / `friends.*` / `inventory.*` / `shop.*` / `roominvite.*` / `party.*`。
 
 集群需三元组（CLI `--cluster`）：`account.account.*`、`room.room.*`、`account.mailbox.*`、`account.friends.*`、`account.inventory.*`、`account.shop.*`、`account.roominvite.*`、`account.party.*`；独立 `--type` 为 `<type>.<service>.*`；`connector.bind` 仍两段。
 
-Push：`onMessage` / `onNewUser` / `onMembers` / `onKicked` / `onRoomInvite` / `onPartyInvite` / `onPartyRoom`。大厅 group：`lobby`；实例房 group：`inst:{roomId}`（`room.create` / `lookup` / `enter` / `say` / `exit` / `kick`）。`enter`/`say`/`exit`/`kick` 按 `roomId` 查 etcd 目录粘到 owner；`exit`/`kick` 省略 payload `roomId` 时先取会话当前实例房再查目录。可继续带 `serverId`，但必须与目录 owner 一致。无会话房、目录缺失或过期立刻失败，不得回退 sticky `serverId`。`room.lookup` 按 `roomId` 返回 `serverId`。`room.exit` 须会话当前房绑定对准该 `roomId`，失败 Create/Enter 解绑后的 leftover 成员不得仅凭 Group 成员离开，也不得因此回收空房。房主可 `kick` 成员；`kick` 须会话当前房绑定对准该 `roomId`，失败 Create/Enter 解绑后的 leftover 房主不得仅凭目录/内存房主 uid 或 Group 成员踢人。`kick` 退组后清目标绑定或读取成员列表失败时，重试同一 `kick` 会完成剩余步骤并只推送一次 `onKicked`；目标已成功重新进房且仍在组内时返回 `409` 并保留新绑定。房主或当前成员可用 `roominvite.invite` 邀请已接受好友；邀请须会话当前房绑定对准该 `roomId` 且调用者（含房主）仍在组内，失败 Create/Enter 解绑后的 leftover 成员不得仅凭 Group 成员或目录房主邀请。受邀者 `roominvite.accept` 确认房间仍在后，仍用原来的 `room.enter` 进房。陌生人、pending 好友、非成员、已回收房间的邀请会被拒绝。组队：`party.create` 建队，队长 `party.invite` / 受邀者 `party.accept`，`party.get` 查成员，`party.leave` 离开（队长离开即解散）。一人只能在一支队伍。队长 `party.enter` 把队伍绑到自己创建的实例房；`party.enter` 须会话当前房绑定对准该 `roomId` 且房主仍在组内，失败 Create 解绑后的 leftover 房主不得仅凭目录房主 uid 把队伍绑到该房。队员收到同一 `roomId`/`serverId` 后仍走 `room.enter`。已在其他队伍的邀请或加入会被拒绝。owner 以同一稳定 `serverId` 重启后按目录把本进程实例房挂回，成员可能需要重新 `enter`。集群目录键带 owner 续租，TTL 2 分钟：窗口内重启可恢复，永久下线的 `serverId` 到期后目录键删除，按 `roomId` 的查找立刻视为房间不存在。owner 连续 4 分钟不在服务发现中后，后台清理它留下的 `inst:{roomId}` Group 和未挂租约的旧目录键。`GroupBroadcast` frontend 类型固定 `connector`。房间权威仍在 owner 进程内存，不做会话迁移。
+Push：`onMessage` / `onNewUser` / `onMembers` / `onKicked` / `onRoomInvite` / `onPartyInvite` / `onPartyRoom`。`GroupBroadcast` frontend 类型固定 `connector`。
+
+- **账户复查：** `connector.bind` 与业务路由复查账户仍存在且启用，集群无库进程经 `account.account.checkbind`。禁用或缺失时踢掉会话并退组，frontend 每 30 秒复查在线会话；查库或 RPC 失败返回 `503` 且不踢会话。
+- **大厅：** group `lobby`。成功 `room.join` 写入 `lobby_joined`，`room.message` 要求该标记且仍在组内。无 `roomId`、无 `serverId` 的请求取服务发现 map 遍历到的第一个 room 副本。
+- **实例房路由：** group `inst:{roomId}`，路由 `room.create` / `lookup` / `enter` / `say` / `exit` / `kick`。按 `roomId` 查 etcd 目录发往 owner；`exit`/`kick` 省略 `roomId` 时取会话当前实例房。`serverId` 可选且须与目录 owner 一致；目录缺失或过期立刻失败。
+- **权限：** `say` / `exit` / `kick` / `roominvite.invite` / `party.enter` 要求会话当前房绑定对准该 `roomId`。`say` / `kick` / 邀请 / 绑队还要求调用者在组内，`kick` 与 `party.enter` 要求房主。leftover 成员不能凭 Group 成员关系或目录房主 uid 操作。
+- **重复进房：** 已绑定且在组内的玩家同一会话再 `enter` / `join` 幂等成功；失败时保留原绑定。
+- **会话同步：** `PushToFront` 失败按失败处理。解绑推送失败撤销该绑定并写入目录 `revoked`；集群 account 经 `room.bind.check` 向 owner 确认，owner 无法回答时拒绝。
+- **leftover 清理：** 回滚退组失败的房间记在 `inst_leave_room_id` 和 `inst_leave_room_ids`，断线全部补退。owner 后台重试退组，期间 leftover 成员不占人数、不收广播。
+- **踢人：** 集群经 `connector.session.clearinstbind` 清目标绑定。退组后的步骤失败可重试同一 `kick`，`onKicked` 只推送一次；目标已成功重新进房且仍在组内时返回 `409` 并保留新绑定。
+- **邀请与组队：** 房主或当前成员 `roominvite.invite` 邀请已接受好友，受邀者 `roominvite.accept` 后走 `room.enter`。`party.create` / `invite` / `accept` / `get` / `leave` / `enter`，一人一队，队长离开即解散；队员拿到 `roomId`/`serverId` 后走 `room.enter`。
+- **重启与租约：** 目录租约 TTL 2 分钟。owner 以同一 `serverId` 在窗口内重启后恢复实例房，仍绑定且在组内的成员可继续 `say` / `exit`，房主可继续 `kick`，其他人需重新 `enter`。超时后目录键删除。owner 连续 4 分钟不在服务发现中后，后台清理它留下的 `inst:{roomId}` Group 和未挂租约的旧目录键。房间权威仍在 owner 进程内存，不做会话迁移。
 
 多副本运营（Memory vs etcd Groups、frontend sticky、实例房按 roomId 查目录、扩容、双 room、`PITAYA_SERVER_ID`）：见 [docs/multi-replica.md](./docs/multi-replica.md)。
 

@@ -126,7 +126,7 @@ func TestSelectRoomServerStickyAndLookup(t *testing.T) {
 
 	sv, err = SelectRoomServer(context.Background(), []byte(`{}`), servers, loc.Lookup)
 	if err != nil || sv == nil {
-		t.Fatalf("lobby random: sv=%v err=%v", sv, err)
+		t.Fatalf("lobby select: sv=%v err=%v", sv, err)
 	}
 
 	sv, err = SelectRoomServerForRoute(context.Background(), "join", []byte(`{}`), servers, loc.Lookup)

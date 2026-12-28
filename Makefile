@@ -81,7 +81,7 @@ verify: up wait-healthy cluster-smoke
 # 双 room：etcd Groups 下第二 room 副本 + 跨 frontend 广播
 verify-dual-room: dual-room-smoke
 
-# 实例房：双 room + sticky serverId，跨 frontend enter/say
+# 实例房：双 room，跨 frontend enter/重进/say/kick
 verify-instance-room: instance-room-smoke
 
 migrate-up:
