@@ -53,6 +53,9 @@ func (f *fakeApp) GroupCreate(_ context.Context, groupName string) error {
 func (f *fakeApp) GroupDelete(_ context.Context, groupName string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if _, ok := f.groups[groupName]; !ok {
+		return constants.ErrGroupNotFound
+	}
 	delete(f.groups, groupName)
 	return nil
 }
@@ -65,8 +68,7 @@ func (f *fakeApp) GroupAddMember(_ context.Context, groupName, uid string) error
 	}
 	g, ok := f.groups[groupName]
 	if !ok {
-		g = make(map[string]struct{})
-		f.groups[groupName] = g
+		return constants.ErrGroupNotFound
 	}
 	if _, in := g[uid]; in {
 		return constants.ErrMemberAlreadyExists
@@ -81,9 +83,14 @@ func (f *fakeApp) GroupRemoveMember(_ context.Context, groupName, uid string) er
 	if f.removeMemberErr != nil {
 		return f.removeMemberErr
 	}
-	if g, ok := f.groups[groupName]; ok {
-		delete(g, uid)
+	g, ok := f.groups[groupName]
+	if !ok {
+		return constants.ErrGroupNotFound
 	}
+	if _, in := g[uid]; !in {
+		return constants.ErrMemberNotFound
+	}
+	delete(g, uid)
 	return nil
 }
 
@@ -100,7 +107,10 @@ func (f *fakeApp) GroupMembers(_ context.Context, groupName string) ([]string, e
 			}
 		}
 	}
-	g := f.groups[groupName]
+	g, ok := f.groups[groupName]
+	if !ok {
+		return nil, constants.ErrGroupNotFound
+	}
 	out := make([]string, 0, len(g))
 	for uid := range g {
 		out = append(out, uid)
@@ -113,7 +123,7 @@ func (f *fakeApp) GroupContainsMember(_ context.Context, groupName, uid string) 
 	defer f.mu.Unlock()
 	g, ok := f.groups[groupName]
 	if !ok {
-		return false, nil
+		return false, constants.ErrGroupNotFound
 	}
 	_, in := g[uid]
 	return in, nil
@@ -122,12 +132,19 @@ func (f *fakeApp) GroupContainsMember(_ context.Context, groupName, uid string) 
 func (f *fakeApp) GroupCountMembers(_ context.Context, groupName string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.groups[groupName]), nil
+	g, ok := f.groups[groupName]
+	if !ok {
+		return 0, constants.ErrGroupNotFound
+	}
+	return len(g), nil
 }
 
 func (f *fakeApp) GroupBroadcast(_ context.Context, _, groupName, route string, _ interface{}) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if _, ok := f.groups[groupName]; !ok {
+		return constants.ErrGroupNotFound
+	}
 	f.broadcasts = append(f.broadcasts, fakeBroadcast{group: groupName, route: route})
 	return nil
 }
