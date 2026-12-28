@@ -569,6 +569,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 		return fail(err)
 	}
 	r.owned.dropLeftover(roomID, uid)
+	r.owned.markKickTargetReentered(roomID, uid)
 	_ = s.Push("onMembers", &AllMembers{Members: r.activeInstanceMembers(roomID, members)})
 	if !reentry {
 		_ = r.broadcastInstance(ctx, roomID, members, "onNewUser", &NewUser{
@@ -667,7 +668,10 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 // 失败的 Create/Enter 会解开绑定；退组失败且目录删除失败时，创建者可能仍是目录房主并留在 Group 里，不得仅凭房主 uid 或成员关系踢人。
 // 被踢者离开 Group，之后 say 不会再广播。成功 kick 后须清掉目标 SessionInstRoomID：单体改本进程 frontend 会话；集群绑定在 connector，走内部 RPC。清绑定失败不得报成功。
 // GroupRemoveMember 失败时不得报成功、不得清 uidRoom、不得解开目标绑定、不得推 onKicked，以便房主重试；目标会话仍绑在该房，断线仍可按会话 roomId 退组。
-// 成功退组后若 GroupMembers 失败，仍向房主返回该错误（成员已离开）；此时目标绑定应已清掉。
+// 成功退组后若清目标绑定或 GroupMembers 失败，向房主返回该错误（成员已离开），并在 owner 内存记下这次半完成的 kick。
+// 房主重试同一 kick 时继续未完成的步骤；从未在组内的玩家仍返回 404。
+// onKicked 只在清绑定和取成员列表都成功后推送一次。
+// 目标在半完成期间成功重新进房时，旧进度作废：目标仍在组内则重试返回 409 并保留新绑定，再次 kick 才按新的踢人处理。
 // 空房回收与人数上限不变：踢人后若仍有成员则保留房间。owner 进程重启后 uidRoom 不重建，仍绑在该房的房主可以继续 kick。
 func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
@@ -726,25 +730,42 @@ func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !inTarget {
+	pending, retry := r.owned.pendingKick(roomID, target)
+	if retry && pending.reentered {
+		r.owned.dropPendingKick(roomID, target)
+		retry = false
+		if inTarget && !r.owned.isLeftover(roomID, target) {
+			return &JoinResponse{Code: 409, Result: "member re-entered room"}, nil
+		}
+	}
+	if !inTarget && !retry {
 		return &JoinResponse{Code: 404, Result: "member not in room"}, nil
 	}
 
-	if err := r.app.GroupRemoveMember(ctx, group, target); err != nil {
-		return nil, err
+	if inTarget {
+		if err := r.app.GroupRemoveMember(ctx, group, target); err != nil {
+			return nil, err
+		}
+		r.owned.dropLeftover(roomID, target)
+		if r.uidRoom[target] == roomID {
+			delete(r.uidRoom, target)
+		}
+		pending = pendingKick{}
+		r.owned.setPendingKick(roomID, target, pending)
 	}
-	r.owned.dropLeftover(roomID, target)
-	if r.uidRoom[target] == roomID {
-		delete(r.uidRoom, target)
+	if !pending.bindCleared {
+		if err := r.clearKickedTargetBind(ctx, target, roomID); err != nil {
+			return nil, err
+		}
+		pending.bindCleared = true
+		r.owned.setPendingKick(roomID, target, pending)
 	}
-	if err := r.clearKickedTargetBind(ctx, target, roomID); err != nil {
-		return nil, err
-	}
-	_, _ = r.app.SendPushToUsers("onKicked", &KickedPush{RoomID: roomID, UID: target}, []string{target}, r.frontendType)
 	members, err := r.app.GroupMembers(ctx, group)
 	if err != nil {
 		return nil, err
 	}
+	r.owned.dropPendingKick(roomID, target)
+	_, _ = r.app.SendPushToUsers("onKicked", &KickedPush{RoomID: roomID, UID: target}, []string{target}, r.frontendType)
 	_ = r.broadcastInstance(ctx, roomID, members, "onMembers", &AllMembers{Members: r.activeInstanceMembers(roomID, members)})
 	_ = r.broadcastInstance(ctx, roomID, members, "onKicked", &KickedPush{RoomID: roomID, UID: target})
 	return &JoinResponse{Code: 200, Result: "success"}, nil

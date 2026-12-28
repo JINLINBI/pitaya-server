@@ -99,10 +99,14 @@ func Attach(builder *pitaya.Builder, g *Gate) {
 	}
 }
 
-// remoteBefore 排空期间仍放行 sys.pushsession，让进行中的 backend 操作能把会话状态同步回 connector。
+// clearInstBindRoute 是 room.kick 请 connector 清目标会话实例房绑定的内部 RPC。
+const clearInstBindRoute = "session.clearinstbind"
+
+// remoteBefore 排空期间仍放行 sys.pushsession 和 connector.session.clearinstbind，
+// 让进行中的 backend 操作能把会话状态同步回 connector。
 func remoteBefore(g *Gate, before pipeline.HandlerTempl) pipeline.HandlerTempl {
 	return func(ctx context.Context, in interface{}) (context.Context, interface{}, error) {
-		if g.Draining() && isSessionPush(ctx) {
+		if g.Draining() && isSessionSync(ctx) {
 			g.inflight.Add(1)
 			return context.WithValue(ctx, inflightKey{}, true), in, nil
 		}
@@ -110,7 +114,7 @@ func remoteBefore(g *Gate, before pipeline.HandlerTempl) pipeline.HandlerTempl {
 	}
 }
 
-func isSessionPush(ctx context.Context) bool {
+func isSessionSync(ctx context.Context) bool {
 	if ctx == nil {
 		return false
 	}
@@ -119,7 +123,11 @@ func isSessionPush(ctx context.Context) bool {
 	if len(parts) == 3 {
 		parts = parts[1:]
 	}
-	return len(parts) == 2 && parts[0]+"."+parts[1] == constants.SessionPushRoute
+	if len(parts) != 2 {
+		return false
+	}
+	route := parts[0] + "." + parts[1]
+	return route == constants.SessionPushRoute || route == clearInstBindRoute
 }
 
 func hooks(g *Gate) (pipeline.HandlerTempl, pipeline.AfterHandlerTempl) {

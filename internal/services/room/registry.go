@@ -14,6 +14,54 @@ type roomMeta struct {
 	revoked map[string]bool
 	// 值为上次记录补退失败日志的时间。
 	leftovers map[string]time.Time
+	// pendingKicks 记录已退组但尚未完成的 kick，只保存在 owner 内存。
+	pendingKicks map[string]pendingKick
+}
+
+// pendingKick 是半完成 kick 的进度。
+type pendingKick struct {
+	// bindCleared 表示目标绑定已清掉，重试只需继续取成员列表并推送。
+	bindCleared bool
+	// reentered 表示目标在这次 kick 完成前已成功重新进房。
+	reentered bool
+}
+
+func (r *registry) pendingKick(roomID, uid string) (pendingKick, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k, ok := r.rooms[roomID].pendingKicks[uid]
+	return k, ok
+}
+
+func (r *registry) setPendingKick(roomID, uid string, k pendingKick) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	meta, ok := r.rooms[roomID]
+	if !ok {
+		return
+	}
+	if meta.pendingKicks == nil {
+		meta.pendingKicks = make(map[string]pendingKick)
+	}
+	meta.pendingKicks[uid] = k
+	r.rooms[roomID] = meta
+}
+
+func (r *registry) dropPendingKick(roomID, uid string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.rooms[roomID].pendingKicks, uid)
+}
+
+// markKickTargetReentered 让半完成的 kick 失效，避免重试把它当作旧进度继续。
+func (r *registry) markKickTargetReentered(roomID, uid string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	kicks := r.rooms[roomID].pendingKicks
+	if k, ok := kicks[uid]; ok {
+		k.reentered = true
+		kicks[uid] = k
+	}
 }
 
 // registry 本进程持有的实例房间（权威状态只在 owner 节点）。
@@ -30,7 +78,7 @@ func (r *registry) put(roomID, owner string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	prev := r.rooms[roomID]
-	r.rooms[roomID] = roomMeta{owner: owner, revoked: prev.revoked, leftovers: prev.leftovers}
+	r.rooms[roomID] = roomMeta{owner: owner, revoked: prev.revoked, leftovers: prev.leftovers, pendingKicks: prev.pendingKicks}
 }
 
 func (r *registry) addLeftover(roomID, uid string) {
