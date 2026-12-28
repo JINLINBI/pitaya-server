@@ -832,3 +832,33 @@ func TestReturningOwnerDropsCleanedRoom(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureOwnedDoesNotWaitForLocatorLock(t *testing.T) {
+	f := newCleanupFixture(t)
+	ownerCtx, _ := boundStub("alice")
+	id := mustCreateRoom(t, f.r, ownerCtx)
+
+	f.loc.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		lazyRecover(f.r, id)
+		close(done)
+	}()
+	select {
+	case <-done:
+		f.loc.mu.Unlock()
+	case <-time.After(2 * time.Second):
+		f.loc.mu.Unlock()
+		<-done
+		t.Fatal("ensureOwned waited for the locator lock")
+	}
+
+	f.loc.mu.Lock()
+	f.loc.markGroupLostLocked(id)
+	f.loc.mu.Unlock()
+	f.kv.drop(locatorKey(id))
+	lazyRecover(f.r, id)
+	if f.r.owned.has(id) {
+		t.Fatal("ensureOwned should drop a cleaned room")
+	}
+}

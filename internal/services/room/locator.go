@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -349,6 +350,8 @@ type EtcdLocator struct {
 	indexed      map[string]struct{}
 	// lostGroups 是重挂时发现 Group 索引已被清理的 roomID，等待 Room 丢弃。
 	lostGroups map[string]struct{}
+	// hasLostGroups 让请求路径无需加锁即可判断是否有待丢弃的房间。
+	hasLostGroups atomic.Bool
 	// guardedPuts 是换租约时不在 owned 中的已索引房间，下次写入须确认索引仍在。
 	guardedPuts  map[string]struct{}
 	ownerStarted bool
@@ -688,11 +691,16 @@ func (e *EtcdLocator) markGroupLostLocked(roomID string) {
 		e.lostGroups = make(map[string]struct{})
 	}
 	e.lostGroups[roomID] = struct{}{}
+	e.hasLostGroups.Store(true)
 }
 
 func (e *EtcdLocator) takeLostGroups() []string {
+	if !e.hasLostGroups.Load() {
+		return nil
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.hasLostGroups.Store(false)
 	if len(e.lostGroups) == 0 {
 		return nil
 	}
