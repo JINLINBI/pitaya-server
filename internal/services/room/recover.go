@@ -78,6 +78,17 @@ func (r *Room) rebindOwned(ctx context.Context, roomID, owner string) error {
 	if err := r.app.GroupCreate(ctx, InstanceGroup(roomID)); err != nil && !errors.Is(err, constants.ErrGroupAlreadyExists) {
 		return err
 	}
+	if store, ok := r.loc.(revocationStore); ok {
+		revoked, err := store.RevokedBinds(ctx, roomID)
+		if err != nil {
+			return err
+		}
+		r.owned.put(roomID, strings.TrimSpace(owner))
+		for _, uid := range revoked {
+			r.owned.setRevoked(roomID, uid, true)
+		}
+		return r.putDirectory(ctx, roomID, r.app.GetServerID(), owner, r.owned.revokedList(roomID))
+	}
 	r.owned.put(roomID, strings.TrimSpace(owner))
 	return r.loc.PutOwned(ctx, roomID, r.app.GetServerID(), owner)
 }

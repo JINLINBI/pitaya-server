@@ -41,7 +41,7 @@ func (r *Room) KeepLocatorAlive(ctx context.Context) error {
 		if !r.owned.has(id) {
 			continue
 		}
-		if err := r.loc.PutOwned(ctx, id, self, r.owned.owner(id)); err != nil {
+		if err := r.putDirectory(ctx, id, self, r.owned.owner(id), r.owned.revokedList(id)); err != nil {
 			return err
 		}
 	}

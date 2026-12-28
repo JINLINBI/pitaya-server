@@ -78,3 +78,22 @@ func (g *clusterGate) IsMember(ctx context.Context, roomID, uid string) (bool, e
 	}
 	return in, nil
 }
+
+// bindRevocationGate 查询 owner 是否撤销了该 uid 的实例房会话绑定。
+type bindRevocationGate interface {
+	BindRevoked(ctx context.Context, roomID, uid string) (bool, error)
+}
+
+func (g *localGate) BindRevoked(ctx context.Context, roomID, uid string) (bool, error) {
+	if g == nil || g.rooms == nil {
+		return false, nil
+	}
+	return g.rooms.InstanceBindRevoked(ctx, roomID, uid)
+}
+
+func (g *clusterGate) BindRevoked(ctx context.Context, roomID, uid string) (bool, error) {
+	if g == nil || g.loc == nil {
+		return false, nil
+	}
+	return room.LocatorBindRevoked(ctx, g.loc, roomID, uid)
+}

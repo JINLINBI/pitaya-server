@@ -44,3 +44,22 @@ func (g *clusterGate) Lookup(ctx context.Context, roomID string) (string, string
 	}
 	return g.loc.GetOwned(ctx, roomID)
 }
+
+// bindRevocationGate 查询 owner 是否撤销了该 uid 的实例房会话绑定。
+type bindRevocationGate interface {
+	BindRevoked(ctx context.Context, roomID, uid string) (bool, error)
+}
+
+func (g *localGate) BindRevoked(ctx context.Context, roomID, uid string) (bool, error) {
+	if g == nil || g.rooms == nil {
+		return false, nil
+	}
+	return g.rooms.InstanceBindRevoked(ctx, roomID, uid)
+}
+
+func (g *clusterGate) BindRevoked(ctx context.Context, roomID, uid string) (bool, error) {
+	if g == nil || g.loc == nil {
+		return false, nil
+	}
+	return room.LocatorBindRevoked(ctx, g.loc, roomID, uid)
+}

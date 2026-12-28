@@ -179,3 +179,45 @@ func TestEtcdLocatorFailedDeleteKeepsOwnedForReattach(t *testing.T) {
 		t.Fatal("reattach must not rewrite a successfully deleted roomId")
 	}
 }
+
+func TestEtcdLocatorKeepsRevokedBinds(t *testing.T) {
+	kv := newStubLocatorKV()
+	loc := newStubEtcdLocator(t, kv)
+	ctx := context.Background()
+	const roomID = "rid-revoked"
+	if err := loc.PutOwned(ctx, roomID, "room-10", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := loc.PutRevokedBinds(ctx, roomID, "room-10", "alice", []string{"bob"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := loc.PutOwned(ctx, roomID, "room-10", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	kv.drop(locatorKey(roomID))
+	loc.mu.Lock()
+	err := loc.reattachLocked(ctx)
+	loc.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := newStubEtcdLocator(t, kv)
+	if revoked, err := LocatorBindRevoked(ctx, restarted, roomID, "bob"); err != nil || !revoked {
+		t.Fatalf("revoked bind should persist: revoked=%v err=%v", revoked, err)
+	}
+	r := New(newFakeApp("room-10"), "connector", nil)
+	r.SetLocator(restarted)
+	if err := r.rebindOwned(ctx, roomID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.owned.isRevoked(roomID, "bob") {
+		t.Fatal("rebind should restore revoked bind")
+	}
+	if revoked, err := LocatorBindRevoked(ctx, restarted, roomID, "bob"); err != nil || !revoked {
+		t.Fatalf("rebind should keep revoked bind in directory: revoked=%v err=%v", revoked, err)
+	}
+	sid, owner, found, err := restarted.GetOwned(ctx, roomID)
+	if err != nil || !found || sid != "room-10" || owner != "alice" {
+		t.Fatalf("directory owner changed: %q %q %v %v", sid, owner, found, err)
+	}
+}

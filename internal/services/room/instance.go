@@ -130,22 +130,27 @@ func clearSessionLeavePending(s session.Session, roomID string) {
 // 只有玩家已不在标记房间时才清掉陈旧标记并 PushToFront，集群断线读的是 connector 会话。
 // Group 已删除（ErrGroupNotFound）视为不在该房；其他 GroupContainsMember 错误保留标记，避免误丢 leftover 补退。
 // 失败回滚仍由 unbindInstanceMember 留下 SessionInstLeaveRoomID，不得走这条路径。
-func (r *Room) reconcileLeaveMarkerAfterSuccessfulBind(ctx context.Context, s session.Session) {
+// 推送失败时恢复本地标记并返回错误，由调用方回滚本次绑定。
+func (r *Room) reconcileLeaveMarkerAfterSuccessfulBind(ctx context.Context, s session.Session) error {
 	if r == nil || s == nil {
-		return
+		return nil
 	}
 	leaveID := sessionInstLeaveRoomID(s)
 	if leaveID == "" {
-		return
+		return nil
 	}
 	if leaveID != sessionInstRoomID(s) {
 		in, err := r.containsInstanceMember(ctx, leaveID, s.UID())
 		if err != nil || in {
-			return
+			return nil
 		}
 	}
 	_ = s.Set(SessionInstLeaveRoomID, "")
-	_ = s.PushToFront(ctx)
+	if err := pushSession(ctx, s); err != nil {
+		_ = s.Set(SessionInstLeaveRoomID, leaveID)
+		return err
+	}
+	return nil
 }
 
 func (r *Room) serverMismatch(want string) bool {
@@ -199,7 +204,8 @@ func (r *Room) rollbackCreatedRoom(ctx context.Context, roomID, group string) {
 // Create 必须在 rollbackCreatedRoom 之前调用：失败响应不得让客户端收不到 roomId 却仍被 409 挡住。
 // Enter 只退该加入者，不删仍有既有成员的房间。退组失败时仍清本地绑定，并留下 SessionInstLeaveRoomID 供断线补退；房间继续由本进程持有。
 // 成员已不在（ErrMemberNotFound）或 Group 已删除（ErrGroupNotFound）视为已退组，不留补退标记。
-func (r *Room) unbindInstanceMember(ctx context.Context, s session.Session, uid, roomID, group string) {
+// 解绑推送失败时撤销该 uid 对本房的绑定并返回错误，connector 上残留的旧绑定不得再授权。
+func (r *Room) unbindInstanceMember(ctx context.Context, s session.Session, uid, roomID, group string) error {
 	removeErr := r.app.GroupRemoveMember(ctx, group, uid)
 	if r.uidRoom[uid] == roomID {
 		delete(r.uidRoom, uid)
@@ -210,7 +216,7 @@ func (r *Room) unbindInstanceMember(ctx context.Context, s session.Session, uid,
 	} else {
 		clearSessionLeavePending(s, roomID)
 	}
-	_ = s.PushToFront(ctx)
+	return r.pushUnbind(ctx, s, roomID)
 }
 
 // containsInstanceMember 查询玩家是否在实例房 Group 内；Group 已删除（ErrGroupNotFound）视为非成员。
@@ -241,21 +247,30 @@ func (r *Room) clearStaleUID(ctx context.Context, uid string) {
 
 // forgetIfLeft 若会话仍记着某实例房但已不在组内（被踢 / 断线 / 房间已回收），清掉标记以免永久 409。
 // GroupContainsMember 出现 ErrGroupNotFound 以外的错误时保留会话绑定。
-func (r *Room) forgetIfLeft(ctx context.Context, s session.Session) {
+// 清理结果推送失败时恢复本地快照并返回错误，调用方不得继续 Create/Enter。
+func (r *Room) forgetIfLeft(ctx context.Context, s session.Session) error {
 	cur := sessionInstRoomID(s)
 	if cur == "" {
-		return
+		return nil
 	}
 	in, err := r.containsInstanceMember(ctx, cur, s.UID())
 	if err != nil || in {
-		return
+		return nil
 	}
 	if r.uidRoom[s.UID()] == cur {
 		delete(r.uidRoom, s.UID())
 	}
+	serverID := sessionString(s, SessionInstServerID)
+	leaveID := sessionInstLeaveRoomID(s)
 	clearSessionInstanceBind(s)
 	clearSessionLeavePending(s, cur)
-	_ = s.PushToFront(ctx)
+	if err := r.pushUnbind(ctx, s, cur); err != nil {
+		_ = s.Set(SessionInstRoomID, cur)
+		_ = s.Set(SessionInstServerID, serverID)
+		_ = s.Set(SessionInstLeaveRoomID, leaveID)
+		return err
+	}
+	return nil
 }
 
 func (r *Room) lookupServerID(ctx context.Context, roomID string) (string, bool, error) {
@@ -273,6 +288,7 @@ func (r *Room) lookupServerID(ctx context.Context, roomID string) (string, bool,
 // PutOwned 报错、入组失败，或入组后 GroupMembers 失败时：先解开创建者绑定，再删目录键。
 // 删除失败则本进程继续持有该房，不得先丢掉 registry。创建者随后断开只会退组成员，不会删空房（供他人 enter）。
 // 失败回滚若退组也失败，仍留下 SessionInstLeaveRoomID 供断线补退。
+// 会话状态推送到 connector 失败时同样回滚并返回错误。
 func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -284,7 +300,9 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	defer r.instMu.Unlock()
 
 	uid := s.UID()
-	r.forgetIfLeft(ctx, s)
+	if err := r.forgetIfLeft(ctx, s); err != nil {
+		return nil, err
+	}
 	r.clearStaleUID(ctx, uid)
 	if cur := sessionInstRoomID(s); cur != "" {
 		return &CreateResponse{Code: 409, Result: "already in a room"}, nil
@@ -321,7 +339,14 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 	r.uidRoom[uid] = roomID
 	_ = s.Set(SessionInstRoomID, roomID)
 	_ = s.Set(SessionInstServerID, serverID)
-	_ = s.PushToFront(ctx)
+	fail := func(err error) (*CreateResponse, error) {
+		err = withRollbackErr(err, r.unbindInstanceMember(ctx, s, uid, roomID, group))
+		r.rollbackCreatedRoom(ctx, roomID, group)
+		return nil, err
+	}
+	if err := pushSession(ctx, s); err != nil {
+		return fail(err)
+	}
 	if err := s.OnClose(func() {
 		_ = r.app.GroupRemoveMember(context.Background(), group, uid)
 	}); err != nil {
@@ -330,11 +355,11 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 
 	members, err := r.app.GroupMembers(ctx, group)
 	if err != nil {
-		r.unbindInstanceMember(ctx, s, uid, roomID, group)
-		r.rollbackCreatedRoom(ctx, roomID, group)
-		return nil, err
+		return fail(err)
 	}
-	r.reconcileLeaveMarkerAfterSuccessfulBind(ctx, s)
+	if err := r.reconcileLeaveMarkerAfterSuccessfulBind(ctx, s); err != nil {
+		return fail(err)
+	}
 	_ = s.Push("onMembers", &AllMembers{Members: members})
 	return &CreateResponse{
 		Code:     200,
@@ -383,6 +408,7 @@ func (r *Room) Lookup(ctx context.Context, req *LookupReq) (*LookupResponse, err
 // 调用前已绑在该房且仍在组内的成员保留原绑定。
 // 只回滚该加入者；房间与既有成员保持。退组失败时也不丢掉 registry，lookup 仍须对准本进程持有的房间。
 // 失败回滚若退组也失败，仍留下 SessionInstLeaveRoomID 供断线补退。
+// 会话状态推送到 connector 失败时按同样规则回滚并返回错误。
 func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
 	if err != nil {
@@ -401,7 +427,9 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	defer r.instMu.Unlock()
 
 	uid := s.UID()
-	r.forgetIfLeft(ctx, s)
+	if err := r.forgetIfLeft(ctx, s); err != nil {
+		return nil, err
+	}
 	r.clearStaleUID(ctx, uid)
 	if cur := sessionInstRoomID(s); cur != "" && cur != roomID {
 		return &JoinResponse{Code: 409, Result: "already in a room"}, nil
@@ -429,7 +457,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	if !already && len(members) >= r.maxInstanceMembers() {
 		return &JoinResponse{Code: 403, Result: "room full"}, nil
 	}
-	wasBound := sessionInstRoomID(s) == roomID
+	wasBound := sessionInstRoomID(s) == roomID && !r.owned.isRevoked(roomID, uid)
 	if err := r.app.GroupAddMember(ctx, group, uid); err != nil {
 		if !errors.Is(err, constants.ErrMemberAlreadyExists) {
 			return nil, err
@@ -441,7 +469,16 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	serverID := r.app.GetServerID()
 	_ = s.Set(SessionInstRoomID, roomID)
 	_ = s.Set(SessionInstServerID, serverID)
-	_ = s.PushToFront(ctx)
+	// 只有调用前已绑在该房的成员保留绑定；leftover 成员不得仅凭组内关系获得本次新写入的绑定。
+	fail := func(err error) (*JoinResponse, error) {
+		if !reentry {
+			err = withRollbackErr(err, r.unbindInstanceMember(ctx, s, uid, roomID, group))
+		}
+		return nil, err
+	}
+	if err := pushSession(ctx, s); err != nil {
+		return fail(err)
+	}
 
 	// 已绑定成员重复进房不再追加断线回调；leftover 成员重新绑定时仍按新进房处理。
 	if !reentry {
@@ -454,13 +491,14 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 
 	members, err = r.app.GroupMembers(ctx, group)
 	if err != nil {
-		// 只有调用前已绑在该房的成员保留绑定；leftover 成员不得仅凭组内关系获得本次新写入的绑定。
-		if !reentry {
-			r.unbindInstanceMember(ctx, s, uid, roomID, group)
-		}
-		return nil, err
+		return fail(err)
 	}
-	r.reconcileLeaveMarkerAfterSuccessfulBind(ctx, s)
+	if err := r.reconcileLeaveMarkerAfterSuccessfulBind(ctx, s); err != nil {
+		return fail(err)
+	}
+	if err := r.restoreBind(ctx, roomID, uid); err != nil {
+		return fail(err)
+	}
 	_ = s.Push("onMembers", &AllMembers{Members: members})
 	if !reentry {
 		_ = r.app.GroupBroadcast(ctx, r.frontendType, group, "onNewUser", &NewUser{
@@ -474,6 +512,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 // 失败的 Create/Enter 会解开绑定；退组失败时玩家可能仍留在 Group 里，不得仅凭成员关系或已知 roomId 离开，也不得因此回收空房。
 // 省略 roomId 时用会话当前实例房。仅当退出的是会话当前房时清 session。
 // GroupRemoveMember 失败时不得解开绑定或报成功，以便重试 exit 或断线钩子仍能按会话 roomId 退组。
+// 解绑推送到 connector 失败时返回错误并暂不回收空房，重试 exit 完成清理。
 // 显式 exit 且空房时才回收 Group / registry / 目录。owner 进程重启后 uidRoom 不重建，仍绑在该房且仍在组内的会话可以继续 exit。
 func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	s, err := sessionx.RequireSession(ctx)
@@ -512,6 +551,7 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	if err != nil {
 		return nil, err
 	}
+	revoked := r.owned.isRevoked(roomID, uid)
 	if !in {
 		// 已不在组内：若 session 仍记着本房，清掉陈旧标记（幂等 exit），避免永久 409。
 		if cur == roomID {
@@ -520,9 +560,17 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 			}
 			clearSessionInstanceBind(s)
 			clearSessionLeavePending(s, roomID)
-			_ = s.PushToFront(ctx)
+			if err := r.pushUnbind(ctx, s, roomID); err != nil {
+				return nil, err
+			}
+			if revoked {
+				r.reclaimIfEmpty(ctx, roomID)
+			}
 			return &JoinResponse{Code: 200, Result: "success"}, nil
 		}
+		return &JoinResponse{Code: 403, Result: "not in room"}, nil
+	}
+	if revoked {
 		return &JoinResponse{Code: 403, Result: "not in room"}, nil
 	}
 	if err := r.app.GroupRemoveMember(ctx, group, uid); err != nil {
@@ -534,7 +582,9 @@ func (r *Room) Exit(ctx context.Context, req *ExitReq) (*JoinResponse, error) {
 	if cur == roomID {
 		clearSessionInstanceBind(s)
 		clearSessionLeavePending(s, roomID)
-		_ = s.PushToFront(ctx)
+		if err := r.pushUnbind(ctx, s, roomID); err != nil {
+			return nil, err
+		}
 	}
 	r.reclaimIfEmpty(ctx, roomID)
 	return &JoinResponse{Code: 200, Result: "success"}, nil
@@ -581,6 +631,9 @@ func (r *Room) Kick(ctx context.Context, req *KickReq) (*JoinResponse, error) {
 		return &JoinResponse{Code: 404, Result: "room not on this server"}, nil
 	}
 	caller := s.UID()
+	if r.owned.isRevoked(roomID, caller) {
+		return &JoinResponse{Code: 403, Result: "not in room"}, nil
+	}
 	if r.owned.owner(roomID) != caller {
 		return &JoinResponse{Code: 403, Result: "not room owner"}, nil
 	}
@@ -646,12 +699,12 @@ func (r *Room) Say(ctx context.Context, req *SayReq) {
 	}
 	r.instMu.Lock()
 	r.ensureOwned(ctx, roomID)
-	owned := r.owned.has(roomID)
+	uid := s.UID()
+	owned := r.owned.has(roomID) && !r.owned.isRevoked(roomID, uid)
 	r.instMu.Unlock()
 	if !owned {
 		return
 	}
-	uid := s.UID()
 	group := InstanceGroup(roomID)
 	ok, err := r.app.GroupContainsMember(ctx, group, uid)
 	if err != nil || !ok {

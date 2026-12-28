@@ -1,10 +1,15 @@
 package room
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 // roomMeta 本进程实例房权威元数据；owner 为创建者 uid，供踢人鉴权。
+// revoked 记录解绑未能推到 connector 的 uid。
 type roomMeta struct {
-	owner string
+	owner   string
+	revoked map[string]struct{}
 }
 
 // registry 本进程持有的实例房间（权威状态只在 owner 节点）。
@@ -20,7 +25,43 @@ func newRegistry() *registry {
 func (r *registry) put(roomID, owner string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.rooms[roomID] = roomMeta{owner: owner}
+	r.rooms[roomID] = roomMeta{owner: owner, revoked: r.rooms[roomID].revoked}
+}
+
+func (r *registry) isRevoked(roomID, uid string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.rooms[roomID].revoked[uid]
+	return ok
+}
+
+func (r *registry) setRevoked(roomID, uid string, on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	meta, ok := r.rooms[roomID]
+	if !ok {
+		return
+	}
+	if on {
+		if meta.revoked == nil {
+			meta.revoked = make(map[string]struct{})
+		}
+		meta.revoked[uid] = struct{}{}
+	} else {
+		delete(meta.revoked, uid)
+	}
+	r.rooms[roomID] = meta
+}
+
+func (r *registry) revokedList(roomID string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for uid := range r.rooms[roomID].revoked {
+		out = append(out, uid)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // tryPut 在未达 max 时原子登记；已满返回 false。
