@@ -51,9 +51,14 @@ def ensure_block(text: str, name: str, path: Path) -> list[re.Match[str]]:
     return blocks
 
 
+def normalize_line(line: str) -> str:
+    """折叠空白，使 gofmt 对齐后的行仍能匹配。"""
+    return " ".join(line.split())
+
+
 def line_present(body: str, line: str) -> bool:
-    needle = line.strip()
-    return any(ln.strip() == needle for ln in body.splitlines())
+    needle = normalize_line(line)
+    return any(normalize_line(ln) == needle for ln in body.splitlines())
 
 
 def append_line_to_blocks(text: str, name: str, line: str, path: Path) -> tuple[str, bool]:
@@ -401,7 +406,7 @@ def check_collisions(root: Path, name: str, pkg: str, pascal: str, backend_type:
         ("bootstrap", boot),
         ("servertypes", types),
     ):
-        if pkg in imported_names(text):
+        if pkg in imported_names(text) - scaffold_aliases(text):
             problems.append(f"{label} 的 import 本地名已占用 {pkg!r}")
 
     if problems:
@@ -415,6 +420,21 @@ def check_collisions(root: Path, name: str, pkg: str, pascal: str, backend_type:
 def import_alias(pkg: str) -> str:
     """挂载文件里脚手架包的 import 别名，避免被挂载点局部变量遮蔽。"""
     return f"{pkg}svc"
+
+
+SCAFFOLD_ALIAS_RE = re.compile(
+    r'(?m)^[ \t]*(\w+)[ \t]+"github\.com/JINLINBI/pitaya-server/internal/(?:domain|services)/([a-z][a-z0-9_]*)"'
+)
+
+
+def scaffold_aliases(text: str) -> set[str]:
+    """已挂载脚手架服务的 <pkg>svc 别名。新服务自身也用别名，所以包名与这些别名同名不会冲突。"""
+    aliases: set[str] = set()
+    for m in SCAFFOLD_ALIAS_RE.finditer(text):
+        alias, other = m.group(1), m.group(2)
+        if alias == import_alias(other.replace("_", "")):
+            aliases.add(alias)
+    return aliases
 
 
 def add_import(text: str, marker: str, kind: str, name: str, pkg: str, path: Path) -> tuple[str, bool]:

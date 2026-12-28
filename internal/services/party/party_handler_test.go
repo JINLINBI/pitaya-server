@@ -13,6 +13,16 @@ import (
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
 
+const (
+	aliceID = "1"
+	bobID   = "2"
+	carolID = "3"
+	daveID  = "4"
+	erinID  = "5"
+	frankID = "6"
+	otherID = "7"
+)
+
 func boundInRoom(uid, roomID string) context.Context {
 	ctx := handlertest.Bound(uid)
 	s, _ := ctx.Value(constants.SessionCtxKey).(session.Session)
@@ -88,6 +98,7 @@ func setupParty(t *testing.T) (*Handler, *fakeGate, *fakePush) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	handlertest.UseAccounts(t, st.Accounts, aliceID, bobID, carolID, daveID, erinID, frankID, otherID)
 	gate := newFakeGate()
 	push := &fakePush{}
 	h := New(Deps{
@@ -105,7 +116,7 @@ func TestPartyHandlerRequiresBind(t *testing.T) {
 	if resp, err := h.Create(unbound); err != nil || resp.Code != 401 {
 		t.Fatalf("unbound create: %+v err=%v", resp, err)
 	}
-	if resp, err := h.Invite(unbound, &InviteReq{UID: "bob"}); err != nil || resp.Code != 401 {
+	if resp, err := h.Invite(unbound, &InviteReq{UID: bobID}); err != nil || resp.Code != 401 {
 		t.Fatalf("unbound invite: %+v err=%v", resp, err)
 	}
 	if resp, err := h.Accept(unbound, &AcceptReq{PartyID: "p1"}); err != nil || resp.Code != 401 {
@@ -129,21 +140,21 @@ func TestCreateInviteAcceptEnter(t *testing.T) {
 		t.Fatalf("unbound: %+v err=%v", unauth, err)
 	}
 
-	alice := handlertest.Bound("alice")
+	alice := handlertest.Bound(aliceID)
 	created, err := h.Create(alice)
-	if err != nil || created.Code != 200 || created.LeaderID != "alice" || created.PartyID == "" {
+	if err != nil || created.Code != 200 || created.LeaderID != aliceID || created.PartyID == "" {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
 
-	inv, err := h.Invite(alice, &InviteReq{UID: "bob"})
+	inv, err := h.Invite(alice, &InviteReq{UID: bobID})
 	if err != nil || inv.Code != 200 || inv.PartyID != created.PartyID {
 		t.Fatalf("invite: %+v err=%v", inv, err)
 	}
-	if push.route != "onPartyInvite" || len(push.uids) != 1 || push.uids[0] != "bob" {
+	if push.route != "onPartyInvite" || len(push.uids) != 1 || push.uids[0] != bobID {
 		t.Fatalf("invite push: %+v", push)
 	}
 
-	bob := handlertest.Bound("bob")
+	bob := handlertest.Bound(bobID)
 	acc, err := h.Accept(bob, &AcceptReq{PartyID: created.PartyID})
 	if err != nil || acc.Code != 200 || len(acc.Members) != 2 {
 		t.Fatalf("accept: %+v err=%v", acc, err)
@@ -154,12 +165,12 @@ func TestCreateInviteAcceptEnter(t *testing.T) {
 		t.Fatalf("get: %+v err=%v", got, err)
 	}
 
-	gate.put("room-1", "room-10", "alice")
-	ent, err := h.Enter(boundInRoom("alice", "room-1"), &EnterReq{RoomID: "room-1"})
+	gate.put("room-1", "room-10", aliceID)
+	ent, err := h.Enter(boundInRoom(aliceID, "room-1"), &EnterReq{RoomID: "room-1"})
 	if err != nil || ent.Code != 200 || ent.RoomID != "room-1" || ent.ServerID != "room-10" {
 		t.Fatalf("enter: %+v err=%v", ent, err)
 	}
-	if push.route != "onPartyRoom" || len(push.uids) != 1 || push.uids[0] != "bob" {
+	if push.route != "onPartyRoom" || len(push.uids) != 1 || push.uids[0] != bobID {
 		t.Fatalf("room push: %+v", push)
 	}
 
@@ -180,7 +191,7 @@ func TestCreateInviteAcceptEnter(t *testing.T) {
 
 func TestPartyRejects(t *testing.T) {
 	h, gate, _ := setupParty(t)
-	alice := handlertest.Bound("alice")
+	alice := handlertest.Bound(aliceID)
 	created, err := h.Create(alice)
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -190,40 +201,40 @@ func TestPartyRejects(t *testing.T) {
 		t.Fatalf("dup create: %+v err=%v", dup, err)
 	}
 
-	if inv, err := h.Invite(alice, &InviteReq{UID: "bob"}); err != nil || inv.Code != 200 {
+	if inv, err := h.Invite(alice, &InviteReq{UID: bobID}); err != nil || inv.Code != 200 {
 		t.Fatalf("invite bob: %+v err=%v", inv, err)
 	}
-	if acc, err := h.Accept(handlertest.Bound("bob"), &AcceptReq{PartyID: created.PartyID}); err != nil || acc.Code != 200 {
+	if acc, err := h.Accept(handlertest.Bound(bobID), &AcceptReq{PartyID: created.PartyID}); err != nil || acc.Code != 200 {
 		t.Fatalf("bob accept: %+v err=%v", acc, err)
 	}
-	if dupBob, err := h.Create(handlertest.Bound("bob")); err != nil || dupBob.Code != 409 {
+	if dupBob, err := h.Create(handlertest.Bound(bobID)); err != nil || dupBob.Code != 409 {
 		t.Fatalf("bob already in party: %+v err=%v", dupBob, err)
 	}
 
-	other, err := h.Create(handlertest.Bound("frank"))
+	other, err := h.Create(handlertest.Bound(frankID))
 	if err != nil || other.Code != 200 {
 		t.Fatalf("frank create: %+v err=%v", other, err)
 	}
-	busy, err := h.Invite(alice, &InviteReq{UID: "frank"})
+	busy, err := h.Invite(alice, &InviteReq{UID: frankID})
 	if err != nil || busy.Code != 409 || busy.Msg != "already in a party" {
 		t.Fatalf("invite busy: %+v err=%v", busy, err)
 	}
 
-	if inv, err := h.Invite(alice, &InviteReq{UID: "carol"}); err != nil || inv.Code != 200 {
+	if inv, err := h.Invite(alice, &InviteReq{UID: carolID}); err != nil || inv.Code != 200 {
 		t.Fatalf("invite carol: %+v err=%v", inv, err)
 	}
-	noInv, err := h.Accept(handlertest.Bound("dave"), &AcceptReq{PartyID: created.PartyID})
+	noInv, err := h.Accept(handlertest.Bound(daveID), &AcceptReq{PartyID: created.PartyID})
 	if err != nil || noInv.Code != 403 || noInv.Msg != "no invite" {
 		t.Fatalf("no invite: %+v err=%v", noInv, err)
 	}
 
-	memberLead, err := h.Invite(handlertest.Bound("bob"), &InviteReq{UID: "erin"})
+	memberLead, err := h.Invite(handlertest.Bound(bobID), &InviteReq{UID: erinID})
 	if err != nil || memberLead.Code != 403 || memberLead.Msg != "not party leader" {
 		t.Fatalf("bob invite: %+v err=%v", memberLead, err)
 	}
 
-	gate.put("room-1", "room-10", "other")
-	notOwner, err := h.Enter(boundInRoom("alice", "room-1"), &EnterReq{RoomID: "room-1"})
+	gate.put("room-1", "room-10", otherID)
+	notOwner, err := h.Enter(boundInRoom(aliceID, "room-1"), &EnterReq{RoomID: "room-1"})
 	if err != nil || notOwner.Code != 403 || notOwner.Msg != "not room owner" {
 		t.Fatalf("not owner: %+v err=%v", notOwner, err)
 	}
@@ -235,11 +246,11 @@ func TestPartyRejects(t *testing.T) {
 
 func TestEnterGoneRoom(t *testing.T) {
 	h, gate, _ := setupParty(t)
-	alice := handlertest.Bound("alice")
+	alice := handlertest.Bound(aliceID)
 	if created, err := h.Create(alice); err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
-	gate.put("room-1", "room-10", "alice")
+	gate.put("room-1", "room-10", aliceID)
 	gate.drop("room-1")
 	ent, err := h.Enter(alice, &EnterReq{RoomID: "room-1"})
 	if err != nil || ent.Code != 404 || ent.Msg != "room not found" {

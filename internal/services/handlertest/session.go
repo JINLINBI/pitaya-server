@@ -18,7 +18,7 @@ func (nopEntity) Kick(context.Context) error { return nil }
 func (nopEntity) Close() error               { return nil }
 
 // Bound 返回带已 Bind UID 的请求上下文。
-// 未安装账户门时安装 AllowAllGate，让非数字测试 UID 通过复查。
+// 先调用 UseAccounts 时，会话经过真实账户复查；未安装账户门时安装 AllowAllGate。
 func Bound(uid string) context.Context {
 	sessionx.SetAccountGateIfNil(sessionx.AllowAllGate{})
 	pool := session.NewSessionPool()

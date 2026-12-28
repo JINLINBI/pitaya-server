@@ -35,6 +35,8 @@ make verify
 | `make sqlite-backup` / `sqlite-restore` | SQLite 备份 / 恢复 |
 | `make clean` | down -v + 清理 bin |
 
+CI 的 `cluster-smoke` 任务会拉起双 room compose 集群，运行双 room 与实例房烟雾。`CLUSTER_SMOKE_UP=0 make dual-room-smoke` 复用已启动的集群。
+
 可选：复制 `.env.example` 为 `.env`，统一改 `AUTH_JWT_SECRET`（所有服务必须一致）。
 
 ## 模块开关

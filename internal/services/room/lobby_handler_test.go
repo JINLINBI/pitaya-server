@@ -7,6 +7,11 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/services/handlertest"
 )
 
+const (
+	aliceID = "1"
+	bobID   = "2"
+)
+
 func TestLobbyJoinMessageRequiresBind(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
@@ -26,7 +31,8 @@ func TestLobbyJoinMessageRequiresBind(t *testing.T) {
 		t.Fatalf("unbound message should not broadcast, got %d", app.broadcastCount("onMessage"))
 	}
 
-	ctx, sess := boundStub("alice")
+	handlertest.UseMemoryAccounts(t, aliceID)
+	ctx, sess := boundStub(aliceID)
 	if err := sess.Set("username", "Alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +41,7 @@ func TestLobbyJoinMessageRequiresBind(t *testing.T) {
 		t.Fatalf("join: %+v err=%v", joined, err)
 	}
 	members, err := app.GroupMembers(ctx, LobbyGroup)
-	if err != nil || len(members) != 1 || members[0] != "alice" {
+	if err != nil || len(members) != 1 || members[0] != aliceID {
 		t.Fatalf("lobby members: %v err=%v", members, err)
 	}
 
@@ -65,12 +71,13 @@ func TestLobbyMessageRejectsBoundNotJoined(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.Init()
 
-	ctx, _ := boundStub("alice")
+	handlertest.UseMemoryAccounts(t, aliceID)
+	ctx, _ := boundStub(aliceID)
 	r.Message(ctx, &UserMessage{Name: "spoof", Content: "not in lobby"})
 	if app.broadcastCount("onMessage") != 0 {
 		t.Fatalf("bound but not joined should not broadcast, got %d", app.broadcastCount("onMessage"))
 	}
-	in, err := app.GroupContainsMember(ctx, LobbyGroup, "alice")
+	in, err := app.GroupContainsMember(ctx, LobbyGroup, aliceID)
 	if err != nil || in {
 		t.Fatalf("message must not auto-join lobby in=%v err=%v", in, err)
 	}
@@ -81,7 +88,8 @@ func TestLobbyMessageSucceedsWhenJoined(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.Init()
 
-	ctx, sess := boundStub("alice")
+	handlertest.UseMemoryAccounts(t, aliceID)
+	ctx, sess := boundStub(aliceID)
 	if err := sess.Set("username", "Alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +103,7 @@ func TestLobbyMessageSucceedsWhenJoined(t *testing.T) {
 		t.Fatalf("joined message broadcasts=%d", app.broadcastCount("onMessage"))
 	}
 
-	if err := app.GroupRemoveMember(ctx, LobbyGroup, "alice"); err != nil {
+	if err := app.GroupRemoveMember(ctx, LobbyGroup, aliceID); err != nil {
 		t.Fatal(err)
 	}
 	r.Message(ctx, &UserMessage{Content: "after leave"})
@@ -109,14 +117,15 @@ func TestLobbyJoinGroupMembersFailDoesNotLeaveMember(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.Init()
 
-	ctx, _ := boundStub("alice")
+	handlertest.UseMemoryAccounts(t, aliceID)
+	ctx, _ := boundStub(aliceID)
 	app.membersErr = errString("group members failed")
-	app.membersFailIfPresent = "alice"
+	app.membersFailIfPresent = aliceID
 	joined, err := r.Join(ctx)
 	if err == nil {
 		t.Fatalf("join should fail when GroupMembers fails after add: %+v", joined)
 	}
-	in, err := app.GroupContainsMember(context.Background(), LobbyGroup, "alice")
+	in, err := app.GroupContainsMember(context.Background(), LobbyGroup, aliceID)
 	if err != nil || in {
 		t.Fatalf("failed Join must not leave the player in the lobby in=%v err=%v", in, err)
 	}
@@ -127,7 +136,7 @@ func TestLobbyJoinGroupMembersFailDoesNotLeaveMember(t *testing.T) {
 	if err != nil || retry.Code != 200 {
 		t.Fatalf("retry join after failed Join: %+v err=%v", retry, err)
 	}
-	in, err = app.GroupContainsMember(context.Background(), LobbyGroup, "alice")
+	in, err = app.GroupContainsMember(context.Background(), LobbyGroup, aliceID)
 	if err != nil || !in {
 		t.Fatalf("successful retry must join lobby in=%v err=%v", in, err)
 	}
@@ -160,7 +169,8 @@ func TestLobbyJoinGroupMembersFailKeepsExistingMember(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.Init()
 
-	ctx, _ := boundStub("alice")
+	handlertest.UseMemoryAccounts(t, aliceID)
+	ctx, _ := boundStub(aliceID)
 	joined, err := r.Join(ctx)
 	if err != nil || joined.Code != 200 {
 		t.Fatalf("join: %+v err=%v", joined, err)
@@ -171,7 +181,7 @@ func TestLobbyJoinGroupMembersFailKeepsExistingMember(t *testing.T) {
 	if err != app.err {
 		t.Fatalf("rejoin should fail when GroupMembers fails after add: %+v err=%v", again, err)
 	}
-	in, err := app.GroupContainsMember(context.Background(), LobbyGroup, "alice")
+	in, err := app.GroupContainsMember(context.Background(), LobbyGroup, aliceID)
 	if err != nil || !in {
 		t.Fatalf("failed rejoin must not remove an existing lobby member in=%v err=%v", in, err)
 	}
@@ -203,7 +213,7 @@ func TestInstanceRoutesRequireBind(t *testing.T) {
 	if err != nil || ex.Code != 401 {
 		t.Fatalf("unbound exit: %+v err=%v", ex, err)
 	}
-	kick, err := r.Kick(unbound, &KickReq{RoomID: "room-1", UID: "bob"})
+	kick, err := r.Kick(unbound, &KickReq{RoomID: "room-1", UID: bobID})
 	if err != nil || kick.Code != 401 {
 		t.Fatalf("unbound kick: %+v err=%v", kick, err)
 	}

@@ -13,12 +13,18 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/store"
 )
 
+const (
+	player1ID = "1"
+	player2ID = "2"
+)
+
 func handlerWithInventory(t *testing.T, allowGrant bool) *Handler {
 	t.Helper()
 	st, err := store.OpenMemory()
 	if err != nil {
 		t.Fatal(err)
 	}
+	handlertest.UseAccounts(t, st.Accounts, player1ID, player2ID)
 	dir := t.TempDir()
 	global := `[
   {
@@ -61,7 +67,7 @@ func TestInventoryHandlerRequiresBindGrantListConsume(t *testing.T) {
 		t.Fatalf("unbound consume: %+v err=%v", resp, err)
 	}
 
-	ctx := handlertest.Bound("player-1")
+	ctx := handlertest.Bound(player1ID)
 	granted, err := h.Grant(ctx, &GrantReq{ItemID: 2001, Quantity: 4})
 	if err != nil || granted.Code != 200 || granted.Quantity != 4 {
 		t.Fatalf("grant: %+v err=%v", granted, err)
@@ -70,7 +76,7 @@ func TestInventoryHandlerRequiresBindGrantListConsume(t *testing.T) {
 	if err != nil || listed.Code != 200 || len(listed.Stacks) != 1 || listed.Stacks[0].Quantity != 4 {
 		t.Fatalf("list: %+v err=%v", listed, err)
 	}
-	other, err := h.List(handlertest.Bound("player-2"))
+	other, err := h.List(handlertest.Bound(player2ID))
 	if err != nil || other.Code != 200 || len(other.Stacks) != 0 {
 		t.Fatalf("other player: %+v err=%v", other, err)
 	}
@@ -82,11 +88,11 @@ func TestInventoryHandlerRequiresBindGrantListConsume(t *testing.T) {
 
 func TestInventoryHandlerGrantDisabled(t *testing.T) {
 	h := handlerWithInventory(t, false)
-	resp, err := h.Grant(handlertest.Bound("player-1"), &GrantReq{ItemID: 2001, Quantity: 1})
+	resp, err := h.Grant(handlertest.Bound(player1ID), &GrantReq{ItemID: 2001, Quantity: 1})
 	if err != nil || resp.Code != 403 || resp.Msg != "client grant disabled" {
 		t.Fatalf("grant disabled: %+v err=%v", resp, err)
 	}
-	listed, err := h.List(handlertest.Bound("player-1"))
+	listed, err := h.List(handlertest.Bound(player1ID))
 	if err != nil || listed.Code != 200 || len(listed.Stacks) != 0 {
 		t.Fatalf("list after disabled grant: %+v err=%v", listed, err)
 	}
