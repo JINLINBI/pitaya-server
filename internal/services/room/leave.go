@@ -36,8 +36,7 @@ func removeFrontendSessionGroups(app groupMemberRemover, s session.Session) {
 	ctx := context.Background()
 	_ = app.GroupRemoveMember(ctx, LobbyGroup, uid)
 	seen := map[string]struct{}{}
-	for _, key := range []string{SessionInstRoomID, SessionInstLeaveRoomID} {
-		roomID := sessionString(s, key)
+	for _, roomID := range append([]string{sessionString(s, SessionInstRoomID)}, sessionLeavePending(s)...) {
 		if roomID == "" {
 			continue
 		}
@@ -53,7 +52,7 @@ func removeFrontendSessionGroups(app groupMemberRemover, s session.Session) {
 // 集群 room backend 不能使用 session.OnClose（ErrOnCloseBackend），成员清理必须在 connector 完成。
 // 同时清理大厅 lobby 与会话上记录的实例房成员；**不**删除空的 inst Group，
 // 以便 create 后客户端断开仍保留房间供他人 enter（空房由 owner 进程 Exit / Create 容量回收）。
-// 若当前房绑定已解开但退组尚未成功，仍按 SessionInstLeaveRoomID 补退。
+// 若当前房绑定已解开但退组尚未成功，仍按 SessionInstLeaveRoomID 与 SessionInstLeaveRoomIDs 补退全部待退房间。
 // 成功 Create/Enter 后，若玩家已不在补退标记指向的旧房，会清掉该陈旧标记；仍是 leftover 成员时保留，断线继续补退。
 // appPtr 在 Build 后赋值；关闭时若尚未 Build 则跳过。
 func AttachFrontendLeaveHook(pool session.SessionPool, appPtr *pitaya.Pitaya) {

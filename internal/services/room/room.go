@@ -91,6 +91,7 @@ type Room struct {
 	keepOnce         sync.Once
 	frontendSessions sessionByUID      // 单体 frontend 会话池；成功 kick 后清目标绑定
 	targetBinds      TargetBindClearer // 集群：向 connector 清目标会话绑定
+	leftoverRetry    leftoverRetry
 }
 
 // RateLimitedPush 聊天被限流时推给发送方的错误。

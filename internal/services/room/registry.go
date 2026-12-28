@@ -7,9 +7,11 @@ import (
 
 // roomMeta 本进程实例房权威元数据；owner 为创建者 uid，供踢人鉴权。
 // revoked 记录解绑未能推到 connector 的 uid；值为 true 表示由真实 Exit 退组后留下。
+// leftovers 记录失败回滚后仍留在 Group 里的 uid，只保存在 owner 内存。
 type roomMeta struct {
-	owner   string
-	revoked map[string]bool
+	owner     string
+	revoked   map[string]bool
+	leftovers map[string]struct{}
 }
 
 // registry 本进程持有的实例房间（权威状态只在 owner 节点）。
@@ -25,7 +27,58 @@ func newRegistry() *registry {
 func (r *registry) put(roomID, owner string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.rooms[roomID] = roomMeta{owner: owner, revoked: r.rooms[roomID].revoked}
+	prev := r.rooms[roomID]
+	r.rooms[roomID] = roomMeta{owner: owner, revoked: prev.revoked, leftovers: prev.leftovers}
+}
+
+func (r *registry) addLeftover(roomID, uid string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	meta, ok := r.rooms[roomID]
+	if !ok {
+		return
+	}
+	if meta.leftovers == nil {
+		meta.leftovers = make(map[string]struct{})
+	}
+	meta.leftovers[uid] = struct{}{}
+	r.rooms[roomID] = meta
+}
+
+func (r *registry) dropLeftover(roomID, uid string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.rooms[roomID].leftovers, uid)
+}
+
+func (r *registry) isLeftover(roomID, uid string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.rooms[roomID].leftovers[uid]
+	return ok
+}
+
+func (r *registry) hasLeftovers(roomID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.rooms[roomID].leftovers) > 0
+}
+
+type leftoverMember struct {
+	roomID string
+	uid    string
+}
+
+func (r *registry) allLeftovers() []leftoverMember {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []leftoverMember
+	for roomID, meta := range r.rooms {
+		for uid := range meta.leftovers {
+			out = append(out, leftoverMember{roomID: roomID, uid: uid})
+		}
+	}
+	return out
 }
 
 func (r *registry) isRevoked(roomID, uid string) bool {

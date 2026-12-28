@@ -166,6 +166,14 @@ func (f *fakeApp) broadcastCount(route string) int {
 			n++
 		}
 	}
+	// 有 leftover 成员时，实例房广播改为只推给其余成员。
+	if route == "onMessage" || route == "onNewUser" || route == "onMembers" {
+		for _, p := range f.pushes {
+			if p.route == route {
+				n++
+			}
+		}
+	}
 	return n
 }
 
