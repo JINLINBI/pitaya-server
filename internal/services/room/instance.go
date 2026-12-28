@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -237,11 +238,19 @@ func (r *Room) reclaimIfEmpty(ctx context.Context, roomID string) {
 	}
 	if r.loc != nil {
 		if err := r.loc.Delete(ctx, roomID); err != nil {
+			log.Printf("room: reclaim %s delete directory key failed: %v", roomID, err)
 			return
 		}
 	}
-	_ = r.app.GroupDelete(ctx, group)
+	r.deleteInstanceGroup(ctx, "reclaim", group)
 	r.owned.remove(roomID)
+}
+
+// deleteInstanceGroup 删除实例房 Group；失败只记日志，Group 已不存在视为成功。
+func (r *Room) deleteInstanceGroup(ctx context.Context, op, group string) {
+	if err := r.app.GroupDelete(ctx, group); err != nil && !errors.Is(err, constants.ErrGroupNotFound) {
+		log.Printf("room: %s delete group %s failed: %v", op, group, err)
+	}
 }
 
 func (r *Room) reclaimEmptyOwned(ctx context.Context) {
@@ -256,10 +265,11 @@ func (r *Room) reclaimEmptyOwned(ctx context.Context) {
 func (r *Room) rollbackCreatedRoom(ctx context.Context, roomID, group string) {
 	if r.loc != nil {
 		if err := r.loc.Delete(ctx, roomID); err != nil {
+			log.Printf("room: rollback %s delete directory key failed: %v", roomID, err)
 			return
 		}
 	}
-	_ = r.app.GroupDelete(ctx, group)
+	r.deleteInstanceGroup(ctx, "rollback", group)
 	r.owned.remove(roomID)
 }
 
@@ -388,7 +398,7 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 		return nil, err
 	}
 	if !r.owned.tryPut(roomID, uid, r.maxRoomsPerProcess()) {
-		_ = r.app.GroupDelete(ctx, group)
+		r.deleteInstanceGroup(ctx, "create capacity", group)
 		return &CreateResponse{Code: 503, Result: "room capacity reached"}, nil
 	}
 	serverID := r.app.GetServerID()
@@ -414,7 +424,7 @@ func (r *Room) Create(ctx context.Context, _ *CreateReq) (*CreateResponse, error
 		return fail(err)
 	}
 	if err := s.OnClose(func() {
-		_ = r.app.GroupRemoveMember(context.Background(), group, uid)
+		leaveGroupOnClose(r.app, group, uid)
 	}); err != nil {
 		_ = err
 	}
@@ -552,7 +562,7 @@ func (r *Room) Enter(ctx context.Context, req *EnterReq) (*JoinResponse, error) 
 	// 已绑定成员重复进房不再追加断线回调；leftover 成员重新绑定时仍按新进房处理。
 	if !reentry {
 		if err := s.OnClose(func() {
-			_ = r.app.GroupRemoveMember(context.Background(), group, uid)
+			leaveGroupOnClose(r.app, group, uid)
 		}); err != nil {
 			_ = err
 		}

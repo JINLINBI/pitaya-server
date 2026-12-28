@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -167,7 +168,9 @@ func (r *Room) maxChatLen() int {
 // Init 创建大厅 group，并按目录恢复本进程实例房。
 // Recover 失败时 panic，避免进程在未恢复实例房的情况下继续接请求。
 func (r *Room) Init() {
-	_ = r.app.GroupCreate(context.Background(), groupName)
+	if err := r.app.GroupCreate(context.Background(), groupName); err != nil && !errors.Is(err, constants.ErrGroupAlreadyExists) {
+		log.Printf("room: create lobby group %s failed: %v", groupName, err)
+	}
 	if err := r.Recover(context.Background()); err != nil {
 		panic(fmt.Sprintf("room recover: %v", err))
 	}
@@ -212,7 +215,7 @@ func (r *Room) Join(ctx context.Context) (*JoinResponse, error) {
 	// 已成功加入大厅的玩家重复 Join 不再追加断线回调；leftover 成员重试仍按新加入处理。
 	if !rejoin {
 		if err := s.OnClose(func() {
-			_ = r.app.GroupRemoveMember(context.Background(), groupName, uid)
+			leaveGroupOnClose(r.app, groupName, uid)
 		}); err != nil {
 			// 忽略 ErrOnCloseBackend；其它错误也不阻断进房。
 			_ = err
