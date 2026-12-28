@@ -3,7 +3,6 @@ package mailbox
 import (
 	"context"
 	"errors"
-	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -11,6 +10,7 @@ import (
 	"testing"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	"github.com/JINLINBI/pitaya-server/internal/platform/db"
 	"gorm.io/gorm"

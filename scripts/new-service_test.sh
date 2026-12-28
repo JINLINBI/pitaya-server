@@ -32,12 +32,14 @@ cp -r data/cfg "$BACKUP/data_cfg"
 LUBAN_PROBE="xz_luban"
 LUBAN_DOMAIN="internal/domain/${LUBAN_PROBE}"
 LUBAN_SVC="internal/services/${LUBAN_PROBE}"
-LUBAN_GROUP="xzlubangroup"
+# 单字母 d 曾与挂载片段里的局部变量重名。
+LUBAN_GROUP="d"
 LUBAN_GROUP_SVC="internal/services/${LUBAN_GROUP}"
 
 cleanup() {
   rm -rf "$DOMAIN" "$SVC" "$TYPE_DOMAIN" "$TYPE_SVC" "$GROUP_SVC"
   rm -rf "$LUBAN_DOMAIN" "$LUBAN_SVC" "$LUBAN_GROUP_SVC"
+  rm -rf internal/domain/modules internal/services/modules
   rm -rf gen/cfg data/cfg
   cp -r "$BACKUP/gen_cfg" gen/cfg
   cp -r "$BACKUP/data_cfg" data/cfg
@@ -195,6 +197,20 @@ echo "== 默认脚手架不生成 Luban 表 =="
 diff -r "$BACKUP/gen_cfg" gen/cfg
 diff -r "$BACKUP/data_cfg" data/cfg
 
+echo "== 挂载冲突在写盘前拒绝 =="
+for flags in "" "--luban" "--kind group --luban" "--no-wire --luban" "--dry-run"; do
+  # shellcheck disable=SC2086
+  if ./scripts/new-service.sh modules $flags >/tmp/new-service-precheck.txt 2>&1; then
+    echo "错误: 期望拒绝 modules $flags" >&2
+    exit 1
+  fi
+  grep -q "标识冲突" /tmp/new-service-precheck.txt
+  test ! -e internal/domain/modules
+  test ! -e internal/services/modules
+  diff -r "$BACKUP/gen_cfg" gen/cfg
+  diff -r "$BACKUP/data_cfg" data/cfg
+done
+
 echo "== --luban 生成并接入 Luban 表 =="
 if ./scripts/new-service.sh item --luban --no-wire >/tmp/new-service-luban-conflict.txt 2>&1; then
   echo "错误: 期望拒绝与 TbItem 冲突的 Luban 表" >&2
@@ -210,7 +226,8 @@ grep -Eq '"tbxzluban": +"'"${LUBAN_PROBE}"'"' gen/cfg/load.go
 grep -q "t.TbXzLuban" "${LUBAN_DOMAIN}/table.go"
 ./scripts/new-service.sh "$LUBAN_GROUP" --kind group --luban --no-wire >/dev/null
 ./scripts/new-service.sh "$LUBAN_GROUP" --kind group --wire-only >/dev/null
-grep -q "d.Cfg = platform.Cfg.Get" cmd/server/main.go
+grep -q "h := d.New(groupDeps)" cmd/server/main.go
+grep -q "groupDeps.Cfg = platform.Cfg.Get" cmd/server/main.go
 if ./scripts/new-service.sh "$LUBAN_PROBE" --luban --wire-only >/dev/null 2>&1; then
   echo "错误: 期望拒绝 --luban --wire-only" >&2
   exit 1

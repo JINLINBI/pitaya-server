@@ -939,8 +939,11 @@ if [[ "$WIRE_ONLY" -eq 1 ]]; then
     exit 1
   fi
 else
+  # 写盘前先做挂载校验，被拒绝的名字不留下任何文件。
   if [[ "$LUBAN" -eq 1 ]]; then
     run_wire luban-check
+  else
+    run_wire check
   fi
   if [[ "$KIND" == "group" ]]; then
     generate_group_stubs

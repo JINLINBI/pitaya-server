@@ -39,7 +39,7 @@ Luban JSON 落在 `data/cfg`（`LUBAN_DATA_DIR`），运行时由 `internal/plat
 
 加载时各表 `Validate()`：**任一字段非法或整表为空则拒绝**；`Manager.Reload` 失败时**保留旧表**（fail-closed）。`shop` 模块开启时缺少 `tbshop.json` 会拒绝加载，启动、Reload 与集群快照都适用。只有关闭 `shop`（`modules.shop: false` 或 `PITAYA_MODULE_SHOP=0`）时才允许缺失，并加载为空商店目录；文件存在但空/非法仍拒绝。集群各进程应使用相同的模块开关。升级前只有 global + item 的集群快照需先补上 `tbshop.json`。`summary` 含 `item_count`、`shop_count` 与实例房上限，便于核对目录行数。
 
-扩表：改 `data/cfg/*.json` + `gen/cfg`（有 Luban 时跑 `scripts/gen_luban.sh`），并补校验与域读取。新服务可用 `make new-service NAME=... LUBAN=1` 生成一张多行表，缺表规则与 `tbshop` 相同。
+扩表：改 `data/cfg/*.json` + `gen/cfg`（有 Luban 时跑 `scripts/gen_luban.sh`），并补校验与域读取。新服务可用 `make new-service NAME=... LUBAN=1` 生成一张多行表，缺表规则与 `tbshop` 相同。集群已有存储快照时，新增表必须先进入该快照：在旧版本进程的 `LUBAN_DATA_DIR` 放入新文件并 reload，再升级到包含新表的版本，否则启动时的快照校验会失败。
 
 ## 本机热更
 

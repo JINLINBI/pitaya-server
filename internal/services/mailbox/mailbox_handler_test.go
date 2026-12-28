@@ -2,13 +2,13 @@ package mailbox
 
 import (
 	"context"
-	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	acctdomain "github.com/JINLINBI/pitaya-server/internal/domain/account"
 	friendsdomain "github.com/JINLINBI/pitaya-server/internal/domain/friends"
 	invdomain "github.com/JINLINBI/pitaya-server/internal/domain/inventory"

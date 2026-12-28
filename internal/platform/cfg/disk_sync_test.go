@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"github.com/JINLINBI/pitaya-server/internal/health"
 )
 

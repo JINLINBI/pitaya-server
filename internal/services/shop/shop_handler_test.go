@@ -1,13 +1,13 @@
 package shop
 
 import (
-	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	invdomain "github.com/JINLINBI/pitaya-server/internal/domain/inventory"
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/shop"
 	"github.com/JINLINBI/pitaya-server/internal/services/handlertest"

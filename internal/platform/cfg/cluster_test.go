@@ -3,11 +3,12 @@ package cfgmgr
 import (
 	"context"
 	"encoding/json"
-	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 )
 
 const tighterCfg = `[

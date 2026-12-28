@@ -2,12 +2,13 @@ package cfgmgr
 
 import (
 	"context"
-	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
-	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 )
 
 func writeGlobal(t *testing.T, dir string, raw string) {

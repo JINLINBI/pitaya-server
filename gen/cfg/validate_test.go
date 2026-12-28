@@ -1,10 +1,11 @@
 package cfg
 
 import (
-	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/JINLINBI/pitaya-server/internal/cfgtest"
 )
 
 func TestGlobalConfigValidate(t *testing.T) {

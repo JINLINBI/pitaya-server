@@ -576,12 +576,13 @@ def wire_server_group(root: Path, name: str, pkg: str, pascal: str, backend_type
 
     deps_go = root / "internal/services" / name / "deps.go"
     if deps_go.is_file() and re.search(r"\bCfg\s+func\(\) \*gencfg\.Tables", read(deps_go)):
+        # 局部名含大写字母，不会遮蔽全小写的服务包名。
         new_handler = (
-            f'\td := {pkg}.Deps{{App: app, FrontendType: "connector"}}\n'
+            f'\tgroupDeps := {pkg}.Deps{{App: app, FrontendType: "connector"}}\n'
             f"\tif platform != nil && platform.Cfg != nil {{\n"
-            f"\t\td.Cfg = platform.Cfg.Get\n"
+            f"\t\tgroupDeps.Cfg = platform.Cfg.Get\n"
             f"\t}}\n"
-            f"\th := {pkg}.New(d)\n"
+            f"\th := {pkg}.New(groupDeps)\n"
         )
     else:
         new_handler = f'\th := {pkg}.New({pkg}.Deps{{App: app, FrontendType: "connector"}})\n'
@@ -695,8 +696,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="脚手架：挂载业务服务到 store/bootstrap/cmd")
     ap.add_argument(
         "mode",
-        choices=["apply", "dry-run", "luban-check", "luban"],
-        help="apply 写盘；dry-run 只打印 diff；luban-check/luban 检查并接入 Luban 表",
+        choices=["apply", "dry-run", "check", "luban-check", "luban"],
+        help="apply 写盘；dry-run 只打印 diff；check 只校验挂载；luban-check/luban 检查并接入 Luban 表",
     )
     ap.add_argument("--root", required=True, help="仓库根目录")
     ap.add_argument("--name", required=True, help="服务名（目录名，可含下划线）")
@@ -723,21 +724,14 @@ def main() -> None:
         backend_type = name
     if kind == "group" and backend_type == "account":
         fail("--kind group 不能挂到 account")
-    if args.mode == "luban-check":
-        check_luban(root, pkg, pascal)
-        return
     if args.mode == "luban":
         wire_luban(root, name, pkg, pascal)
         return
     backend_type = validate_backend_type(root, name, backend_type)
 
+    check_collisions(root, name, pkg, pascal, backend_type)
     if args.mode == "luban-check":
         check_luban(root, pkg, pascal)
-        return
-    if args.mode == "luban":
-        wire_luban(root, name, pkg, pascal)
-        return
-    check_collisions(root, name, pkg, pascal, backend_type)
 
     if kind == "group":
         results = [
@@ -755,6 +749,9 @@ def main() -> None:
             wire_servertypes(root, backend_type, need_db=True),
             wire_modules(root, name, backend_type),
         ]
+
+    if args.mode in ("check", "luban-check"):
+        return
 
     any_changed = False
     written: list[Path] = []

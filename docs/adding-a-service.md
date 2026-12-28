@@ -140,7 +140,7 @@ BTA / compose 本切片不加该 workload。
 
 db 模板在 domain 生成 `s.table()`；group 模板给 `Deps` 加 `Cfg` 并在挂载时注入 `platform.Cfg.Get`。该表在生成骨架时就接入 `gen/cfg`，`--no-wire` 与 `--dry-run` 也会写入，之后 `--wire-only` 无需再带 `--luban`。与已有表重名时拒绝生成。
 
-模块开启时缺表会拒绝加载，关闭该模块时允许缺失。扩字段后同步修改 JSON、`Validate` 与读取代码。
+模块开启时缺表会拒绝加载，关闭该模块时允许缺失。若集群 etcd 中已有 `pitaya/cfg/snapshot`，该快照也必须包含新表文件，否则开启该模块的进程启动失败。升级前可在旧版本进程的 `LUBAN_DATA_DIR` 放入新文件并 `POST /admin/cfg/reload`，把新文件写进快照。扩字段后同步修改 JSON、`Validate` 与读取代码。
 
 ## 模块开关
 
