@@ -78,7 +78,7 @@ curl -sS "http://127.0.0.1:8008/admin/cfg" \
 1. 校验通过后把当前目录下 `*.json` 与内容哈希写入 etcd（持久化失败则**不切换**本机表）。
 2. 本机原子切换到新表。
 3. 把同一份快照发到 NATS。
-4. 其他节点校验哈希与表；通过则切换内存表，写回本机磁盘，并删除快照中不存在的本地 `*.json`。校验失败 **fail-closed**：保留旧表，不写盘、不删文件。
+4. 其他节点校验哈希与表；通过则切换内存表，写回本机磁盘，并删除快照中不存在的本地 `*.json`。校验失败 **fail-closed**：保留旧表，不写盘、不删文件。落盘或清理失败时仍切换内存表，保持集群一致，并把磁盘记为过期。同 hash 的后续 CatchUp / 广播会重试落盘，直到磁盘与内存快照一致。磁盘过期期间，admin reload 先补写该快照（覆盖此期间的本地改动），补写失败则返回错误；`CFG_WATCH` 触发的 reload 直接拒绝。两者都不会把过期磁盘内容写回 etcd 或广播。失败与恢复都会打日志。
 5. 本机 watch 若因写盘再次 Reload，哈希未变则不再持久化、不再发通知，避免回环。
 
 空 etcd 的首次集群启动会发布当前已校验快照，后续节点启动即可拉到同一份表。仍保留 Reload / CatchUp / ApplyRemote 的串行锁；CatchUp 发现拉取期间本机表已变化会重试，避免过期 Get 盖掉更新的 NATS 快照。
@@ -97,6 +97,6 @@ curl -sS "http://127.0.0.1:8008/admin/cfg" \
 
 对照 `account.NewService(..., cfg.Get)`：构造注入 `func() *gencfg.Tables`，用例内每次调用取快照。`friends` / `mailbox` / `room` / `inventory`（读 `TbItem`）/ `shop`（读 `TbShop` 与 `starting_currency`）同模式。domain **不** import Pitaya，也**不**直接读环境变量。
 
-单测：给 `atomic.Pointer[Tables]` 换指针即可模拟热更（见 `cfg_limits_test.go`、`inventory` 的 `TestGrantRespectsReloadMaxStack`）。集群通知的单元证明见 `internal/platform/cfg` 的 `TestClusterNotifyAppliesSameSnapshot`；后加入节点拉取见 `TestCatchUpAppliesStoredSnapshot`；空存储首启种子见 `TestSeedIfEmptyPublishesLocalSnapshot`；运行中追上更新快照见 `TestRuntimeWatchCatchUpAppliesNewerSnapshot`；watch 关闭后仍追上见 `TestRuntimeCatchUpContinuesAfterWatchClosed`；远端快照删除本地多余 JSON 见 `TestApplyRemotePrunesLeftoverJSON`，校验失败保留残留文件见 `TestApplyRemoteFailClosedKeepsLeftoverFiles`（内存存储，不依赖真 NATS / etcd）。
+单测：给 `atomic.Pointer[Tables]` 换指针即可模拟热更（见 `cfg_limits_test.go`、`inventory` 的 `TestGrantRespectsReloadMaxStack`）。集群通知的单元证明见 `internal/platform/cfg` 的 `TestClusterNotifyAppliesSameSnapshot`；后加入节点拉取见 `TestCatchUpAppliesStoredSnapshot`；空存储首启种子见 `TestSeedIfEmptyPublishesLocalSnapshot`；运行中追上更新快照见 `TestRuntimeWatchCatchUpAppliesNewerSnapshot`；watch 关闭后仍追上见 `TestRuntimeCatchUpContinuesAfterWatchClosed`；远端快照删除本地多余 JSON 见 `TestApplyRemotePrunesLeftoverJSON`，校验失败保留残留文件见 `TestApplyRemoteFailClosedKeepsLeftoverFiles`；落盘失败后的拒绝 reload 与补写见 `TestReloadRefusesStaleDiskAfterFailedSnapshotWrite`、`TestCatchUpSameHashRetriesFailedSnapshotWrite`（内存存储，不依赖真 NATS / etcd）。
 
 业务 smoke（单体，已 bind，非 `PITAYA_ENV=production`）：`inventory.grant` → `inventory.list` → `inventory.consume`；热更抬高 `max_stack` 后可再 grant。生产环境客户端 `grant` 返回 403，正式奖励应服务端调 `domain/inventory.Grant`。商店：`shop.list` → `shop.buy`（新玩家用 `starting_currency`，无生产发币路由）；热更改价后下一单按新价扣费，已购记录保留。邮箱：`mailbox.send` 可附带背包道具（`item_id`/`quantity`），收件人 `mailbox.claim` 入账；可选 `recipient` 发给已接受好友，缺省仍发给自己。好友邀请进房与组队路由见 README 客户端路由。
