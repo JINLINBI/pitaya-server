@@ -83,3 +83,13 @@ func TestFriendsHandlerRequiresBindAndFlow(t *testing.T) {
 		t.Fatalf("after remove: %+v err=%v", after, err)
 	}
 }
+
+func TestFriendsHandlerRejectsDisabledAccount(t *testing.T) {
+	h := handlerWithFriends(t)
+	handlertest.UseDisabledAccounts(t, aliceID)
+	ctx := handlertest.Bound(aliceID)
+	handlertest.DisabledCheck(t, "request")(h.Request(ctx, &RequestReq{FriendID: bobID}))
+	handlertest.DisabledCheck(t, "accept")(h.Accept(ctx, &AcceptReq{FromPlayerID: bobID}))
+	handlertest.DisabledCheck(t, "list")(h.List(ctx))
+	handlertest.DisabledCheck(t, "remove")(h.Remove(ctx, &RemoveReq{FriendID: bobID}))
+}

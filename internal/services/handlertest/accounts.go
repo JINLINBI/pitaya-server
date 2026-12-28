@@ -2,6 +2,7 @@ package handlertest
 
 import (
 	"context"
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -39,4 +40,33 @@ func UseMemoryAccounts(t testing.TB, uids ...string) {
 		t.Fatal(err)
 	}
 	UseAccounts(t, st.Accounts, uids...)
+}
+
+// UseDisabledAccounts 写入给定 player_id 后把它们全部禁用，并安装真实账户门。
+func UseDisabledAccounts(t testing.TB, uids ...string) {
+	t.Helper()
+	st, err := store.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	UseAccounts(t, st.Accounts, uids...)
+	if err := st.DB.Model(&domain.Entity{}).Where("id IN ?", uids).Update("status", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// DisabledCheck 返回一个检查函数，断言 handler 响应以 403 account disabled 拒绝。
+// 用法：handlertest.DisabledCheck(t, "list")(h.List(ctx))
+func DisabledCheck(t testing.TB, route string) func(resp any, err error) {
+	return func(resp any, err error) {
+		t.Helper()
+		v := reflect.ValueOf(resp)
+		if err != nil || v.Kind() != reflect.Pointer || v.IsNil() {
+			t.Fatalf("%s: resp=%v err=%v", route, resp, err)
+		}
+		code, msg := v.Elem().FieldByName("Code").Int(), v.Elem().FieldByName("Msg").String()
+		if code != 403 || msg != "account disabled" {
+			t.Fatalf("%s: got %d %q, want 403 account disabled", route, code, msg)
+		}
+	}
 }

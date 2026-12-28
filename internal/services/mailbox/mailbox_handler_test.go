@@ -482,3 +482,13 @@ func TestMailboxListEnabledAccountAllowed(t *testing.T) {
 		t.Fatalf("enabled account: %+v err=%v", list, err)
 	}
 }
+
+func TestMailboxHandlerRejectsDisabledAccount(t *testing.T) {
+	h, _ := handlerWithInv(t)
+	handlertest.UseDisabledAccounts(t, player1ID)
+	ctx := handlertest.Bound(player1ID)
+	handlertest.DisabledCheck(t, "send")(h.Send(ctx, &SendReq{Title: "hi", Body: "there"}))
+	handlertest.DisabledCheck(t, "list")(h.List(ctx))
+	handlertest.DisabledCheck(t, "markread")(h.MarkRead(ctx, &MarkReadReq{ID: 1}))
+	handlertest.DisabledCheck(t, "claim")(h.Claim(ctx, &ClaimReq{ID: 1}))
+}

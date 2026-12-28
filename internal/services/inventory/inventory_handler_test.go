@@ -97,3 +97,12 @@ func TestInventoryHandlerGrantDisabled(t *testing.T) {
 		t.Fatalf("list after disabled grant: %+v err=%v", listed, err)
 	}
 }
+
+func TestInventoryHandlerRejectsDisabledAccount(t *testing.T) {
+	h := handlerWithInventory(t, true)
+	handlertest.UseDisabledAccounts(t, player1ID)
+	ctx := handlertest.Bound(player1ID)
+	handlertest.DisabledCheck(t, "grant")(h.Grant(ctx, &GrantReq{ItemID: 2001, Quantity: 1}))
+	handlertest.DisabledCheck(t, "list")(h.List(ctx))
+	handlertest.DisabledCheck(t, "consume")(h.Consume(ctx, &ConsumeReq{ItemID: 2001, Quantity: 1}))
+}

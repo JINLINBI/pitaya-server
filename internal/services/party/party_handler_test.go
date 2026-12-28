@@ -257,3 +257,15 @@ func TestEnterGoneRoom(t *testing.T) {
 		t.Fatalf("gone room: %+v err=%v", ent, err)
 	}
 }
+
+func TestPartyHandlerRejectsDisabledAccount(t *testing.T) {
+	h, _, _ := setupParty(t)
+	handlertest.UseDisabledAccounts(t, aliceID)
+	ctx := handlertest.Bound(aliceID)
+	handlertest.DisabledCheck(t, "create")(h.Create(ctx))
+	handlertest.DisabledCheck(t, "invite")(h.Invite(ctx, &InviteReq{UID: bobID}))
+	handlertest.DisabledCheck(t, "accept")(h.Accept(ctx, &AcceptReq{PartyID: "p1"}))
+	handlertest.DisabledCheck(t, "get")(h.Get(ctx))
+	handlertest.DisabledCheck(t, "leave")(h.Leave(ctx))
+	handlertest.DisabledCheck(t, "enter")(h.Enter(ctx, &EnterReq{RoomID: "room-1"}))
+}

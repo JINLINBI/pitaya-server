@@ -85,3 +85,11 @@ func TestShopHandlerRequiresBindAndBuy(t *testing.T) {
 		t.Fatalf("list after buy: %+v err=%v", again, err)
 	}
 }
+
+func TestShopHandlerRejectsDisabledAccount(t *testing.T) {
+	h := handlerWithShop(t)
+	handlertest.UseDisabledAccounts(t, player1ID)
+	ctx := handlertest.Bound(player1ID)
+	handlertest.DisabledCheck(t, "list")(h.List(ctx))
+	handlertest.DisabledCheck(t, "buy")(h.Buy(ctx, &BuyReq{SKU: "health_potion"}))
+}

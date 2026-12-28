@@ -55,6 +55,30 @@ BOB="smoke_bob_${SUFFIX}"
 PASS="smoke-secret"
 TOKEN="cross_fe_${SUFFIX}"
 
+# /readyz 可能早于 TCP 监听与服务发现就绪，先短暂重试一次完整的注册、登录、绑定和进大厅。
+PROBE="smoke_probe_${SUFFIX}"
+PROBE_LOG="/tmp/pitaya_smoke_probe_${SUFFIX}.log"
+probe_ok=0
+for i in $(seq 1 10); do
+	if go run ./cmd/client \
+		--addr "$CONNECTOR_A" \
+		--user "${PROBE}_${i}" \
+		--password "$PASS" \
+		--register \
+		--cluster \
+		</dev/null > "$PROBE_LOG" 2>&1; then
+		probe_ok=1
+		break
+	fi
+	echo "cluster not ready yet (attempt $i/10)"
+	sleep 1
+done
+if [[ "$probe_ok" != "1" ]]; then
+	echo "cluster probe failed:" >&2
+	cat "$PROBE_LOG" >&2 || true
+	exit 1
+fi
+
 echo "== cross-frontend broadcast: bob waits on $CONNECTOR_B, alice sends on $CONNECTOR_A =="
 
 # Bob 先上线并等待 push（后台）

@@ -230,3 +230,12 @@ func TestAcceptRejectsGoneRoom(t *testing.T) {
 		t.Fatalf("gone room: %+v err=%v", acc, err)
 	}
 }
+
+func TestRoomInviteHandlerRejectsDisabledAccount(t *testing.T) {
+	h, _, _, _ := setupInvite(t)
+	handlertest.UseDisabledAccounts(t, aliceID)
+	ctx := handlertest.Bound(aliceID)
+	handlertest.DisabledCheck(t, "invite")(h.Invite(ctx, &InviteReq{RoomID: "room-1", UID: bobID}))
+	handlertest.DisabledCheck(t, "list")(h.List(ctx))
+	handlertest.DisabledCheck(t, "accept")(h.Accept(ctx, &AcceptReq{RoomID: "room-1"}))
+}
