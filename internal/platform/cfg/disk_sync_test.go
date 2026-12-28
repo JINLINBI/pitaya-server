@@ -3,11 +3,16 @@ package cfgmgr
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JINLINBI/pitaya-server/internal/health"
 )
 
 // blockSnapshotWrite 用同名目录占住 *.json.tmp，使 writeSnapshotFiles 失败（root 下同样生效）。
@@ -179,13 +184,91 @@ func TestReloadRepairsPendingSnapshotWrite(t *testing.T) {
 	}
 	assertStoreUnchanged(t, store, puts, snap.Hash)
 
-	if err := m.Reload(context.Background()); err != nil {
-		t.Fatal(err)
+	published := 0
+	bus := &MemoryBus{}
+	bus.Subscribe(func(Snapshot) { published++ })
+	m.SetNotifier(bus)
+	edit := strings.Replace(tighterCfg, `"max_friends": 7`, `"max_friends": 11`, 1)
+	writeGlobal(t, dir, edit)
+
+	err := m.Reload(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "repaired") || !strings.Contains(err.Error(), "reapply") {
+		t.Fatalf("expected disk repaired error, got %v", err)
 	}
 	if got := diskHash(t, dir); got != snap.Hash {
 		t.Fatalf("disk hash=%s want %s", got, snap.Hash)
 	}
+	assertStoreUnchanged(t, store, puts, snap.Hash)
+	if published != 0 {
+		t.Fatalf("repairing reload broadcast %d times", published)
+	}
+	if m.Hash() != snap.Hash {
+		t.Fatalf("memory hash changed to %s", m.Hash())
+	}
+
+	writeGlobal(t, dir, edit)
+	edited := diskHash(t, dir)
+	if err := m.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	assertStoreUnchanged(t, store, puts+1, edited)
+	if published != 1 || m.Get().TbGlobalConfig.MaxFriends != 11 {
+		t.Fatalf("following reload published=%d max_friends=%d", published, m.Get().TbGlobalConfig.MaxFriends)
+	}
+}
+
+func TestReloadContinuesWhenPendingDiskAlreadyMatches(t *testing.T) {
+	m, dir, store, snap, _ := newStaleDiskManager(t)
+	puts := store.Puts()
+	writeGlobal(t, dir, tighterCfg)
+
+	if err := m.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	assertStoreUnchanged(t, store, puts+1, snap.Hash)
+}
+
+func TestAdminReloadSurfacesDiskRepair(t *testing.T) {
+	m, _, store, snap, unblock := newStaleDiskManager(t)
+	puts := store.Puts()
+	unblock()
+
+	hs := health.New()
+	hs.SetReady(true)
+	hs.SetAdmin(health.AdminHooks{
+		AdminToken: "token",
+		OnCfgReload: func() (string, map[string]int32, error) {
+			if err := m.Reload(context.Background()); err != nil {
+				return "", nil, err
+			}
+			return m.Hash(), m.Summary(), nil
+		},
+	})
+	handler := hs.Handler()
+	post := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/admin/cfg/reload", nil)
+		req.Header.Set("X-Admin-Token", "token")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := post()
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body["error"], "repaired") || !strings.Contains(body["error"], "reapply your change") {
+		t.Fatalf("unexpected error body: %s", rec.Body.String())
+	}
+	assertStoreUnchanged(t, store, puts, snap.Hash)
+
+	if rec := post(); rec.Code != http.StatusOK {
+		t.Fatalf("following reload status=%d body=%s", rec.Code, rec.Body.String())
+	}
 }
 
 func TestNewerSnapshotReplacesPendingDiskWrite(t *testing.T) {
@@ -201,11 +284,15 @@ func TestNewerSnapshotReplacesPendingDiskWrite(t *testing.T) {
 		t.Fatalf("memory hash=%s want %s", m.Hash(), newer.Hash)
 	}
 	unblock()
-	if err := m.Reload(context.Background()); err != nil {
-		t.Fatal(err)
+	if err := m.Reload(context.Background()); err == nil {
+		t.Fatal("expected disk repaired error")
 	}
 	if got := diskHash(t, dir); got != newer.Hash {
 		t.Fatalf("disk hash=%s want %s", got, newer.Hash)
+	}
+	assertStoreUnchanged(t, store, 2, newer.Hash)
+	if err := m.Reload(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 	assertStoreUnchanged(t, store, 3, newer.Hash)
 }

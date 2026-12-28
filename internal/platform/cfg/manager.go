@@ -94,7 +94,7 @@ func (m *Manager) Summary() map[string]int32 {
 
 // Reload 从磁盘重新加载；解析或校验失败时保留旧表并返回 error。
 // 成功后若已设置 Notifier，则广播同一份快照（广播失败不回滚本机已生效的表）。
-// 远端快照尚未落盘时先补写；补写失败则拒绝 Reload，避免把过期磁盘内容写回集群。
+// 远端快照尚未落盘时先补写并返回 error，不写存储、不广播；补写成功后需重新修改再 Reload。
 func (m *Manager) Reload(ctx context.Context) error {
 	return m.reload(ctx, notifyAlways)
 }
@@ -113,10 +113,18 @@ const (
 func (m *Manager) reload(ctx context.Context, mode notifyMode) error {
 	m.applyMu.Lock()
 	// watch 触发时不在这里补写：补写本身会产生文件事件，持续失败会反复触发。
-	if err := m.ensureDiskSyncedLocked(mode == notifyAlways); err != nil {
+	repaired, err := m.ensureDiskSyncedLocked(mode == notifyAlways)
+	if err != nil {
 		m.applyMu.Unlock()
 		log.Printf("cfg reload failed (keeping previous): %v", err)
 		return fmt.Errorf("cfg reload: %w", err)
+	}
+	if repaired {
+		// 补写已覆盖磁盘上的本地改动，不能当作这次 Reload 成功发布。
+		m.applyMu.Unlock()
+		err := fmt.Errorf("cfg reload: disk was out of date and has been repaired to the applied snapshot hash=%s; nothing was published, reapply your change and reload again", shortHash(m.Hash()))
+		log.Printf("%v", err)
+		return err
 	}
 	files, err := readSnapshotFiles(m.dataDir)
 	if err != nil {
@@ -230,7 +238,7 @@ func (m *Manager) SeedIfEmpty(ctx context.Context) error {
 		return nil
 	}
 
-	if err := m.ensureDiskSyncedLocked(true); err != nil {
+	if _, err := m.ensureDiskSyncedLocked(true); err != nil {
 		log.Printf("cfg seed failed: %v", err)
 		return fmt.Errorf("cfg seed: %w", err)
 	}
@@ -422,24 +430,24 @@ func (m *Manager) syncDiskLocked(files map[string][]byte, hash string) error {
 }
 
 // ensureDiskSyncedLocked 确认磁盘已追上内存中的远端快照，之后才能读取磁盘对外发布。
-// repair 为 true 时先补写待落盘快照。
-func (m *Manager) ensureDiskSyncedLocked(repair bool) error {
+// repair 为 true 时补写待落盘快照；repaired 表示本次确实重写了磁盘。
+func (m *Manager) ensureDiskSyncedLocked(repair bool) (repaired bool, err error) {
 	if m.pendingDisk == nil {
-		return nil
+		return false, nil
 	}
 	hash := hashFiles(m.pendingDisk)
-	if !repair {
-		if !m.diskMatches(hash) {
-			return fmt.Errorf("disk out of date with applied snapshot hash=%s", shortHash(hash))
-		}
+	if m.diskMatches(hash) {
 		m.pendingDisk = nil
 		log.Printf("cfg remote disk sync recovered hash=%s", shortHash(hash))
-		return nil
+		return false, nil
+	}
+	if !repair {
+		return false, fmt.Errorf("disk out of date with applied snapshot hash=%s", shortHash(hash))
 	}
 	if err := m.syncDiskLocked(m.pendingDisk, hash); err != nil {
-		return fmt.Errorf("disk out of date with applied snapshot hash=%s: %w", shortHash(hash), err)
+		return false, fmt.Errorf("disk out of date with applied snapshot hash=%s: %w", shortHash(hash), err)
 	}
-	return nil
+	return true, nil
 }
 
 func (m *Manager) diskMatches(hash string) bool {
