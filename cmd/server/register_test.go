@@ -64,13 +64,16 @@ type liveMonolith struct {
 	addr string
 }
 
-func startLiveMonolith(t *testing.T, platform *bootstrap.Platform) *liveMonolith {
+func startLiveMonolith(t *testing.T, platform *bootstrap.Platform, opts ...func(*config.PitayaConfig)) *liveMonolith {
 	t.Helper()
 	port := freePort(t)
 	cfg := config.NewDefaultPitayaConfig()
+	for _, opt := range opts {
+		opt(cfg)
+	}
 	serverwire.ApplyDrain(cfg, platform.Settings.DrainTimeout)
 	builder := pitaya.NewDefaultBuilder(true, "connector", pitaya.Standalone, map[string]string{}, *cfg)
-	acc := acceptor.NewTCPAcceptor(fmt.Sprintf("127.0.0.1:%d", port))
+	acc := sessionx.WrapAcceptor(acceptor.NewTCPAcceptor(fmt.Sprintf("127.0.0.1:%d", port)))
 	builder.AddAcceptor(acc)
 	attachGroups(builder, false, cfg)
 	applyServerIdentity(builder, "connector", 0)
@@ -80,7 +83,11 @@ func startLiveMonolith(t *testing.T, platform *bootstrap.Platform) *liveMonolith
 		room.AttachFrontendLeaveHook(builder.SessionPool, &app)
 	}
 	app = builder.Build()
-	sessionx.SetAccountGate(connDeps(app, platform).Accounts)
+	attachAccountGate(app, platform)
+	t.Cleanup(func() {
+		sessionx.SetAccountGate(nil)
+		sessionx.SetDemoLogin(false)
+	})
 	registerFrontend(app, platform, builder.SessionPool, false)
 	registerAccount(app, platform)
 	registerMailbox(app, platform)

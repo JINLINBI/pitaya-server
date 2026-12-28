@@ -23,12 +23,16 @@ func RequireUID(ctx context.Context) (string, error) {
 
 // RequireSession 从请求 ctx 取出已绑定会话，并复查账户仍启用；未登录返回 ErrNotBound。
 // 账户禁用、缺失或查库 / 集群 RPC 失败时拒绝该路由（fail-closed）。
+// 账户禁用或缺失时同时踢掉会话；查库 / RPC 失败只拒绝本次路由。
 func RequireSession(ctx context.Context) (session.Session, error) {
 	s := sessionFromCtx(ctx)
 	if s == nil || s.UID() == "" {
 		return nil, ErrNotBound
 	}
 	if err := recheckAccount(ctx, s.UID()); err != nil {
+		if accountRevoked(err) {
+			kickSession(ctx, s, err)
+		}
 		return nil, err
 	}
 	return s, nil

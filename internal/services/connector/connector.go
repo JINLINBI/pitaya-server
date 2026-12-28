@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	pitaya "github.com/topfreegames/pitaya/v3/pkg"
 	"github.com/topfreegames/pitaya/v3/pkg/component"
 	"github.com/topfreegames/pitaya/v3/pkg/constants"
@@ -54,18 +55,19 @@ func (c *Connector) Login(ctx context.Context, req *LoginReq) (*LoginResp, error
 	if !c.deps.Settings.AllowDemoLogin {
 		return &LoginResp{Code: 403, Msg: "demo login disabled"}, nil
 	}
-	uid := strings.TrimSpace(req.Username)
-	if uid == "" {
+	username := strings.TrimSpace(req.Username)
+	if username == "" {
 		return &LoginResp{Code: 400, Msg: "username required"}, nil
 	}
 	s := c.sessionFromCtx(ctx)
 	if s == nil {
 		return nil, pitaya.Error(errSessionMissing, "CN-LOGIN", map[string]string{"failed": "session"})
 	}
+	uid := sessionx.DemoUID(username)
 	if err := s.Bind(ctx, uid); err != nil {
 		return nil, pitaya.Error(err, "CN-LOGIN", map[string]string{"failed": "bind"})
 	}
-	_ = s.Set("username", uid)
+	_ = s.Set("username", username)
 	return &LoginResp{Code: 200, UID: uid, Msg: "ok"}, nil
 }
 
