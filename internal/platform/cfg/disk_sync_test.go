@@ -121,9 +121,10 @@ func TestApplyRemoteDiskPendingObservability(t *testing.T) {
 	if !m.DiskPending() {
 		t.Fatal("DiskPending() should be true after failed applyRemote disk sync")
 	}
+	wantPending := len(snap.Files)
 	ops := m.OpsState()
-	if !ops.DiskPending || ops.PendingFiles != 3 {
-		t.Fatalf("OpsState()=%+v", ops)
+	if !ops.DiskPending || ops.PendingFiles != wantPending {
+		t.Fatalf("OpsState()=%+v want PendingFiles=%d", ops, wantPending)
 	}
 	if diskHash(t, dir) == snap.Hash {
 		t.Fatal("disk should stay stale while writes are blocked")
