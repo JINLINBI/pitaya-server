@@ -72,7 +72,7 @@ func (a *realGroupsApp) requireMember(t *testing.T, group, uid string) {
 
 func createRealGroupsRoom(t *testing.T, r *Room) string {
 	t.Helper()
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 || created.RoomID == "" {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -99,13 +99,13 @@ func setupRealGroupsLeftover(t *testing.T) (*realGroupsApp, *Room, context.Conte
 	r := New(app, "connector", nil)
 	roomID := createRealGroupsRoom(t, r)
 
-	bobCtx, bobSess := boundStub("bob")
+	bobCtx, bobSess := boundStub(t, bobID)
 	app.failMembersCall = 2
 	app.removeMemberErr = errors.New("group remove failed")
 	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: roomID}); !errors.Is(err, app.membersErr) {
 		t.Fatalf("enter should fail on second GroupMembers: %+v err=%v", ent, err)
 	}
-	app.requireMember(t, InstanceGroup(roomID), "bob")
+	app.requireMember(t, InstanceGroup(roomID), bobID)
 	requireUnbound(t, r, bobSess)
 	app.removeMemberErr = nil
 	return app, r, bobCtx, bobSess, roomID
@@ -114,7 +114,7 @@ func setupRealGroupsLeftover(t *testing.T) (*realGroupsApp, *Room, context.Conte
 func TestLeftoverMemberRetryEnterWithRealGroups(t *testing.T) {
 	t.Run("leftover retry binds", func(t *testing.T) {
 		app, r, bobCtx, bobSess, roomID := setupRealGroupsLeftover(t)
-		if err := app.GroupAddMember(context.Background(), InstanceGroup(roomID), "bob"); !errors.Is(err, constants.ErrMemberAlreadyExists) {
+		if err := app.GroupAddMember(context.Background(), InstanceGroup(roomID), bobID); !errors.Is(err, constants.ErrMemberAlreadyExists) {
 			t.Fatalf("real Groups should reject duplicate member, err=%v", err)
 		}
 		ent, err := r.Enter(bobCtx, &EnterReq{RoomID: roomID})
@@ -130,7 +130,7 @@ func TestLeftoverMemberRetryEnterWithRealGroups(t *testing.T) {
 		app := newRealGroupsApp(t)
 		r := New(app, "connector", nil)
 		roomID := createRealGroupsRoom(t, r)
-		bobCtx, bobSess := boundStub("bob")
+		bobCtx, bobSess := boundStub(t, bobID)
 		for i := 0; i < 2; i++ {
 			ent, err := r.Enter(bobCtx, &EnterReq{RoomID: roomID})
 			if err != nil || ent.Code != 200 {
@@ -148,14 +148,14 @@ func TestLeftoverMemberRetryEnterWithRealGroups(t *testing.T) {
 		if got := sessionInstRoomID(bobSess); got != roomID {
 			t.Fatalf("already bound member should keep bind after failed reenter, got %q", got)
 		}
-		app.requireMember(t, InstanceGroup(roomID), "bob")
+		app.requireMember(t, InstanceGroup(roomID), bobID)
 	})
 
 	t.Run("already in lobby rejoin", func(t *testing.T) {
 		app := newRealGroupsApp(t)
 		r := New(app, "connector", nil)
 		r.Init()
-		ctx, _ := boundStub("alice")
+		ctx, _ := boundStub(t, aliceID)
 		for i := 0; i < 2; i++ {
 			joined, err := r.Join(ctx)
 			if err != nil || joined.Code != 200 {
@@ -163,7 +163,7 @@ func TestLeftoverMemberRetryEnterWithRealGroups(t *testing.T) {
 			}
 		}
 		members, err := app.GroupMembers(ctx, LobbyGroup)
-		if err != nil || len(members) != 1 || members[0] != "alice" {
+		if err != nil || len(members) != 1 || members[0] != aliceID {
 			t.Fatalf("lobby members: %v err=%v", members, err)
 		}
 	})
@@ -180,7 +180,7 @@ func TestLeftoverMemberRetryEnterWithRealGroups(t *testing.T) {
 			}
 			requireUnbound(t, r, bobSess)
 			if removeFails {
-				app.requireMember(t, InstanceGroup(roomID), "bob")
+				app.requireMember(t, InstanceGroup(roomID), bobID)
 				if got := sessionInstLeaveRoomID(bobSess); got != roomID {
 					t.Fatalf("leftover member should keep leave marker %q, got %q", roomID, got)
 				}
@@ -193,7 +193,7 @@ func TestEnterAndJoinPropagateOtherAddMemberErrors(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
 	r.Init()
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -201,7 +201,7 @@ func TestEnterAndJoinPropagateOtherAddMemberErrors(t *testing.T) {
 
 	addErr := errors.New("group add member failed")
 	app.addMemberErr = addErr
-	bobCtx, bobSess := boundStub("bob")
+	bobCtx, bobSess := boundStub(t, bobID)
 	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); !errors.Is(err, addErr) {
 		t.Fatalf("enter should propagate add error: %+v err=%v", ent, err)
 	}
@@ -231,7 +231,7 @@ func TestReentryDoesNotRepeatOnCloseOrNewUser(t *testing.T) {
 		app := newFakeApp("room-10")
 		r := New(app, "connector", nil)
 		roomID := createRealGroupsRoom(t, r)
-		_, bob := boundStub("bob")
+		_, bob := boundStub(t, bobID)
 		ctx, sess := countOnClose(bob)
 		for i := 0; i < 2; i++ {
 			if ent, err := r.Enter(ctx, &EnterReq{RoomID: roomID}); err != nil || ent.Code != 200 {
@@ -258,7 +258,7 @@ func TestReentryDoesNotRepeatOnCloseOrNewUser(t *testing.T) {
 		app := newFakeApp("room-10")
 		r := New(app, "connector", nil)
 		r.Init()
-		_, alice := boundStub("alice")
+		_, alice := boundStub(t, aliceID)
 		ctx, sess := countOnClose(alice)
 		for i := 0; i < 2; i++ {
 			if joined, err := r.Join(ctx); err != nil || joined.Code != 200 {

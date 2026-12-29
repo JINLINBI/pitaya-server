@@ -6,7 +6,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	"github.com/topfreegames/pitaya/v3/pkg/constants"
 	"github.com/topfreegames/pitaya/v3/pkg/protos"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
@@ -200,9 +199,11 @@ func (s *stubSession) Get(key string) interface{} {
 func (s *stubSession) Push(string, interface{}) error    { return nil }
 func (s *stubSession) PushToFront(context.Context) error { return nil }
 func (s *stubSession) OnClose(func()) error              { return nil }
+func (s *stubSession) Kick(context.Context) error      { return nil }
 
-func boundStub(uid string) (context.Context, *stubSession) {
-	sessionx.SetAccountGateIfNil(sessionx.AllowAllGate{})
+func boundStub(t *testing.T, uid string) (context.Context, *stubSession) {
+	t.Helper()
+	useDefaultRoomPlayers(t)
 	s := &stubSession{uid: uid, data: map[string]interface{}{}}
 	return context.WithValue(context.Background(), constants.SessionCtxKey, s), s
 }
@@ -210,14 +211,14 @@ func boundStub(uid string) (context.Context, *stubSession) {
 func TestLookupByRoomIDAndStickyStillWorks(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 || created.RoomID == "" {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
 
-	guestCtx, _ := boundStub("bob")
+	guestCtx, _ := boundStub(t, bobID)
 	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: created.RoomID})
 	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
 		t.Fatalf("lookup: %+v err=%v", look, err)
@@ -230,7 +231,7 @@ func TestLookupByRoomIDAndStickyStillWorks(t *testing.T) {
 	}
 
 	// 带错误 serverId 仍 404，旧 sticky 校验保留。
-	otherCtx, _ := boundStub("carol")
+	otherCtx, _ := boundStub(t, carolID)
 	miss, err := r.Enter(otherCtx, &EnterReq{RoomID: created.RoomID, ServerID: "room-11"})
 	if err != nil || miss.Code != 404 {
 		t.Fatalf("sticky mismatch: %+v err=%v", miss, err)
@@ -265,14 +266,19 @@ func (nopSessionEntity) SendRequest(context.Context, string, string, interface{}
 	return &protos.Response{}, nil
 }
 
-func poolBound(t *testing.T, pool session.SessionPool, uid string) (context.Context, session.Session) {
+func poolBoundSession(t *testing.T, pool session.SessionPool, uid string) (context.Context, session.Session) {
 	t.Helper()
-	sessionx.SetAccountGateIfNil(sessionx.AllowAllGate{})
 	s := pool.NewSession(nopSessionEntity{}, true)
 	if err := s.Bind(context.Background(), uid); err != nil {
 		t.Fatal(err)
 	}
 	return context.WithValue(context.Background(), constants.SessionCtxKey, s), s
+}
+
+func poolBound(t *testing.T, pool session.SessionPool, uid string) (context.Context, session.Session) {
+	t.Helper()
+	useDefaultRoomPlayers(t)
+	return poolBoundSession(t, pool, uid)
 }
 
 func TestSuccessfulKickClearsTargetSessionBind(t *testing.T) {
@@ -283,12 +289,12 @@ func TestSuccessfulKickClearsTargetSessionBind(t *testing.T) {
 
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
-	ownerCtx, ownerSess := poolBound(t, pool, "alice")
+	ownerCtx, ownerSess := poolBound(t, pool, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 || created.RoomID == "" {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
-	bobCtx, bobSess := poolBound(t, pool, "bob")
+	bobCtx, bobSess := poolBound(t, pool, bobID)
 	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
 		t.Fatalf("bob enter: %+v err=%v", ent, err)
 	}
@@ -296,11 +302,11 @@ func TestSuccessfulKickClearsTargetSessionBind(t *testing.T) {
 		t.Fatalf("bob should be bound before kick, got %v", got)
 	}
 
-	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: bobID})
 	if err != nil || kicked.Code != 200 {
 		t.Fatalf("owner kick: %+v err=%v", kicked, err)
 	}
-	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), bobID)
 	if err != nil || in {
 		t.Fatalf("bob should leave group in=%v err=%v", in, err)
 	}
@@ -337,18 +343,18 @@ func TestSuccessfulKickClearsClusterFrontendSessionSnapshot(t *testing.T) {
 	frontend := session.NewSessionPool()
 	r.SetTargetBindClearer(stubTargetClearer{pool: frontend})
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 || created.RoomID == "" {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
-	bobCtx, _ := boundStub("bob")
+	bobCtx, _ := boundStub(t, bobID)
 	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
 		t.Fatalf("bob enter: %+v err=%v", ent, err)
 	}
 
 	frontBob := frontend.NewSession(nopSessionEntity{}, true)
-	if err := frontBob.Bind(context.Background(), "bob"); err != nil {
+	if err := frontBob.Bind(context.Background(), bobID); err != nil {
 		t.Fatal(err)
 	}
 	if err := frontBob.Set(SessionInstRoomID, created.RoomID); err != nil {
@@ -358,7 +364,7 @@ func TestSuccessfulKickClearsClusterFrontendSessionSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: bobID})
 	if err != nil || kicked.Code != 200 {
 		t.Fatalf("owner kick: %+v err=%v", kicked, err)
 	}
@@ -375,17 +381,17 @@ func TestKickBindClearFailDoesNotReportSuccess(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetTargetBindClearer(stubTargetClearer{err: errString("clear bind failed")})
 
-	ownerCtx, ownerSess := boundStub("alice")
+	ownerCtx, ownerSess := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 || created.RoomID == "" {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
-	bobCtx, bobSess := boundStub("bob")
+	bobCtx, bobSess := boundStub(t, bobID)
 	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
 		t.Fatalf("bob enter: %+v err=%v", ent, err)
 	}
 
-	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: bobID})
 	if err == nil && (kicked == nil || kicked.Code == 200) {
 		t.Fatalf("bind clear failure must not report a successful kick: %+v err=%v", kicked, err)
 	}
@@ -403,13 +409,13 @@ func TestKickBindClearFailDoesNotReportSuccess(t *testing.T) {
 func TestKickRemovesMemberAndBlocksSay(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
 
-	bobCtx, bobSess := boundStub("bob")
+	bobCtx, bobSess := boundStub(t, bobID)
 	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
 		t.Fatalf("bob enter: %+v err=%v", ent, err)
 	}
@@ -419,16 +425,16 @@ func TestKickRemovesMemberAndBlocksSay(t *testing.T) {
 		t.Fatalf("say before kick broadcasts=%d", app.broadcastCount("onMessage"))
 	}
 
-	notOwner, err := r.Kick(bobCtx, &KickReq{RoomID: created.RoomID, UID: "alice"})
+	notOwner, err := r.Kick(bobCtx, &KickReq{RoomID: created.RoomID, UID: aliceID})
 	if err != nil || notOwner.Code != 403 {
 		t.Fatalf("non-owner kick: %+v err=%v", notOwner, err)
 	}
 
-	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: bobID})
 	if err != nil || kicked.Code != 200 {
 		t.Fatalf("owner kick: %+v err=%v", kicked, err)
 	}
-	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), bobID)
 	if err != nil || in {
 		t.Fatalf("bob should leave group in=%v err=%v", in, err)
 	}
@@ -439,7 +445,7 @@ func TestKickRemovesMemberAndBlocksSay(t *testing.T) {
 	}
 
 	// 被踢后可再进其他房：会话陈旧标记应被清掉。
-	carolCtx, _ := boundStub("carol")
+	carolCtx, _ := boundStub(t, carolID)
 	other, err := r.Create(carolCtx, &CreateReq{})
 	if err != nil || other.Code != 200 {
 		t.Fatalf("carol create: %+v err=%v", other, err)
@@ -454,19 +460,24 @@ func TestKickRemovesMemberAndBlocksSay(t *testing.T) {
 
 	// 人数上限仍生效。
 	r2 := New(newFakeApp("room-10"), "connector", nil)
-	octx, _ := boundStub("owner")
+	capUIDs := []string{aliceID}
+	for i := 0; i < defaultMaxInstanceMembers; i++ {
+		capUIDs = append(capUIDs, extraPlayerID(i))
+	}
+	useRoomPlayers(t, capUIDs...)
+	octx, _ := boundStub(t, aliceID)
 	room, err := r2.Create(octx, &CreateReq{})
 	if err != nil || room.Code != 200 {
 		t.Fatalf("cap create: %+v err=%v", room, err)
 	}
 	for i := 0; i < defaultMaxInstanceMembers-1; i++ {
-		ctx, _ := boundStub("p" + string(rune('a'+i)))
+		ctx, _ := boundStub(t, extraPlayerID(i))
 		ent, err := r2.Enter(ctx, &EnterReq{RoomID: room.RoomID})
 		if err != nil || ent.Code != 200 {
 			t.Fatalf("fill %d: %+v err=%v", i, ent, err)
 		}
 	}
-	fullCtx, _ := boundStub("overflow")
+	fullCtx, _ := boundStub(t, extraPlayerID(defaultMaxInstanceMembers-1))
 	full, err := r2.Enter(fullCtx, &EnterReq{RoomID: room.RoomID})
 	if err != nil || full.Code != 403 {
 		t.Fatalf("room full: %+v err=%v", full, err)
@@ -477,7 +488,7 @@ func TestKickRemovesMemberAndBlocksSay(t *testing.T) {
 	if err != nil || left.Code != 200 {
 		t.Fatalf("owner exit: %+v err=%v", left, err)
 	}
-	gone, err := r.Lookup(guestLookupCtx(), &LookupReq{RoomID: created.RoomID})
+	gone, err := r.Lookup(guestLookupCtx(t), &LookupReq{RoomID: created.RoomID})
 	if err != nil || gone.Code != 404 {
 		t.Fatalf("reclaimed lookup: %+v err=%v", gone, err)
 	}
@@ -488,12 +499,12 @@ func TestKickRemoveFailDoesNotReportSuccess(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(NewMemoryLocator())
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 || created.RoomID == "" {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
-	bobCtx, bobSess := boundStub("bob")
+	bobCtx, bobSess := boundStub(t, bobID)
 	if ent, err := r.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
 		t.Fatalf("enter: %+v err=%v", ent, err)
 	}
@@ -504,15 +515,15 @@ func TestKickRemoveFailDoesNotReportSuccess(t *testing.T) {
 	}
 
 	app.removeMemberErr = errString("group remove failed")
-	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: bobID})
 	if err == nil && (kicked == nil || kicked.Code == 200) {
 		t.Fatalf("failed GroupRemoveMember must not report a successful kick: %+v err=%v", kicked, err)
 	}
-	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	in, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), bobID)
 	if err != nil || !in {
 		t.Fatalf("failed kick should leave target in the instance group in=%v err=%v", in, err)
 	}
-	if rid := r.uidRoom["bob"]; rid != created.RoomID {
+	if rid := r.uidRoom[bobID]; rid != created.RoomID {
 		t.Fatalf("failed kick must keep target uidRoom, got %q", rid)
 	}
 	if got := bobSess.Get(SessionInstRoomID); got != created.RoomID {
@@ -527,11 +538,11 @@ func TestKickRemoveFailDoesNotReportSuccess(t *testing.T) {
 	}
 
 	app.removeMemberErr = nil
-	retry, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	retry, err := r.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: bobID})
 	if err != nil || retry.Code != 200 {
 		t.Fatalf("retry kick after groups recover: %+v err=%v", retry, err)
 	}
-	in, err = app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	in, err = app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), bobID)
 	if err != nil || in {
 		t.Fatalf("successful retry must remove target from the group in=%v err=%v", in, err)
 	}
@@ -541,28 +552,29 @@ func TestKickRemoveFailDoesNotReportSuccess(t *testing.T) {
 	}
 }
 
-func guestLookupCtx() context.Context {
-	ctx, _ := boundStub("lookup-guest")
+func guestLookupCtx(t *testing.T) context.Context {
+	t.Helper()
+	ctx, _ := boundStub(t, lookupGuestID)
 	return ctx
 }
 
 func TestLookupInstanceAndMembership(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
 	sid, owner, found, err := r.LookupInstance(context.Background(), created.RoomID)
-	if err != nil || !found || sid != "room-10" || owner != "alice" {
+	if err != nil || !found || sid != "room-10" || owner != aliceID {
 		t.Fatalf("lookup instance: sid=%s owner=%s found=%v err=%v", sid, owner, found, err)
 	}
-	in, err := r.IsInstanceMember(context.Background(), created.RoomID, "alice")
+	in, err := r.IsInstanceMember(context.Background(), created.RoomID, aliceID)
 	if err != nil || !in {
 		t.Fatalf("owner member: in=%v err=%v", in, err)
 	}
-	in, err = r.IsInstanceMember(context.Background(), created.RoomID, "bob")
+	in, err = r.IsInstanceMember(context.Background(), created.RoomID, bobID)
 	if err != nil || in {
 		t.Fatalf("bob should not be member: in=%v err=%v", in, err)
 	}
@@ -574,15 +586,15 @@ func TestEnterGroupMembersFailDoesNotLeaveJoinerBound(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(loc)
 
-	ownerCtx, ownerSess := boundStub("alice")
+	ownerCtx, ownerSess := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 || created.RoomID == "" {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
 
 	app.membersErr = errString("group members failed")
-	app.membersFailIfPresent = "bob"
-	joinerCtx, joinerSess := boundStub("bob")
+	app.membersFailIfPresent = bobID
+	joinerCtx, joinerSess := boundStub(t, bobID)
 	ent, err := r.Enter(joinerCtx, &EnterReq{RoomID: created.RoomID})
 	if err == nil {
 		t.Fatalf("enter should fail when GroupMembers fails after add: %+v", ent)
@@ -590,10 +602,10 @@ func TestEnterGroupMembersFailDoesNotLeaveJoinerBound(t *testing.T) {
 	if joinerSess.Get(SessionInstRoomID) != "" || joinerSess.Get(SessionInstServerID) != "" {
 		t.Fatalf("failed Enter must not leave joiner session bound room=%v server=%v", joinerSess.Get(SessionInstRoomID), joinerSess.Get(SessionInstServerID))
 	}
-	if rid := r.uidRoom["bob"]; rid != "" {
+	if rid := r.uidRoom[bobID]; rid != "" {
 		t.Fatalf("failed Enter must not leave joiner uidRoom bound, got %q", rid)
 	}
-	inJoiner, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "bob")
+	inJoiner, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), bobID)
 	if err != nil || inJoiner {
 		t.Fatalf("failed Enter should remove the joiner from the group in=%v err=%v", inJoiner, err)
 	}
@@ -601,10 +613,10 @@ func TestEnterGroupMembersFailDoesNotLeaveJoinerBound(t *testing.T) {
 	if ownerSess.Get(SessionInstRoomID) != created.RoomID {
 		t.Fatalf("existing owner must stay bound, got %v", ownerSess.Get(SessionInstRoomID))
 	}
-	if rid := r.uidRoom["alice"]; rid != created.RoomID {
+	if rid := r.uidRoom[aliceID]; rid != created.RoomID {
 		t.Fatalf("existing owner uidRoom must stay, got %q", rid)
 	}
-	inOwner, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "alice")
+	inOwner, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), aliceID)
 	if err != nil || !inOwner {
 		t.Fatalf("existing owner must stay in the room in=%v err=%v", inOwner, err)
 	}
@@ -615,7 +627,7 @@ func TestEnterGroupMembersFailDoesNotLeaveJoinerBound(t *testing.T) {
 	if err != nil || !found || sid != "room-10" {
 		t.Fatalf("lookup after failed Enter sid=%q found=%v err=%v", sid, found, err)
 	}
-	look, err := r.Lookup(guestLookupCtx(), &LookupReq{RoomID: created.RoomID})
+	look, err := r.Lookup(guestLookupCtx(t), &LookupReq{RoomID: created.RoomID})
 	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
 		t.Fatalf("handler lookup after failed Enter: %+v err=%v", look, err)
 	}
@@ -634,16 +646,16 @@ func TestEnterGroupMembersFailRemoveErrorKeepsOwnedRoom(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(loc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
 
 	app.membersErr = errString("group members failed")
-	app.membersFailIfPresent = "bob"
+	app.membersFailIfPresent = bobID
 	app.removeMemberErr = errString("group remove failed")
-	joinerCtx, joinerSess := boundStub("bob")
+	joinerCtx, joinerSess := boundStub(t, bobID)
 	ent, err := r.Enter(joinerCtx, &EnterReq{RoomID: created.RoomID})
 	if err == nil {
 		t.Fatalf("enter should fail when GroupMembers fails after add: %+v", ent)
@@ -651,7 +663,7 @@ func TestEnterGroupMembersFailRemoveErrorKeepsOwnedRoom(t *testing.T) {
 	if joinerSess.Get(SessionInstRoomID) != "" || joinerSess.Get(SessionInstServerID) != "" {
 		t.Fatalf("failed Enter must not leave joiner session bound room=%v server=%v", joinerSess.Get(SessionInstRoomID), joinerSess.Get(SessionInstServerID))
 	}
-	if rid := r.uidRoom["bob"]; rid != "" {
+	if rid := r.uidRoom[bobID]; rid != "" {
 		t.Fatalf("failed Enter must not leave joiner uidRoom bound, got %q", rid)
 	}
 	if !r.owned.has(created.RoomID) {
@@ -661,7 +673,7 @@ func TestEnterGroupMembersFailRemoveErrorKeepsOwnedRoom(t *testing.T) {
 	if err != nil || !found || sid != "room-10" {
 		t.Fatalf("failed membership removal must keep lookup aligned sid=%q found=%v err=%v", sid, found, err)
 	}
-	inOwner, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), "alice")
+	inOwner, err := app.GroupContainsMember(context.Background(), InstanceGroup(created.RoomID), aliceID)
 	if err != nil || !inOwner {
 		t.Fatalf("existing owner must stay when joiner remove fails in=%v err=%v", inOwner, err)
 	}

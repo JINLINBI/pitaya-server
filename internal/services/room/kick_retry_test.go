@@ -3,7 +3,6 @@ package room
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -44,12 +43,12 @@ func newKickFixture(t *testing.T) *kickFixture {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
 	r.SetFrontendSessions(session.NewSessionPool())
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
-	bobCtx, bob := boundStub("bob")
+	bobCtx, bob := boundStub(t, bobID)
 	clearer := &recordingClearer{target: bob}
 	r.SetTargetBindClearer(clearer)
 	f := &kickFixture{app: app, room: r, roomID: created.RoomID, ownerCtx: ownerCtx, bobCtx: bobCtx, bob: bob, clearer: clearer}
@@ -80,7 +79,7 @@ func (f *kickFixture) wantOnKicked(t *testing.T, n int) {
 	t.Helper()
 	target := 0
 	for _, p := range f.app.pushes {
-		if p.route == "onKicked" && slices.Contains(p.uids, "bob") {
+		if p.route == "onKicked" && slices.Contains(p.uids, bobID) {
 			target++
 		}
 	}
@@ -92,17 +91,17 @@ func (f *kickFixture) wantOnKicked(t *testing.T, n int) {
 func TestKickRetryFinishesAfterBindClearFailure(t *testing.T) {
 	f := newKickFixture(t)
 	f.clearer.err = errors.New("clear bind failed")
-	if _, err := f.kick("bob"); err == nil {
+	if _, err := f.kick(bobID); err == nil {
 		t.Fatal("bind clear failure should fail the kick")
 	}
-	if _, err := f.kick("bob"); err == nil {
+	if _, err := f.kick(bobID); err == nil {
 		t.Fatal("retry should still fail while bind clear fails")
 	}
-	f.wantKick(t, "carol", 404)
+	f.wantKick(t, carolID, 404)
 	f.wantOnKicked(t, 0)
 
 	f.clearer.err = nil
-	f.wantKick(t, "bob", 200)
+	f.wantKick(t, bobID, 200)
 	if got := sessionInstRoomID(f.bob); got != "" {
 		t.Fatalf("retry should clear target bind, got %q", got)
 	}
@@ -110,29 +109,29 @@ func TestKickRetryFinishesAfterBindClearFailure(t *testing.T) {
 	if got := f.app.broadcastCount("onMembers"); got != 1 {
 		t.Fatalf("onMembers broadcasts=%d", got)
 	}
-	f.wantKick(t, "bob", 404)
+	f.wantKick(t, bobID, 404)
 	f.wantOnKicked(t, 1)
 }
 
 func TestKickRetryFinishesAfterGroupMembersFailure(t *testing.T) {
 	f := newKickFixture(t)
 	f.app.membersErr = errors.New("members failed")
-	if _, err := f.kick("bob"); err == nil {
+	if _, err := f.kick(bobID); err == nil {
 		t.Fatal("GroupMembers failure should fail the kick")
 	}
-	if _, err := f.kick("bob"); err == nil {
+	if _, err := f.kick(bobID); err == nil {
 		t.Fatal("retry should still fail while GroupMembers fails")
 	}
-	f.wantKick(t, "carol", 404)
+	f.wantKick(t, carolID, 404)
 	f.wantOnKicked(t, 0)
 
 	f.app.membersErr = nil
-	f.wantKick(t, "bob", 200)
+	f.wantKick(t, bobID, 200)
 	if f.clearer.calls != 1 {
 		t.Fatalf("retry should not clear the bind again, calls=%d", f.clearer.calls)
 	}
 	f.wantOnKicked(t, 1)
-	f.wantKick(t, "bob", 404)
+	f.wantKick(t, bobID, 404)
 	f.wantOnKicked(t, 1)
 }
 
@@ -145,14 +144,14 @@ func TestKickRetryKeepsReenteredTarget(t *testing.T) {
 			} else {
 				f.app.membersErr = errors.New("members failed")
 			}
-			if _, err := f.kick("bob"); err == nil {
+			if _, err := f.kick(bobID); err == nil {
 				t.Fatal("kick should fail")
 			}
 			f.clearer.err, f.app.membersErr = nil, nil
 			f.enterBob(t)
 
-			f.wantKick(t, "bob", 409)
-			if in, _ := f.app.GroupContainsMember(context.Background(), InstanceGroup(f.roomID), "bob"); !in {
+			f.wantKick(t, bobID, 409)
+			if in, _ := f.app.GroupContainsMember(context.Background(), InstanceGroup(f.roomID), bobID); !in {
 				t.Fatal("re-entered target should stay in the group")
 			}
 			if got := sessionInstRoomID(f.bob); got != f.roomID {
@@ -160,7 +159,7 @@ func TestKickRetryKeepsReenteredTarget(t *testing.T) {
 			}
 			f.wantOnKicked(t, 0)
 
-			f.wantKick(t, "bob", 200)
+			f.wantKick(t, bobID, 200)
 			if got := sessionInstRoomID(f.bob); got != "" {
 				t.Fatalf("new kick should clear the bind, got %q", got)
 			}
@@ -172,7 +171,7 @@ func TestKickRetryKeepsReenteredTarget(t *testing.T) {
 func TestKickRetryAfterReentryAndExitIsNotFound(t *testing.T) {
 	f := newKickFixture(t)
 	f.clearer.err = errors.New("clear bind failed")
-	if _, err := f.kick("bob"); err == nil {
+	if _, err := f.kick(bobID); err == nil {
 		t.Fatal("kick should fail")
 	}
 	f.clearer.err = nil
@@ -180,40 +179,44 @@ func TestKickRetryAfterReentryAndExitIsNotFound(t *testing.T) {
 	if resp, err := f.room.Exit(f.bobCtx, &ExitReq{RoomID: f.roomID}); err != nil || resp.Code != 200 {
 		t.Fatalf("exit: %+v err=%v", resp, err)
 	}
-	f.wantKick(t, "bob", 404)
+	f.wantKick(t, bobID, 404)
 	f.wantOnKicked(t, 0)
 }
 
 func TestKickRetryAfterFailedReentryStillFinishes(t *testing.T) {
 	f := newKickFixture(t)
 	f.clearer.err = errors.New("clear bind failed")
-	if _, err := f.kick("bob"); err == nil {
+	if _, err := f.kick(bobID); err == nil {
 		t.Fatal("kick should fail")
 	}
 	f.clearer.err = nil
 	f.app.membersErr = errors.New("members failed")
-	f.app.membersFailIfPresent = "bob"
+	f.app.membersFailIfPresent = bobID
 	if _, err := f.room.Enter(f.bobCtx, &EnterReq{RoomID: f.roomID}); err == nil {
 		t.Fatal("re-entry should fail")
 	}
 	f.app.membersErr = nil
-	f.wantKick(t, "bob", 200)
+	f.wantKick(t, bobID, 200)
 	f.wantOnKicked(t, 1)
 }
 
 func TestPendingKicksAreCappedPerRoom(t *testing.T) {
 	f := newKickFixture(t)
 	f.app.membersErr = errors.New("members failed")
-	if _, err := f.kick("bob"); err == nil {
+	if _, err := f.kick(bobID); err == nil {
 		t.Fatal("kick should fail")
 	}
 	f.app.membersErr = nil
 
 	limit := f.room.maxInstanceMembers()
-	var uids []string
+	extra := make([]string, limit)
 	for i := range limit {
-		uid := fmt.Sprintf("p%d", i)
-		ctx, _ := boundStub(uid)
+		extra[i] = extraPlayerID(i)
+	}
+	useRoomPlayers(t, extra...)
+	var uids []string
+	for _, uid := range extra {
+		ctx, _ := boundStub(t, uid)
 		if ent, err := f.room.Enter(ctx, &EnterReq{RoomID: f.roomID}); err != nil || ent.Code != 200 {
 			t.Fatalf("%s enter: %+v err=%v", uid, ent, err)
 		}
@@ -228,7 +231,7 @@ func TestPendingKicksAreCappedPerRoom(t *testing.T) {
 	}
 
 	f.clearer.err = nil
-	f.wantKick(t, "bob", 404)
+	f.wantKick(t, bobID, 404)
 	for _, uid := range uids {
 		f.wantKick(t, uid, 200)
 	}
@@ -265,7 +268,7 @@ func (f *fakeFrontendRPC) GetServersByType(typ string) (map[string]*cluster.Serv
 func (f *fakeFrontendRPC) RPCTo(_ context.Context, serverID, route string, reply, arg proto.Message) error {
 	f.called = append(f.called, serverID)
 	req := arg.(*sessionpb.ClearInstBindReq)
-	if route != "connector.session.clearinstbind" || req.Uid != "bob" || req.RoomId != "room-1" {
+	if route != "connector.session.clearinstbind" || req.Uid != bobID || strings.TrimSpace(req.RoomId) != "room-1" {
 		f.t.Errorf("unexpected rpc %s %+v", route, req)
 	}
 	if err := f.rpcErr[serverID]; err != nil {
@@ -296,7 +299,7 @@ func TestClusterTargetBindClearerCallsEveryConnector(t *testing.T) {
 	f := newFakeFrontendRPC(t, "c1", "c2")
 	f.servers["nil"] = nil
 	f.servers["empty"] = &cluster.Server{}
-	if err := f.clear(" bob ", " room-1 "); err != nil {
+	if err := f.clear(" "+bobID+" ", " room-1 "); err != nil {
 		t.Fatal(err)
 	}
 	if f.typ != "connector" {
@@ -311,7 +314,7 @@ func TestClusterTargetBindClearerContinuesAfterErrors(t *testing.T) {
 	f.rpcErr["c1"] = down
 	f.replies["c2"] = &sessionpb.ClearInstBindResp{Code: 503, Msg: "session pool missing"}
 	f.replies["c3"] = &sessionpb.ClearInstBindResp{Code: 500}
-	err := f.clear("bob", "room-1")
+	err := f.clear(bobID, "room-1")
 	if !errors.Is(err, down) {
 		t.Fatalf("want rpc error, got %v", err)
 	}
@@ -325,21 +328,21 @@ func TestClusterTargetBindClearerContinuesAfterErrors(t *testing.T) {
 
 func TestClusterTargetBindClearerRejectsMissingInputs(t *testing.T) {
 	var nilClearer *clusterTargetBindClearer
-	if err := nilClearer.ClearTargetInstanceBind(context.Background(), "bob", "room-1"); err == nil {
+	if err := nilClearer.ClearTargetInstanceBind(context.Background(), bobID, "room-1"); err == nil {
 		t.Fatal("nil clearer should fail")
 	}
 	f := newFakeFrontendRPC(t, "c1")
-	if f.clear("", "room-1") == nil || f.clear("bob", " ") == nil {
+	if f.clear("", "room-1") == nil || f.clear(bobID, " ") == nil {
 		t.Fatal("empty uid or roomId should fail")
 	}
 	f.wantCalled(t)
 
-	if err := newFakeFrontendRPC(t).clear("bob", "room-1"); err == nil {
+	if err := newFakeFrontendRPC(t).clear(bobID, "room-1"); err == nil {
 		t.Fatal("no connectors should fail")
 	}
 	listErr := errors.New("discovery down")
 	f.listErr = listErr
-	if err := f.clear("bob", "room-1"); !errors.Is(err, listErr) {
+	if err := f.clear(bobID, "room-1"); !errors.Is(err, listErr) {
 		t.Fatalf("want discovery error, got %v", err)
 	}
 	c := NewClusterTargetBindClearer(nil, "").(*clusterTargetBindClearer)

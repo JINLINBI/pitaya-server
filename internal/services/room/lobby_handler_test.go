@@ -7,11 +7,6 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/services/handlertest"
 )
 
-const (
-	aliceID = "1"
-	bobID   = "2"
-)
-
 func TestLobbyJoinMessageRequiresBind(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
@@ -32,7 +27,7 @@ func TestLobbyJoinMessageRequiresBind(t *testing.T) {
 	}
 
 	handlertest.UseMemoryAccounts(t, aliceID)
-	ctx, sess := boundStub(aliceID)
+	ctx, sess := boundStub(t, aliceID)
 	if err := sess.Set("username", "Alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +67,7 @@ func TestLobbyMessageRejectsBoundNotJoined(t *testing.T) {
 	r.Init()
 
 	handlertest.UseMemoryAccounts(t, aliceID)
-	ctx, _ := boundStub(aliceID)
+	ctx, _ := boundStub(t, aliceID)
 	r.Message(ctx, &UserMessage{Name: "spoof", Content: "not in lobby"})
 	if app.broadcastCount("onMessage") != 0 {
 		t.Fatalf("bound but not joined should not broadcast, got %d", app.broadcastCount("onMessage"))
@@ -89,7 +84,7 @@ func TestLobbyMessageSucceedsWhenJoined(t *testing.T) {
 	r.Init()
 
 	handlertest.UseMemoryAccounts(t, aliceID)
-	ctx, sess := boundStub(aliceID)
+	ctx, sess := boundStub(t, aliceID)
 	if err := sess.Set("username", "Alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +113,7 @@ func TestLobbyJoinGroupMembersFailDoesNotLeaveMember(t *testing.T) {
 	r.Init()
 
 	handlertest.UseMemoryAccounts(t, aliceID)
-	ctx, _ := boundStub(aliceID)
+	ctx, _ := boundStub(t, aliceID)
 	app.membersErr = errString("group members failed")
 	app.membersFailIfPresent = aliceID
 	joined, err := r.Join(ctx)
@@ -170,7 +165,7 @@ func TestLobbyJoinGroupMembersFailKeepsExistingMember(t *testing.T) {
 	r.Init()
 
 	handlertest.UseMemoryAccounts(t, aliceID)
-	ctx, _ := boundStub(aliceID)
+	ctx, _ := boundStub(t, aliceID)
 	joined, err := r.Join(ctx)
 	if err != nil || joined.Code != 200 {
 		t.Fatalf("join: %+v err=%v", joined, err)

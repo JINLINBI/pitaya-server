@@ -22,13 +22,13 @@ func TestRoomRoutesRecheckPlayerAccounts(t *testing.T) {
 	pool := session.NewSessionPool()
 	r.SetFrontendSessions(pool)
 
-	ghostCtx, _ := poolBound(t, pool, "99")
+	ghostCtx, _ := poolBoundSession(t, pool, "99")
 	if resp, err := r.Join(ghostCtx); err != nil || resp.Code != 401 || resp.Result != "account not found" {
 		t.Fatalf("unknown player join: %+v err=%v", resp, err)
 	}
 
-	ownerCtx, _ := poolBound(t, pool, aliceID)
-	guestCtx, _ := poolBound(t, pool, bobID)
+	ownerCtx, _ := poolBoundSession(t, pool, aliceID)
+	guestCtx, _ := poolBoundSession(t, pool, bobID)
 	if resp, err := r.Join(guestCtx); err != nil || resp.Code != 200 {
 		t.Fatalf("join: %+v err=%v", resp, err)
 	}

@@ -16,8 +16,8 @@ func TestParseLocatorValueLegacyAndJSON(t *testing.T) {
 	if sid != "room-10" || owner != "" {
 		t.Fatalf("legacy sid=%q owner=%q", sid, owner)
 	}
-	sid, owner = parseLocatorValue(`{"serverId":"room-11","owner":"alice"}`)
-	if sid != "room-11" || owner != "alice" {
+	sid, owner = parseLocatorValue(`{"serverId":"room-11","owner":"1"}`)
+	if sid != "room-11" || owner != aliceID {
 		t.Fatalf("json sid=%q owner=%q", sid, owner)
 	}
 	sid, owner = parseLocatorValue("  ")
@@ -32,12 +32,12 @@ func TestRecoverRebindsAfterOwnerRestart(t *testing.T) {
 	r1 := New(app, "connector", nil)
 	r1.SetLocator(loc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r1.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
-	bobCtx, _ := boundStub("bob")
+	bobCtx, _ := boundStub(t, bobID)
 	if ent, err := r1.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
 		t.Fatalf("bob enter: %+v err=%v", ent, err)
 	}
@@ -55,28 +55,28 @@ func TestRecoverRebindsAfterOwnerRestart(t *testing.T) {
 	if !r2.owned.has(created.RoomID) {
 		t.Fatal("recover should rebind room onto this process")
 	}
-	if r2.owned.owner(created.RoomID) != "alice" {
+	if r2.owned.owner(created.RoomID) != aliceID {
 		t.Fatalf("owner=%q", r2.owned.owner(created.RoomID))
 	}
 
-	look, err := r2.Lookup(guestLookupCtx(), &LookupReq{RoomID: created.RoomID})
+	look, err := r2.Lookup(guestLookupCtx(t), &LookupReq{RoomID: created.RoomID})
 	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
 		t.Fatalf("lookup after recover: %+v err=%v", look, err)
 	}
 
-	carolCtx, _ := boundStub("carol")
+	carolCtx, _ := boundStub(t, carolID)
 	ent, err := r2.Enter(carolCtx, &EnterReq{RoomID: created.RoomID})
 	if err != nil || ent.Code != 200 {
 		t.Fatalf("enter after recover: %+v err=%v", ent, err)
 	}
 
-	kicked, err := r2.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	kicked, err := r2.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: bobID})
 	if err != nil || kicked.Code != 200 {
 		t.Fatalf("kick after recover: %+v err=%v", kicked, err)
 	}
 
 	sid, owner, found, err := loc.GetOwned(context.Background(), created.RoomID)
-	if err != nil || !found || sid != "room-10" || owner != "alice" {
+	if err != nil || !found || sid != "room-10" || owner != aliceID {
 		t.Fatalf("rebind catalog sid=%q owner=%q found=%v err=%v", sid, owner, found, err)
 	}
 }
@@ -86,7 +86,7 @@ func TestLazyRebindOnEnterAfterRestart(t *testing.T) {
 	loc := NewMemoryLocator()
 	r1 := New(app, "connector", nil)
 	r1.SetLocator(loc)
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r1.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -94,12 +94,12 @@ func TestLazyRebindOnEnterAfterRestart(t *testing.T) {
 
 	r2 := New(app, "connector", nil)
 	r2.SetLocator(loc)
-	guestCtx, _ := boundStub("bob")
+	guestCtx, _ := boundStub(t, bobID)
 	ent, err := r2.Enter(guestCtx, &EnterReq{RoomID: created.RoomID})
 	if err != nil || ent.Code != 200 {
 		t.Fatalf("lazy rebind enter: %+v err=%v", ent, err)
 	}
-	if !r2.owned.has(created.RoomID) || r2.owned.owner(created.RoomID) != "alice" {
+	if !r2.owned.has(created.RoomID) || r2.owned.owner(created.RoomID) != aliceID {
 		t.Fatalf("lazy rebind registry owner=%q", r2.owned.owner(created.RoomID))
 	}
 }
@@ -110,11 +110,11 @@ func TestRecoverCleansStaleLocatorKeys(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(loc)
 
-	loc.PutBinding(Binding{RoomID: "broken", ServerID: "", Owner: "alice"})
-	if err := loc.PutOwned(context.Background(), "foreign", "room-11", "dave"); err != nil {
+	loc.PutBinding(Binding{RoomID: "broken", ServerID: "", Owner: aliceID})
+	if err := loc.PutOwned(context.Background(), "foreign", "room-11", daveID); err != nil {
 		t.Fatal(err)
 	}
-	if err := loc.PutOwned(context.Background(), "mine", "room-10", "alice"); err != nil {
+	if err := loc.PutOwned(context.Background(), "mine", "room-10", aliceID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -145,7 +145,7 @@ func TestRecoverCleansStaleLocatorKeys(t *testing.T) {
 		t.Fatal("own room should be rebound")
 	}
 
-	guestCtx, _ := boundStub("erin")
+	guestCtx, _ := boundStub(t, erinID)
 	miss, err := r.Enter(guestCtx, &EnterReq{RoomID: "foreign"})
 	if err != nil || miss.Code != 404 {
 		t.Fatalf("foreign enter: %+v err=%v", miss, err)
@@ -157,11 +157,11 @@ func TestRecoverBadKeyDeleteErrorIsObserved(t *testing.T) {
 	loc := NewMemoryLocator()
 	r := New(app, "connector", nil)
 
-	loc.PutBinding(Binding{RoomID: "broken", ServerID: "", Owner: "alice"})
-	if err := loc.PutOwned(context.Background(), "foreign", "room-11", "dave"); err != nil {
+	loc.PutBinding(Binding{RoomID: "broken", ServerID: "", Owner: aliceID})
+	if err := loc.PutOwned(context.Background(), "foreign", "room-11", daveID); err != nil {
 		t.Fatal(err)
 	}
-	if err := loc.PutOwned(context.Background(), "mine", "room-10", "alice"); err != nil {
+	if err := loc.PutOwned(context.Background(), "mine", "room-10", aliceID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -207,7 +207,7 @@ func TestRecoverBadKeyDeleteErrorIsObserved(t *testing.T) {
 		t.Fatalf("foreign key should stay sid=%q found=%v err=%v", sid, found, err)
 	}
 	sid, owner, found, err := loc.GetOwned(context.Background(), "mine")
-	if err != nil || !found || sid != "room-10" || owner != "alice" {
+	if err != nil || !found || sid != "room-10" || owner != aliceID {
 		t.Fatalf("own room rebind catalog sid=%q owner=%q found=%v err=%v", sid, owner, found, err)
 	}
 
@@ -239,12 +239,12 @@ func TestRecoverWhenInstanceGroupAlreadyExists(t *testing.T) {
 	r1 := New(app, "connector", nil)
 	r1.SetLocator(loc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r1.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
 	}
-	bobCtx, _ := boundStub("bob")
+	bobCtx, _ := boundStub(t, bobID)
 	if ent, err := r1.Enter(bobCtx, &EnterReq{RoomID: created.RoomID}); err != nil || ent.Code != 200 {
 		t.Fatalf("bob enter: %+v err=%v", ent, err)
 	}
@@ -258,16 +258,16 @@ func TestRecoverWhenInstanceGroupAlreadyExists(t *testing.T) {
 	if err := r2.Recover(context.Background()); err != nil {
 		t.Fatalf("recover with existing group: %v", err)
 	}
-	if !r2.owned.has(created.RoomID) || r2.owned.owner(created.RoomID) != "alice" {
+	if !r2.owned.has(created.RoomID) || r2.owned.owner(created.RoomID) != aliceID {
 		t.Fatalf("rebind owner=%q has=%v", r2.owned.owner(created.RoomID), r2.owned.has(created.RoomID))
 	}
 
-	carolCtx, _ := boundStub("carol")
+	carolCtx, _ := boundStub(t, carolID)
 	ent, err := r2.Enter(carolCtx, &EnterReq{RoomID: created.RoomID})
 	if err != nil || ent.Code != 200 {
 		t.Fatalf("enter after existing-group recover: %+v err=%v", ent, err)
 	}
-	kicked, err := r2.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: "bob"})
+	kicked, err := r2.Kick(ownerCtx, &KickReq{RoomID: created.RoomID, UID: bobID})
 	if err != nil || kicked.Code != 200 {
 		t.Fatalf("kick after existing-group recover: %+v err=%v", kicked, err)
 	}
@@ -282,10 +282,10 @@ func TestRecoverLegacyLocatorCannotRestoreOwner(t *testing.T) {
 	if err := app.GroupCreate(context.Background(), InstanceGroup("legacy-room")); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.GroupAddMember(context.Background(), InstanceGroup("legacy-room"), "alice"); err != nil {
+	if err := app.GroupAddMember(context.Background(), InstanceGroup("legacy-room"), aliceID); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.GroupAddMember(context.Background(), InstanceGroup("legacy-room"), "bob"); err != nil {
+	if err := app.GroupAddMember(context.Background(), InstanceGroup("legacy-room"), bobID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -298,14 +298,14 @@ func TestRecoverLegacyLocatorCannotRestoreOwner(t *testing.T) {
 		t.Fatal("legacy room should rebind")
 	}
 
-	guestCtx, _ := boundStub("carol")
+	guestCtx, _ := boundStub(t, carolID)
 	ent, err := r.Enter(guestCtx, &EnterReq{RoomID: "legacy-room"})
 	if err != nil || ent.Code != 200 {
 		t.Fatalf("legacy enter: %+v err=%v", ent, err)
 	}
 
-	ownerCtx, _ := boundStub("alice")
-	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: "legacy-room", UID: "bob"})
+	ownerCtx, _ := boundStub(t, aliceID)
+	kicked, err := r.Kick(ownerCtx, &KickReq{RoomID: "legacy-room", UID: bobID})
 	if err != nil || kicked.Code != 403 {
 		t.Fatalf("legacy kick without owner uid: %+v err=%v", kicked, err)
 	}
@@ -315,14 +315,14 @@ func TestMemoryLocatorPutPreservesOwner(t *testing.T) {
 	t.Parallel()
 	loc := NewMemoryLocator()
 	ctx := context.Background()
-	if err := loc.PutOwned(ctx, "r1", "room-10", "alice"); err != nil {
+	if err := loc.PutOwned(ctx, "r1", "room-10", aliceID); err != nil {
 		t.Fatal(err)
 	}
 	if err := loc.Put(ctx, "r1", "room-10"); err != nil {
 		t.Fatal(err)
 	}
 	_, owner, found, err := loc.GetOwned(ctx, "r1")
-	if err != nil || !found || owner != "alice" {
+	if err != nil || !found || owner != aliceID {
 		t.Fatalf("owner=%q found=%v err=%v", owner, found, err)
 	}
 }

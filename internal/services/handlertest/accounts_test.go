@@ -8,6 +8,14 @@ import (
 	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 )
 
+func TestUseMemoryAccountsReusesTopLevelScope(t *testing.T) {
+	UseMemoryAccounts(t, "1")
+	UseMemoryAccounts(t, "2")
+	if _, err := sessionx.RequireUID(Bound("2")); err != nil {
+		t.Fatalf("second call should append uid 2: %v", err)
+	}
+}
+
 func TestUseMemoryAccountsRechecksBoundSessions(t *testing.T) {
 	UseMemoryAccounts(t, "1", "2")
 	for _, uid := range []string{"1", "2"} {

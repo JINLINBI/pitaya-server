@@ -159,7 +159,7 @@ func TestKeepLocatorAliveRetriesAppliedLazyRebind(t *testing.T) {
 			ctx := context.Background()
 			kv := &appliedThenFailKV{stubLocatorKV: newStubLocatorKV()}
 			old := newStubEtcdLocator(t, kv)
-			if err := old.putRevokedBinds(ctx, "rid-1", "room-10", "alice", bindRevocations{revoked: []string{"bob"}}); err != nil {
+			if err := old.putRevokedBinds(ctx, "rid-1", "room-10", aliceID, bindRevocations{revoked: []string{bobID}}); err != nil {
 				t.Fatal(err)
 			}
 			loc := newStubEtcdLocator(t, kv)
@@ -179,7 +179,7 @@ func TestKeepLocatorAliveRetriesAppliedLazyRebind(t *testing.T) {
 			if err := r.KeepLocatorAlive(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if !r.owned.has("rid-1") || r.owned.owner("rid-1") != "alice" || !r.owned.isRevoked("rid-1", "bob") {
+			if !r.owned.has("rid-1") || r.owned.owner("rid-1") != aliceID || !r.owned.isRevoked("rid-1", bobID) {
 				t.Fatal("keepalive tick should finish the lazy rebind")
 			}
 			if !locatorOwnedHas(loc, "rid-1") {
@@ -193,7 +193,7 @@ func TestRegrantCarriesAppliedLazyRebind(t *testing.T) {
 	captureRoomLogs(t)
 	ctx := context.Background()
 	kv := &appliedThenFailKV{stubLocatorKV: newStubLocatorKV()}
-	if err := newStubEtcdLocator(t, kv).PutOwned(ctx, "rid-1", "room-10", "alice"); err != nil {
+	if err := newStubEtcdLocator(t, kv).PutOwned(ctx, "rid-1", "room-10", aliceID); err != nil {
 		t.Fatal(err)
 	}
 	loc := newStubEtcdLocator(t, kv)
@@ -214,7 +214,7 @@ func TestKeepLocatorAliveDropsMissingRebindRetry(t *testing.T) {
 	captureRoomLogs(t)
 	ctx := context.Background()
 	loc := &failingRevocationLocator{MemoryLocator: NewMemoryLocator()}
-	if err := loc.PutOwned(ctx, "rid-1", "room-10", "alice"); err != nil {
+	if err := loc.PutOwned(ctx, "rid-1", "room-10", aliceID); err != nil {
 		t.Fatal(err)
 	}
 	r := New(newFakeApp("room-10"), "connector", nil)
@@ -554,7 +554,7 @@ func TestCleanupIgnoresUnindexedGroups(t *testing.T) {
 func TestCleanupOwnGroups(t *testing.T) {
 	f := newCleanupFixture(t)
 	ctx := context.Background()
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	live := mustCreateRoom(t, f.r, ownerCtx)
 	if !f.kv.has(groupIndexKey(live)) {
 		t.Fatal("Create should index the group")
@@ -588,7 +588,7 @@ func TestCleanupOwnGroups(t *testing.T) {
 func TestCleanupLegacyLocatorKeys(t *testing.T) {
 	for name, value := range map[string]string{
 		"plain": "room-11",
-		"json":  `{"serverId":"room-11","owner":"alice"}`,
+		"json":  `{"serverId":"room-11","owner":"1"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCleanupFixture(t)
@@ -674,7 +674,7 @@ func TestDroppedRebindRetryForgetsAdoptedKey(t *testing.T) {
 	captureRoomLogs(t)
 	ctx := context.Background()
 	kv := &appliedThenFailKV{stubLocatorKV: newStubLocatorKV()}
-	if err := newStubEtcdLocator(t, kv).PutOwned(ctx, "rid-1", "room-10", "alice"); err != nil {
+	if err := newStubEtcdLocator(t, kv).PutOwned(ctx, "rid-1", "room-10", aliceID); err != nil {
 		t.Fatal(err)
 	}
 	loc := newStubEtcdLocator(t, kv)
@@ -722,7 +722,7 @@ func TestKeepLocatorAliveRetriesEarlyRebindFailures(t *testing.T) {
 		captureRoomLogs(t)
 		app := &groupErrApp{fakeApp: newFakeApp("room-10"), createErr: errString("group create failed")}
 		loc := NewMemoryLocator()
-		_ = loc.PutOwned(ctx, "rid-1", "room-10", "alice")
+		_ = loc.PutOwned(ctx, "rid-1", "room-10", aliceID)
 		r := New(app, "connector", nil)
 		r.SetLocator(loc)
 		lazyRecover(r, "rid-1")
@@ -734,7 +734,7 @@ func TestKeepLocatorAliveRetriesEarlyRebindFailures(t *testing.T) {
 	t.Run("revocations", func(t *testing.T) {
 		captureRoomLogs(t)
 		loc := &revokedErrLocator{MemoryLocator: NewMemoryLocator(), err: errString("revocation read failed")}
-		_ = loc.PutOwned(ctx, "rid-1", "room-10", "alice")
+		_ = loc.PutOwned(ctx, "rid-1", "room-10", aliceID)
 		r := New(newFakeApp("room-10"), "connector", nil)
 		r.SetLocator(loc)
 		lazyRecover(r, "rid-1")
@@ -746,7 +746,7 @@ func TestKeepLocatorAliveRetriesEarlyRebindFailures(t *testing.T) {
 	t.Run("group index", func(t *testing.T) {
 		f := newCleanupFixture(t)
 		f.loc.cli.Lease = newSwitchLease(0)
-		f.kv.set(locatorKey("rid-1"), `{"serverId":"room-10","owner":"alice"}`)
+		f.kv.set(locatorKey("rid-1"), `{"serverId":"room-10","owner":"1"}`)
 		f.kv.failPut = groupIndexKey("rid-1")
 		lazyRecover(f.r, "rid-1")
 		f.kv.failPut = ""
@@ -765,7 +765,7 @@ func TestRebindRetrySetIsBounded(t *testing.T) {
 	r.SetLocator(loc)
 	for i := range defaultMaxRoomsPerProcess + 5 {
 		id := fmt.Sprintf("rid-%d", i)
-		_ = loc.PutOwned(ctx, id, "room-10", "alice")
+		_ = loc.PutOwned(ctx, id, "room-10", aliceID)
 		lazyRecover(r, id)
 	}
 	if n := len(r.rebindRetry); n != defaultMaxRoomsPerProcess {
@@ -780,9 +780,9 @@ func TestReturningOwnerDropsCleanedRoom(t *testing.T) {
 			f := newCleanupFixture(t)
 			lease := newSwitchLease(0)
 			f.loc.cli.Lease = lease
-			ownerCtx, _ := boundStub("alice")
+			ownerCtx, _ := boundStub(t, aliceID)
 			gone := mustCreateRoom(t, f.r, ownerCtx)
-			otherCtx, _ := boundStub("bob")
+			otherCtx, _ := boundStub(t, bobID)
 			kept := mustCreateRoom(t, f.r, otherCtx)
 
 			if err := f.r.KeepLocatorAlive(ctx); err != nil {
@@ -822,7 +822,7 @@ func TestReturningOwnerDropsCleanedRoom(t *testing.T) {
 			if f.kv.has(locatorKey(gone)) || f.r.owned.has(gone) || locatorOwnedHas(f.loc, gone) {
 				t.Fatal("a cleaned room must be dropped and not republished")
 			}
-			if _, ok := f.r.uidRoom["alice"]; ok {
+			if _, ok := f.r.uidRoom[aliceID]; ok {
 				t.Fatal("dropped room should release its member mapping")
 			}
 			if f.kv.lease(locatorKey(kept)) != 2 || !f.r.owned.has(kept) {
@@ -835,7 +835,7 @@ func TestReturningOwnerDropsCleanedRoom(t *testing.T) {
 
 func TestEnsureOwnedDoesNotWaitForLocatorLock(t *testing.T) {
 	f := newCleanupFixture(t)
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	id := mustCreateRoom(t, f.r, ownerCtx)
 
 	f.loc.mu.Lock()

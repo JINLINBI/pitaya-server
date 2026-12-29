@@ -51,6 +51,11 @@ func SetAccountGate(g AccountGate) {
 	gateMu.Unlock()
 }
 
+// AccountGateInstalled 报告是否已设置进程级账户复查门。
+func AccountGateInstalled() bool {
+	return currentGate() != nil
+}
+
 // SetAccountGateIfNil 仅在尚未设置时安装门，供 handler 测试保留既有绑定夹具。
 func SetAccountGateIfNil(g AccountGate) {
 	gateMu.Lock()

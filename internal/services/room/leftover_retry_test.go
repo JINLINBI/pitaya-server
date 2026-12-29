@@ -42,9 +42,9 @@ func (a *sayProbeApp) SendPushToUsers(route string, v interface{}, uids []string
 func TestSayBroadcastsWithoutInstMuAndExcludesNewLeftover(t *testing.T) {
 	a := &sayProbeApp{leftoverApp: newLeftoverApp()}
 	r := New(a, "connector", nil)
-	aliceCtx, _ := boundStub("alice")
+	aliceCtx, _ := boundStub(t, aliceID)
 	roomID := mustCreateRoom(t, r, aliceCtx)
-	if err := a.GroupAddMember(context.Background(), InstanceGroup(roomID), "bob"); err != nil {
+	if err := a.GroupAddMember(context.Background(), InstanceGroup(roomID), bobID); err != nil {
 		t.Fatal(err)
 	}
 	a.take()
@@ -55,7 +55,7 @@ func TestSayBroadcastsWithoutInstMuAndExcludesNewLeftover(t *testing.T) {
 			t.Error("say should read members without instMu")
 			return
 		}
-		r.owned.addLeftover(roomID, "bob")
+		r.owned.addLeftover(roomID, bobID)
 		r.instMu.Unlock()
 	}
 	sent := false
@@ -70,7 +70,7 @@ func TestSayBroadcastsWithoutInstMuAndExcludesNewLeftover(t *testing.T) {
 	r.Say(aliceCtx, &SayReq{RoomID: roomID, Content: "hi"})
 	a.onSend = nil
 	got := a.take()
-	if !sent || len(got) != 1 || !slices.Equal(got[0].uids, []string{"alice"}) {
+	if !sent || len(got) != 1 || !slices.Equal(got[0].uids, []string{aliceID}) {
 		t.Fatalf("say should reach only the bound owner: %+v", got)
 	}
 }
@@ -93,10 +93,10 @@ func TestLeftoverRetryBacksOffAndRotates(t *testing.T) {
 
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	aliceCtx, _ := boundStub("alice")
+	aliceCtx, _ := boundStub(t, aliceID)
 	roomID := mustCreateRoom(t, r, aliceCtx)
-	for _, uid := range []string{"bob", "carol", "dave"} {
-		ctx, _ := boundStub(uid)
+	for _, uid := range []string{bobID, carolID, daveID} {
+		ctx, _ := boundStub(t, uid)
 		makeLeftover(t, a, r, ctx, uid, roomID)
 	}
 	var tried []string
@@ -107,7 +107,7 @@ func TestLeftoverRetryBacksOffAndRotates(t *testing.T) {
 			t.Fatal("failing sweep should report failure")
 		}
 	}
-	if want := []string{"bob", "carol", "dave", "bob"}; !slices.Equal(tried, want) {
+	if want := []string{bobID, carolID, daveID, bobID}; !slices.Equal(tried, want) {
 		t.Fatalf("each failing sweep should try one member in turn: %v", tried)
 	}
 	a.faults("", false)
@@ -122,10 +122,10 @@ func TestLeftoverRetryBacksOffAndRotates(t *testing.T) {
 func TestLeftoverRetryRateLimitsLogs(t *testing.T) {
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	aliceCtx, _ := boundStub("alice")
+	aliceCtx, _ := boundStub(t, aliceID)
 	roomID := mustCreateRoom(t, r, aliceCtx)
-	bobCtx, _ := boundStub("bob")
-	makeLeftover(t, a, r, bobCtx, "bob", roomID)
+	bobCtx, _ := boundStub(t, bobID)
+	makeLeftover(t, a, r, bobCtx, bobID, roomID)
 
 	var buf bytes.Buffer
 	prev := log.Writer()
@@ -133,7 +133,7 @@ func TestLeftoverRetryRateLimitsLogs(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(prev) })
 
 	a.faults("", true)
-	m := leftoverMember{roomID: roomID, uid: "bob"}
+	m := leftoverMember{roomID: roomID, uid: bobID}
 	for i := 0; i < 3; i++ {
 		if err := r.retryLeftover(context.Background(), m); err == nil {
 			t.Fatal("retry should fail")
@@ -142,7 +142,7 @@ func TestLeftoverRetryRateLimitsLogs(t *testing.T) {
 	if n := strings.Count(buf.String(), "retry removing leftover member"); n != 1 {
 		t.Fatalf("expected one rate-limited log, got %d", n)
 	}
-	if !r.owned.allowLeftoverLog(roomID, "bob", time.Now().Add(leftoverLogInterval), leftoverLogInterval) {
+	if !r.owned.allowLeftoverLog(roomID, bobID, time.Now().Add(leftoverLogInterval), leftoverLogInterval) {
 		t.Fatal("log should be allowed again after the interval")
 	}
 }

@@ -125,18 +125,18 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 func TestSecondFailedRollbackKeepsFirstLeaveMarker(t *testing.T) {
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	aliceCtx, _ := boundStub("alice")
-	carolCtx, _ := boundStub("carol")
+	aliceCtx, _ := boundStub(t, aliceID)
+	carolCtx, _ := boundStub(t, carolID)
 	roomA := mustCreateRoom(t, r, aliceCtx)
 	roomB := mustCreateRoom(t, r, carolCtx)
 
-	bobCtx, bob := boundStub("bob")
-	makeLeftover(t, a, r, bobCtx, "bob", roomA)
-	makeLeftover(t, a, r, bobCtx, "bob", roomB)
+	bobCtx, bob := boundStub(t, bobID)
+	makeLeftover(t, a, r, bobCtx, bobID, roomA)
+	makeLeftover(t, a, r, bobCtx, bobID, roomB)
 
 	removeFrontendSessionGroups(a, bob)
 	for _, id := range []string{roomA, roomB} {
-		if inGroup(a.fakeApp, id, "bob") {
+		if inGroup(a.fakeApp, id, bobID) {
 			t.Fatalf("disconnect should remove leftover member from %s", id)
 		}
 	}
@@ -145,22 +145,22 @@ func TestSecondFailedRollbackKeepsFirstLeaveMarker(t *testing.T) {
 func TestLegacyLeaveMarkerKeptAlongsideNewLeftover(t *testing.T) {
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	aliceCtx, _ := boundStub("alice")
-	carolCtx, _ := boundStub("carol")
+	aliceCtx, _ := boundStub(t, aliceID)
+	carolCtx, _ := boundStub(t, carolID)
 	roomA := mustCreateRoom(t, r, aliceCtx)
 	roomB := mustCreateRoom(t, r, carolCtx)
 
 	pool := session.NewSessionPool()
-	bobCtx, bob := poolBound(t, pool, "bob")
-	if err := a.GroupAddMember(context.Background(), InstanceGroup(roomA), "bob"); err != nil {
+	bobCtx, bob := poolBound(t, pool, bobID)
+	if err := a.GroupAddMember(context.Background(), InstanceGroup(roomA), bobID); err != nil {
 		t.Fatal(err)
 	}
 	_ = bob.Set("inst_leave_room_id", roomA)
-	makeLeftover(t, a, r, bobCtx, "bob", roomB)
+	makeLeftover(t, a, r, bobCtx, bobID, roomB)
 
 	// 模拟会话数据经 JSON 传到 connector。
 	front := session.NewSessionPool().NewSession(nopSessionEntity{}, true)
-	if err := front.Bind(context.Background(), "bob"); err != nil {
+	if err := front.Bind(context.Background(), bobID); err != nil {
 		t.Fatal(err)
 	}
 	if err := front.SetDataEncoded(bob.GetDataEncoded()); err != nil {
@@ -168,7 +168,7 @@ func TestLegacyLeaveMarkerKeptAlongsideNewLeftover(t *testing.T) {
 	}
 	removeFrontendSessionGroups(a, front)
 	for _, id := range []string{roomA, roomB} {
-		if inGroup(a.fakeApp, id, "bob") {
+		if inGroup(a.fakeApp, id, bobID) {
 			t.Fatalf("disconnect should remove leftover member from %s", id)
 		}
 	}
@@ -177,31 +177,33 @@ func TestLegacyLeaveMarkerKeptAlongsideNewLeftover(t *testing.T) {
 func TestReconcileKeepsEachLiveLeaveMarker(t *testing.T) {
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	rooms := make([]string, 3)
-	for i := range rooms {
-		ctx, _ := boundStub(fmt.Sprintf("owner%d", i))
+	owners := []string{carolID, daveID, erinID}
+	useRoomPlayers(t, append(owners, bobID)...)
+	rooms := make([]string, len(owners))
+	for i, uid := range owners {
+		ctx, _ := boundStub(t, uid)
 		rooms[i] = mustCreateRoom(t, r, ctx)
 	}
-	bobCtx, bob := boundStub("bob")
+	bobCtx, bob := boundStub(t, bobID)
 	for _, id := range rooms {
-		makeLeftover(t, a, r, bobCtx, "bob", id)
+		makeLeftover(t, a, r, bobCtx, bobID, id)
 	}
 	// rooms[0] 已不在组内，rooms[2] 重新绑定，rooms[1] 仍是 leftover。
-	if err := a.GroupRemoveMember(context.Background(), InstanceGroup(rooms[0]), "bob"); err != nil {
+	if err := a.GroupRemoveMember(context.Background(), InstanceGroup(rooms[0]), bobID); err != nil {
 		t.Fatal(err)
 	}
 	mustEnterRoom(t, r, bobCtx, rooms[2])
-	if err := a.GroupAddMember(context.Background(), InstanceGroup(rooms[0]), "bob"); err != nil {
+	if err := a.GroupAddMember(context.Background(), InstanceGroup(rooms[0]), bobID); err != nil {
 		t.Fatal(err)
 	}
 	removeFrontendSessionGroups(a, bob)
-	if !inGroup(a.fakeApp, rooms[0], "bob") {
+	if !inGroup(a.fakeApp, rooms[0], bobID) {
 		t.Fatal("stale leave marker should have been cleared")
 	}
-	if inGroup(a.fakeApp, rooms[1], "bob") {
+	if inGroup(a.fakeApp, rooms[1], bobID) {
 		t.Fatal("live leave marker should be kept for disconnect")
 	}
-	if inGroup(a.fakeApp, rooms[2], "bob") {
+	if inGroup(a.fakeApp, rooms[2], bobID) {
 		t.Fatal("current room should be left on disconnect")
 	}
 }
@@ -209,15 +211,15 @@ func TestReconcileKeepsEachLiveLeaveMarker(t *testing.T) {
 func TestReconcilePushFailureRestoresAllLeaveMarkers(t *testing.T) {
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	roomA := clusterCreate(t, r, newConnectorSession("alice"))
-	roomB := clusterCreate(t, r, newConnectorSession("carol"))
-	roomC := clusterCreate(t, r, newConnectorSession("dave"))
-	bob := newConnectorSession("bob")
+	roomA := clusterCreate(t, r, newConnectorSession(t, aliceID))
+	roomB := clusterCreate(t, r, newConnectorSession(t, carolID))
+	roomC := clusterCreate(t, r, newConnectorSession(t, daveID))
+	bob := newConnectorSession(t, bobID)
 	for _, id := range []string{roomA, roomB} {
 		ctx, _ := bob.request()
-		makeLeftover(t, a, r, ctx, "bob", id)
+		makeLeftover(t, a, r, ctx, bobID, id)
 	}
-	if err := a.GroupRemoveMember(context.Background(), InstanceGroup(roomA), "bob"); err != nil {
+	if err := a.GroupRemoveMember(context.Background(), InstanceGroup(roomA), bobID); err != nil {
 		t.Fatal(err)
 	}
 	bob.failCall(2, false)
@@ -226,12 +228,12 @@ func TestReconcilePushFailureRestoresAllLeaveMarkers(t *testing.T) {
 		t.Fatalf("enter should fail on reconcile push, err=%v", err)
 	}
 	bob.heal()
-	if err := a.GroupAddMember(context.Background(), InstanceGroup(roomA), "bob"); err != nil {
+	if err := a.GroupAddMember(context.Background(), InstanceGroup(roomA), bobID); err != nil {
 		t.Fatal(err)
 	}
 	removeFrontendSessionGroups(a, s)
 	for _, id := range []string{roomA, roomB} {
-		if inGroup(a.fakeApp, id, "bob") {
+		if inGroup(a.fakeApp, id, bobID) {
 			t.Fatalf("rolled back reconcile should restore leave marker for %s", id)
 		}
 	}
@@ -241,21 +243,21 @@ func TestBackgroundRetryRemovesLeftoverMember(t *testing.T) {
 	t.Parallel()
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	aliceCtx, _ := boundStub("alice")
+	aliceCtx, _ := boundStub(t, aliceID)
 	roomID := mustCreateRoom(t, r, aliceCtx)
-	bobCtx, _ := boundStub("bob")
-	makeLeftover(t, a, r, bobCtx, "bob", roomID)
+	bobCtx, _ := boundStub(t, bobID)
+	makeLeftover(t, a, r, bobCtx, bobID, roomID)
 
 	a.faults("", true)
 	before := a.removalCount()
 	startLeftoverLoop(t, r)
 	waitFor(t, "a background removal attempt", func() bool { return a.removalCount() > before })
-	if !inGroup(a.fakeApp, roomID, "bob") {
+	if !inGroup(a.fakeApp, roomID, bobID) {
 		t.Fatal("member should stay while removal keeps failing")
 	}
 	a.faults("", false)
-	waitFor(t, "leftover member removal", func() bool { return !inGroup(a.fakeApp, roomID, "bob") })
-	if !inGroup(a.fakeApp, roomID, "alice") || !r.owned.has(roomID) {
+	waitFor(t, "leftover member removal", func() bool { return !inGroup(a.fakeApp, roomID, bobID) })
+	if !inGroup(a.fakeApp, roomID, aliceID) || !r.owned.has(roomID) {
 		t.Fatal("room and bound owner should stay")
 	}
 }
@@ -264,17 +266,17 @@ func TestBackgroundRetryKeepsReboundMember(t *testing.T) {
 	t.Parallel()
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	aliceCtx, _ := boundStub("alice")
+	aliceCtx, _ := boundStub(t, aliceID)
 	roomID := mustCreateRoom(t, r, aliceCtx)
-	bobCtx, bob := boundStub("bob")
-	carolCtx, _ := boundStub("carol")
-	makeLeftover(t, a, r, bobCtx, "bob", roomID)
-	makeLeftover(t, a, r, carolCtx, "carol", roomID)
+	bobCtx, bob := boundStub(t, bobID)
+	carolCtx, _ := boundStub(t, carolID)
+	makeLeftover(t, a, r, bobCtx, bobID, roomID)
+	makeLeftover(t, a, r, carolCtx, carolID, roomID)
 	mustEnterRoom(t, r, bobCtx, roomID)
 
 	startLeftoverLoop(t, r)
-	waitFor(t, "other leftover member removal", func() bool { return !inGroup(a.fakeApp, roomID, "carol") })
-	if !inGroup(a.fakeApp, roomID, "bob") || sessionInstRoomID(bob) != roomID {
+	waitFor(t, "other leftover member removal", func() bool { return !inGroup(a.fakeApp, roomID, carolID) })
+	if !inGroup(a.fakeApp, roomID, bobID) || sessionInstRoomID(bob) != roomID {
 		t.Fatal("rebound member must not be removed")
 	}
 }
@@ -284,16 +286,16 @@ func TestBackgroundRetrySerializesWithEnter(t *testing.T) {
 	t.Parallel()
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	aliceCtx, _ := boundStub("alice")
+	aliceCtx, _ := boundStub(t, aliceID)
 	roomID := mustCreateRoom(t, r, aliceCtx)
-	bobCtx, bob := boundStub("bob")
-	makeLeftover(t, a, r, bobCtx, "bob", roomID)
+	bobCtx, bob := boundStub(t, bobID)
+	makeLeftover(t, a, r, bobCtx, bobID, roomID)
 
 	entered := make(chan error, 1)
 	var once sync.Once
 	a.recMu.Lock()
 	a.onRemove = func(_, uid string) {
-		if uid != "bob" {
+		if uid != bobID {
 			return
 		}
 		once.Do(func() {
@@ -321,7 +323,7 @@ func TestBackgroundRetrySerializesWithEnter(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for background removal and enter")
 	}
-	if !inGroup(a.fakeApp, roomID, "bob") || sessionInstRoomID(bob) != roomID {
+	if !inGroup(a.fakeApp, roomID, bobID) || sessionInstRoomID(bob) != roomID {
 		t.Fatal("successful enter must leave the player in the room")
 	}
 }
@@ -330,10 +332,10 @@ func TestLeftoverRetryStopsOnShutdown(t *testing.T) {
 	t.Parallel()
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	aliceCtx, _ := boundStub("alice")
+	aliceCtx, _ := boundStub(t, aliceID)
 	roomID := mustCreateRoom(t, r, aliceCtx)
-	bobCtx, _ := boundStub("bob")
-	makeLeftover(t, a, r, bobCtx, "bob", roomID)
+	bobCtx, _ := boundStub(t, bobID)
+	makeLeftover(t, a, r, bobCtx, bobID, roomID)
 
 	a.faults("", true)
 	before := a.removalCount()
@@ -345,7 +347,7 @@ func TestLeftoverRetryStopsOnShutdown(t *testing.T) {
 	stopped := a.removalCount()
 	a.faults("", false)
 	time.Sleep(1500 * time.Millisecond)
-	if got := a.removalCount(); got != stopped || !inGroup(a.fakeApp, roomID, "bob") {
+	if got := a.removalCount(); got != stopped || !inGroup(a.fakeApp, roomID, bobID) {
 		t.Fatalf("retry should stop after shutdown: removals %d -> %d", stopped, got)
 	}
 }
@@ -353,16 +355,21 @@ func TestLeftoverRetryStopsOnShutdown(t *testing.T) {
 func TestLeftoverMemberDoesNotCountTowardCapacity(t *testing.T) {
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	aliceCtx, _ := boundStub("alice")
+	aliceCtx, _ := boundStub(t, aliceID)
 	roomID := mustCreateRoom(t, r, aliceCtx)
+	filler := make([]string, 0, defaultMaxInstanceMembers-2)
 	for i := 1; i < defaultMaxInstanceMembers-1; i++ {
-		ctx, _ := boundStub(fmt.Sprintf("p%d", i))
+		filler = append(filler, extraPlayerID(i))
+	}
+	useRoomPlayers(t, filler...)
+	for _, uid := range filler {
+		ctx, _ := boundStub(t, uid)
 		mustEnterRoom(t, r, ctx, roomID)
 	}
-	bobCtx, bob := boundStub("bob")
-	makeLeftover(t, a, r, bobCtx, "bob", roomID)
+	bobCtx, bob := boundStub(t, bobID)
+	makeLeftover(t, a, r, bobCtx, bobID, roomID)
 
-	carolCtx, _ := boundStub("carol")
+	carolCtx, _ := boundStub(t, carolID)
 	mustEnterRoom(t, r, carolCtx, roomID)
 
 	ent, err := r.Enter(bobCtx, &EnterReq{RoomID: roomID})
@@ -391,29 +398,29 @@ func (s *membersSession) Push(route string, v interface{}) error {
 func TestLeftoverMemberExcludedFromBroadcasts(t *testing.T) {
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
-	aliceCtx, _ := boundStub("alice")
+	aliceCtx, _ := boundStub(t, aliceID)
 	roomID := mustCreateRoom(t, r, aliceCtx)
-	daveCtx, _ := boundStub("dave")
+	daveCtx, _ := boundStub(t, daveID)
 	mustEnterRoom(t, r, daveCtx, roomID)
-	bobCtx, _ := boundStub("bob")
-	makeLeftover(t, a, r, bobCtx, "bob", roomID)
+	bobCtx, _ := boundStub(t, bobID)
+	makeLeftover(t, a, r, bobCtx, bobID, roomID)
 	a.take()
 
 	requireExcluded := func(routes ...string) {
 		t.Helper()
 		seen := map[string]bool{}
 		for _, d := range a.take() {
-			if d.route == "onKicked" && slices.Equal(d.uids, []string{"dave"}) {
+			if d.route == "onKicked" && slices.Equal(d.uids, []string{daveID}) {
 				continue
 			}
 			seen[d.route] = true
-			if slices.Contains(d.uids, "bob") {
+			if slices.Contains(d.uids, bobID) {
 				t.Fatalf("%s reached leftover member: %v", d.route, d.uids)
 			}
-			if !slices.Contains(d.uids, "alice") {
+			if !slices.Contains(d.uids, aliceID) {
 				t.Fatalf("%s missed bound owner: %v", d.route, d.uids)
 			}
-			if m, ok := d.v.(*AllMembers); ok && slices.Contains(m.Members, "bob") {
+			if m, ok := d.v.(*AllMembers); ok && slices.Contains(m.Members, bobID) {
 				t.Fatalf("%s listed leftover member: %v", d.route, m.Members)
 			}
 		}
@@ -427,16 +434,16 @@ func TestLeftoverMemberExcludedFromBroadcasts(t *testing.T) {
 	r.Say(aliceCtx, &SayReq{RoomID: roomID, Content: "hi"})
 	requireExcluded("onMessage")
 
-	_, stub := boundStub("carol")
+	_, stub := boundStub(t, carolID)
 	carol := &membersSession{stubSession: stub}
 	carolCtx := context.WithValue(context.Background(), constants.SessionCtxKey, session.Session(carol))
 	mustEnterRoom(t, r, carolCtx, roomID)
-	if len(carol.members) == 0 || slices.Contains(carol.members, "bob") {
+	if len(carol.members) == 0 || slices.Contains(carol.members, bobID) {
 		t.Fatalf("onMembers should list bound members only: %v", carol.members)
 	}
 	requireExcluded("onNewUser")
 
-	if k, err := r.Kick(aliceCtx, &KickReq{RoomID: roomID, UID: "dave"}); err != nil || k.Code != 200 {
+	if k, err := r.Kick(aliceCtx, &KickReq{RoomID: roomID, UID: daveID}); err != nil || k.Code != 200 {
 		t.Fatalf("kick: %+v err=%v", k, err)
 	}
 	requireExcluded("onMembers", "onKicked")
@@ -445,7 +452,7 @@ func TestLeftoverMemberExcludedFromBroadcasts(t *testing.T) {
 	a.take()
 	r.Say(aliceCtx, &SayReq{RoomID: roomID, Content: "again"})
 	sent := a.take()
-	if len(sent) != 1 || !slices.Contains(sent[0].uids, "bob") {
+	if len(sent) != 1 || !slices.Contains(sent[0].uids, bobID) {
 		t.Fatalf("rebound member should receive broadcasts: %+v", sent)
 	}
 }
@@ -455,13 +462,13 @@ func TestBackgroundRetryKeepsRevokedStaleBind(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
 	roomID := emptyRoom(t, app, r)
-	bob := newConnectorSession("bob")
+	bob := newConnectorSession(t, bobID)
 	staleLeftover(t, app, r, bob, roomID)
 
 	startLeftoverLoop(t, r)
-	waitFor(t, "leftover member removal", func() bool { return !inGroup(app, roomID, "bob") })
+	waitFor(t, "leftover member removal", func() bool { return !inGroup(app, roomID, bobID) })
 	r.Shutdown()
-	if !r.owned.isRevoked(roomID, "bob") {
+	if !r.owned.isRevoked(roomID, bobID) {
 		t.Fatal("revoked bind should stay until the session is cleaned up")
 	}
 	requireExitKeepsRoom(t, r, bob, roomID)

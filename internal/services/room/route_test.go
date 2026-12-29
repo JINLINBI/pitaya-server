@@ -136,7 +136,7 @@ func TestSelectRoomServerStickyAndLookup(t *testing.T) {
 }
 
 func sessionRoomCtx(roomID string) context.Context {
-	s := &stubSession{uid: "alice", data: map[string]interface{}{}}
+	s := &stubSession{uid: aliceID, data: map[string]interface{}{}}
 	if roomID != "" {
 		s.data[SessionInstRoomID] = roomID
 	}

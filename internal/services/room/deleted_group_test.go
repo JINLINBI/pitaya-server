@@ -38,7 +38,7 @@ func (a *deletedGroupApp) GroupRemoveMember(ctx context.Context, groupName, uid 
 
 func (a *deletedGroupApp) requireGroupGone(t *testing.T, roomID string) {
 	t.Helper()
-	if _, err := a.MemoryGroupService.GroupContainsMember(context.Background(), InstanceGroup(roomID), "bob"); !errors.Is(err, constants.ErrGroupNotFound) {
+	if _, err := a.MemoryGroupService.GroupContainsMember(context.Background(), InstanceGroup(roomID), bobID); !errors.Is(err, constants.ErrGroupNotFound) {
 		t.Fatalf("group for %s should be gone, err=%v", roomID, err)
 	}
 }
@@ -73,7 +73,7 @@ func bindAnotherRoom(t *testing.T, r *Room, ctx context.Context, s *stubSession,
 	if op == "create" {
 		want = mustCreateRoom(t, r, ctx)
 	} else {
-		ownerCtx, _ := boundStub("carol")
+		ownerCtx, _ := boundStub(t, carolID)
 		want = mustCreateRoom(t, r, ownerCtx)
 		mustEnterRoom(t, r, ctx, want)
 	}
@@ -90,15 +90,15 @@ func TestDeletedGroupClearsStaleBindWithRealGroups(t *testing.T) {
 		t.Run("stale session bind before "+op, func(t *testing.T) {
 			app := newDeletedGroupApp(t)
 			r := New(app, "connector", nil)
-			ownerCtx, _ := boundStub("alice")
+			ownerCtx, _ := boundStub(t, aliceID)
 			roomID := mustCreateRoom(t, r, ownerCtx)
-			bobCtx, bob := boundStub("bob")
+			bobCtx, bob := boundStub(t, bobID)
 			mustEnterRoom(t, r, bobCtx, roomID)
 
 			// 踢人已退组但清绑定失败，随后房主离开，房间被回收。
 			clearErr := errors.New("clear bind failed")
 			r.SetTargetBindClearer(stubTargetClearer{err: clearErr})
-			if k, err := r.Kick(ownerCtx, &KickReq{RoomID: roomID, UID: "bob"}); !errors.Is(err, clearErr) {
+			if k, err := r.Kick(ownerCtx, &KickReq{RoomID: roomID, UID: bobID}); !errors.Is(err, clearErr) {
 				t.Fatalf("kick should fail clearing bind: %+v err=%v", k, err)
 			}
 			mustExitRoom(t, r, ownerCtx, roomID)
@@ -113,29 +113,29 @@ func TestDeletedGroupClearsStaleBindWithRealGroups(t *testing.T) {
 		t.Run("stale uidRoom before "+op, func(t *testing.T) {
 			app := newDeletedGroupApp(t)
 			r := New(app, "connector", nil)
-			ownerCtx, _ := boundStub("alice")
+			ownerCtx, _ := boundStub(t, aliceID)
 			roomID := mustCreateRoom(t, r, ownerCtx)
-			oldCtx, oldBob := boundStub("bob")
+			oldCtx, oldBob := boundStub(t, bobID)
 			mustEnterRoom(t, r, oldCtx, roomID)
 
 			// 断线只退组，uidRoom 仍指向旧房；房主离开后房间被回收。
 			removeFrontendSessionGroups(app, oldBob)
 			mustExitRoom(t, r, ownerCtx, roomID)
 			app.requireGroupGone(t, roomID)
-			if got := r.uidRoom["bob"]; got != roomID {
+			if got := r.uidRoom[bobID]; got != roomID {
 				t.Fatalf("setup should leave stale uidRoom %q, got %q", roomID, got)
 			}
 
-			bobCtx, bob := boundStub("bob")
+			bobCtx, bob := boundStub(t, bobID)
 			bindAnotherRoom(t, r, bobCtx, bob, op)
 		})
 
 		t.Run("stale leave marker after "+op, func(t *testing.T) {
 			app := newDeletedGroupApp(t)
 			r := New(app, "connector", nil)
-			ownerCtx, _ := boundStub("alice")
+			ownerCtx, _ := boundStub(t, aliceID)
 			roomID := mustCreateRoom(t, r, ownerCtx)
-			bobCtx, bob := boundStub("bob")
+			bobCtx, bob := boundStub(t, bobID)
 
 			app.failMembersCall = 2
 			app.removeMemberErr = errors.New("group remove failed")
@@ -148,7 +148,7 @@ func TestDeletedGroupClearsStaleBindWithRealGroups(t *testing.T) {
 			}
 
 			// 旧房被回收，补退标记仍指向已删除的 Group。
-			if err := app.MemoryGroupService.GroupRemoveMember(context.Background(), InstanceGroup(roomID), "bob"); err != nil {
+			if err := app.MemoryGroupService.GroupRemoveMember(context.Background(), InstanceGroup(roomID), bobID); err != nil {
 				t.Fatal(err)
 			}
 			mustExitRoom(t, r, ownerCtx, roomID)
@@ -165,11 +165,11 @@ func TestDeletedGroupClearsStaleBindWithRealGroups(t *testing.T) {
 func TestOtherContainsErrorsKeepInstanceStateWithRealGroups(t *testing.T) {
 	app := newDeletedGroupApp(t)
 	r := New(app, "connector", nil)
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	roomID := mustCreateRoom(t, r, ownerCtx)
-	bobCtx, bob := boundStub("bob")
+	bobCtx, bob := boundStub(t, bobID)
 	mustEnterRoom(t, r, bobCtx, roomID)
-	if err := app.MemoryGroupService.GroupRemoveMember(context.Background(), InstanceGroup(roomID), "bob"); err != nil {
+	if err := app.MemoryGroupService.GroupRemoveMember(context.Background(), InstanceGroup(roomID), bobID); err != nil {
 		t.Fatal(err)
 	}
 	mustExitRoom(t, r, ownerCtx, roomID)
@@ -182,11 +182,11 @@ func TestOtherContainsErrorsKeepInstanceStateWithRealGroups(t *testing.T) {
 	if got := sessionInstRoomID(bob); got != roomID {
 		t.Fatalf("session bind should be kept, got %q", got)
 	}
-	if got := r.uidRoom["bob"]; got != roomID {
+	if got := r.uidRoom[bobID]; got != roomID {
 		t.Fatalf("uidRoom should be kept, got %q", got)
 	}
 
-	_, other := boundStub("dave")
+	_, other := boundStub(t, daveID)
 	_ = other.Set(SessionInstRoomID, "current-room")
 	_ = other.Set(SessionInstLeaveRoomID, roomID)
 	r.reconcileLeaveMarkerAfterSuccessfulBind(context.Background(), other)
@@ -213,7 +213,7 @@ func TestUnbindAlreadyRemovedLeavesNoMarkerWithRealGroups(t *testing.T) {
 			t.Run(tc.name+" on failed "+op, func(t *testing.T) {
 				app := newDeletedGroupApp(t)
 				r := New(app, "connector", nil)
-				bobCtx, bob := boundStub("bob")
+				bobCtx, bob := boundStub(t, bobID)
 				roomID := ""
 				if op == "enter" {
 					roomID = createRealGroupsRoom(t, r)
@@ -250,9 +250,9 @@ func TestUnbindAlreadyRemovedLeavesNoMarkerWithRealGroups(t *testing.T) {
 		app := newDeletedGroupApp(t)
 		r := New(app, "connector", nil)
 		roomID := createRealGroupsRoom(t, r)
-		bobCtx, bob := boundStub("bob")
+		bobCtx, bob := boundStub(t, bobID)
 		_ = bob.Set(SessionInstLeaveRoomID, "older-room")
-		r.unbindInstanceMember(bobCtx, bob, "bob", roomID, InstanceGroup(roomID))
+		r.unbindInstanceMember(bobCtx, bob, bobID, roomID, InstanceGroup(roomID))
 		if got := sessionInstLeaveRoomID(bob); got != "older-room" {
 			t.Fatalf("previous leave marker should be kept, got %q", got)
 		}
@@ -262,7 +262,7 @@ func TestUnbindAlreadyRemovedLeavesNoMarkerWithRealGroups(t *testing.T) {
 		app := newDeletedGroupApp(t)
 		r := New(app, "connector", nil)
 		roomID := createRealGroupsRoom(t, r)
-		bobCtx, bob := boundStub("bob")
+		bobCtx, bob := boundStub(t, bobID)
 		app.failMembersCall = 2
 		app.removeMemberErr = context.DeadlineExceeded
 		if _, err := r.Enter(bobCtx, &EnterReq{RoomID: roomID}); !errors.Is(err, app.membersErr) {
