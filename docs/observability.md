@@ -44,6 +44,8 @@ Pitaya handler / remote 钩子对每次请求打一行 JSON：`server_id`、`rou
 - `pitaya_bind_total`：`connector.bind`
 - `pitaya_join_total`：`room.join`
 - `pitaya_rpc_errors_total`：本机 handler 返回 error，以及集群 frontend 上 RPC **传输**失败（超时、NATS 错误、客户端未运行）。backend 已返回的业务 error 仍只在实际执行 handler 的进程上计数，避免同一请求被 frontend 再加一次。
+- `pitaya_cfg_disk_pending`：内存已应用集群配置快照但磁盘尚未同步时为 `1`（见 [cfg-hot-reload.md](./cfg-hot-reload.md)）。
+- `pitaya_internal_rpc_errors_total{route}`：`checkbind` / `clearinstbind` / `bind_check` 的 handler 错误或 frontend 传输失败次数。
 
 ## 管理端点（需 `ADMIN_TOKEN`）
 
@@ -52,6 +54,9 @@ Pitaya handler / remote 钩子对每次请求打一行 JSON：`server_id`、`rou
 ```bash
 # 当前配置哈希与摘要
 curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/admin/cfg
+
+# 运维快照：配置磁盘滞后、room 目录租约/uncertain、会话复查、内部 RPC 失败计数
+curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/admin/ops
 
 # 本进程会话 dump（frontend / 单体上才有玩家 TCP 会话）
 curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/admin/sessions

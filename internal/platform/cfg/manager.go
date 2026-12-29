@@ -10,6 +10,7 @@ import (
 	"time"
 
 	gencfg "github.com/JINLINBI/pitaya-server/gen/cfg"
+	"github.com/JINLINBI/pitaya-server/internal/obs"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -23,8 +24,9 @@ type Manager struct {
 	mu       sync.Mutex
 	applyMu  sync.Mutex // 串行化 Reload / CatchUp / ApplyRemote
 	applyGen atomic.Uint64
-	storeRev atomic.Int64
-	hash     string
+	storeRev    atomic.Int64
+	diskPending atomic.Bool
+	hash        string
 	origin   string
 	notifier Notifier
 	store    SnapshotStore
@@ -82,6 +84,31 @@ func (m *Manager) SetStore(s SnapshotStore) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.store = s
+}
+
+// CfgOps 是配置子系统的运维快照（GET /admin/ops）。
+type CfgOps struct {
+	Hash         string `json:"hash"`
+	DiskPending  bool   `json:"disk_pending"`
+	PendingFiles int    `json:"pending_files,omitempty"`
+}
+
+// OpsState 返回配置哈希与磁盘是否落后于内存快照。
+func (m *Manager) OpsState() CfgOps {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+	pending := m.pendingDisk != nil
+	n := 0
+	if pending {
+		n = len(m.pendingDisk)
+	}
+	hash := m.hash
+	return CfgOps{Hash: hash, DiskPending: pending, PendingFiles: n}
+}
+
+// DiskPending 供 Prometheus 等轻量探测；true 表示内存快照尚未完整落盘。
+func (m *Manager) DiskPending() bool {
+	return m.diskPending.Load()
 }
 
 // Summary 当前 Tables 摘要（无表时 nil）；含全局限额与 item_count。
@@ -406,27 +433,41 @@ func (m *Manager) applyRemote(snap Snapshot) error {
 }
 
 // syncDiskLocked 把快照完整写入 dataDir。失败时记下待补写快照，成功时清除。
+func (m *Manager) setDiskPendingLocked(pending bool) {
+	if pending {
+		m.diskPending.Store(true)
+	} else {
+		m.diskPending.Store(false)
+	}
+	obs.SetCfgDiskPending(m.diskPending.Load())
+}
+
 func (m *Manager) syncDiskLocked(files map[string][]byte, hash string) error {
 	if m.pendingDisk != nil && m.diskMatches(hash) {
 		m.pendingDisk = nil
+		m.setDiskPendingLocked(false)
 		log.Printf("cfg remote disk sync recovered hash=%s", shortHash(hash))
 		return nil
 	}
 	if err := writeSnapshotFiles(m.dataDir, files); err != nil {
 		m.pendingDisk = files
+		m.setDiskPendingLocked(true)
 		// 快照文件未全部落盘时不删本地 JSON，避免磁盘比上一份还残缺。
 		log.Printf("cfg remote disk write failed (memory snapshot applied, disk marked out of date) hash=%s: %v", shortHash(hash), err)
 		return err
 	}
 	if err := pruneSnapshotFiles(m.dataDir, files); err != nil {
 		m.pendingDisk = files
+		m.setDiskPendingLocked(true)
 		log.Printf("cfg remote leftover prune failed (memory snapshot applied, disk marked out of date) hash=%s: %v", shortHash(hash), err)
 		return err
 	}
 	if m.pendingDisk != nil {
 		m.pendingDisk = nil
+		m.setDiskPendingLocked(false)
 		log.Printf("cfg remote disk sync recovered hash=%s", shortHash(hash))
 	}
+	m.setDiskPendingLocked(false)
 	return nil
 }
 
@@ -439,6 +480,7 @@ func (m *Manager) ensureDiskSyncedLocked(repair bool) (repaired bool, err error)
 	hash := hashFiles(m.pendingDisk)
 	if m.diskMatches(hash) {
 		m.pendingDisk = nil
+		m.setDiskPendingLocked(false)
 		log.Printf("cfg remote disk sync recovered hash=%s", shortHash(hash))
 		return false, nil
 	}

@@ -35,6 +35,8 @@ type Server struct {
 	metrics     http.Handler
 	dumpMu      sync.RWMutex
 	sessionDump func() (any, error)
+	opsMu       sync.RWMutex
+	opsReader   func() any
 }
 
 // New 创建健康检查服务；初始未就绪。
@@ -62,6 +64,13 @@ func (s *Server) SetReady(v bool) {
 	s.ready.Store(v)
 }
 
+// SetOpsReader 设置 GET /admin/ops 快照；可在 Listen 之后、SetReady 之前调用。
+func (s *Server) SetOpsReader(fn func() any) {
+	s.opsMu.Lock()
+	defer s.opsMu.Unlock()
+	s.opsReader = fn
+}
+
 // SetSessionDump 设置会话 dump 回调；须在请求到达前配置，可在 Listen 之后调用。
 func (s *Server) SetSessionDump(fn func() (any, error)) {
 	s.dumpMu.Lock()
@@ -86,6 +95,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("/admin/cfg", s.handleCfgRead)
 	}
 	if token != "" {
+		mux.HandleFunc("/admin/ops", s.handleOps)
 		mux.HandleFunc("/admin/sessions", s.handleSessionDump)
 		s.mountPprof(mux, token)
 	}
@@ -181,6 +191,33 @@ func (s *Server) handleCfgRead(w http.ResponseWriter, r *http.Request) {
 		"hash":    hash,
 		"summary": summary,
 	})
+}
+
+func (s *Server) handleOps(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !s.authorizeAdmin(w, r) {
+		return
+	}
+	payload := s.opsSnapshot()
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (s *Server) opsSnapshot() any {
+	s.opsMu.RLock()
+	fn := s.opsReader
+	s.opsMu.RUnlock()
+	if fn != nil {
+		return fn()
+	}
+	return nil
 }
 
 func (s *Server) handleSessionDump(w http.ResponseWriter, r *http.Request) {

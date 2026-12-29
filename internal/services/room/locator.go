@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/JINLINBI/pitaya-server/internal/obs"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
@@ -554,9 +555,9 @@ func (l *leaseErrorLog) report(now time.Time, err error) {
 		return
 	}
 	if l.suppressed > 0 {
-		log.Printf("room locator lease recovery failed: %v (%d similar failures suppressed)", err, l.suppressed)
+		obs.Event("room locator lease recovery failed", "error", err.Error(), "suppressed", l.suppressed)
 	} else {
-		log.Printf("room locator lease recovery failed: %v", err)
+		obs.Event("room locator lease recovery failed", "error", err.Error())
 	}
 	l.last = now
 	l.suppressed = 0
@@ -735,6 +736,52 @@ func (e *EtcdLocator) adoptUncertainLocked(ctx context.Context) {
 			e.owned[roomID] = cur
 		}
 	}
+}
+
+// LocatorOps 集群目录租约、不确定写入与重挂状态（GET /admin/ops）。
+type LocatorOps struct {
+	OwnerStarted    bool     `json:"owner_started"`
+	LeaseID         uint64   `json:"lease_id,omitempty"`
+	OwnedRooms      int      `json:"owned_rooms"`
+	UncertainRooms  []string `json:"uncertain_rooms,omitempty"`
+	PendingReattach []string `json:"pending_reattach,omitempty"`
+	HasLostGroups   bool     `json:"has_lost_groups"`
+}
+
+// OpsState 返回本进程 etcd 目录运维快照；只读，不含玩家数据。
+func (e *EtcdLocator) OpsState() *LocatorOps {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := &LocatorOps{
+		OwnerStarted:  e.ownerStarted,
+		OwnedRooms:    len(e.owned),
+		HasLostGroups: e.hasLostGroups.Load(),
+	}
+	if e.leaseID != 0 {
+		out.LeaseID = uint64(e.leaseID)
+	}
+	if len(e.uncertain) > 0 {
+		out.UncertainRooms = sortedStringKeys(e.uncertain)
+	}
+	if len(e.pendingReattach) > 0 {
+		out.PendingReattach = sortedStringKeys(e.pendingReattach)
+	}
+	return out
+}
+
+func sortedStringKeys[V any](m map[string]V) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // Close 停止续租并关闭客户端。不撤销租约，以便同一 serverId 在窗口内重启后仍能读到目录键。
