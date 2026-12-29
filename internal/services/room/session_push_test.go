@@ -18,7 +18,8 @@ type connectorSession struct {
 	front map[string]interface{}
 	calls int
 	// fail 返回非 nil 时本次 PushToFront 失败；apply 为 true 表示 connector 已写入但响应丢失。
-	fail func(call int) (err error, apply bool)
+	fail   func(call int) (err error, apply bool)
+	onKick func(ctx context.Context, s session.Session)
 }
 
 func newConnectorSession(t *testing.T, uid string) *connectorSession {
@@ -76,6 +77,13 @@ func (s *clusterSession) PushToFront(context.Context) error {
 		}
 	}
 	c.front = snap
+	return nil
+}
+
+func (s *clusterSession) Kick(ctx context.Context) error {
+	if s.conn.onKick != nil {
+		s.conn.onKick(ctx, s)
+	}
 	return nil
 }
 

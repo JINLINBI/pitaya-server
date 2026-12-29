@@ -47,13 +47,31 @@ func sessionLobbyJoined(s session.Session) bool {
 }
 
 // rollbackLobbyJoin 回滚未成功的大厅 Join：尽量退组，并清掉可能已写到 connector 的加入标记。
+// 退组或清标记推送仍失败且玩家还在 lobby 组内时踢掉会话，避免 connector 残留 lobby_joined 却能 room.message。
 func (r *Room) rollbackLobbyJoin(ctx context.Context, s session.Session, err error) error {
-	_ = r.app.GroupRemoveMember(ctx, groupName, s.UID())
-	if v, _ := s.Get(SessionLobbyJoined).(string); v == "" {
-		return err
+	uid := s.UID()
+	removeErr := r.app.GroupRemoveMember(ctx, groupName, uid)
+	hadMarker := sessionLobbyJoined(s)
+	if hadMarker {
+		_ = s.Set(SessionLobbyJoined, "")
 	}
-	_ = s.Set(SessionLobbyJoined, "")
-	return withRollbackErr(err, pushSession(ctx, s))
+	var pushErr error
+	if hadMarker {
+		pushErr = pushSession(ctx, s)
+	}
+	if removeErr != nil && !memberGone(removeErr) {
+		err = withRollbackErr(err, removeErr)
+	}
+	if pushErr != nil {
+		err = withRollbackErr(err, pushErr)
+	}
+	if err != nil {
+		in, checkErr := r.app.GroupContainsMember(ctx, groupName, uid)
+		if checkErr == nil && in {
+			_ = s.Kick(ctx)
+		}
+	}
+	return err
 }
 
 // UserMessage 聊天消息。
