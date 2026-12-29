@@ -81,7 +81,7 @@ go run ./cmd/server --type quest --node_id 20 --health_port 18086
 - `--type account` 或不写 `--type`：行为与原来一致，不登记新 type。
 - 不能把业务挂到 `room` / `connector` / `monolith` / `standalone` / `frontend`。
 - 无库的 Group/sticky 服务用 `--kind group`（见下一节），不要用默认 db 脚手架。
-- 独立 backend 经 `account.account.checkbind` 向 account 复查账户，因此可以使用自己的库，业务路由需要 account 在线。与 account 同机跑 SQLite 时请换 `DATABASE_DSN`（或改用共享 Postgres/MySQL），避免抢同一文件。
+- 独立 backend 经 `account.account.checkbind` 向 account 复查账户，因此可以使用自己的库，业务路由需要 account 在线。与 account 同机跑 SQLite 时请换 `DATABASE_DSN`（或改用共享 Postgres/MySQL），避免抢同一文件。集群滚动时 account 须先于调用 `checkbind` 的进程就绪，顺序见 [rolling-release.md](./rolling-release.md#内部-rpc-依赖)。
 - `--wire-only` 续挂独立服务时必须再次带上同一个 `--type`。共用已登记 `--type` 时沿用该 type 原有的 `NeedDB`，不要把 db 与 group 服务混在同一 type。
 
 登记后 `cmd/server --type quest` 可启动；BTA / compose 模板本切片不改，需要时自行加 workload。
@@ -110,7 +110,7 @@ make new-service NAME=arena KIND=group
 - `internal/modules/extra.go`：登记模块开关
 - `cmd/client`：`independent-services` 前缀
 
-集群需 etcd Groups（与 room 相同）。实例房那种「create 返回 roomId+serverId、权威在 owner 内存」仍以现有 `room` 为金样；脚手架只给可复制的 Join/Leave/sticky 骨架。`Join` 返回本进程 `serverId`，后续 sticky 请求体带上它；不带 `serverId` 时取服务发现 map 遍历到的第一个副本。与其他独立 backend 一样，经 `account.account.checkbind` 复查账户。
+集群需 etcd Groups（与 room 相同）。实例房那种「create 返回 roomId+serverId、权威在 owner 内存」仍以现有 `room` 为金样；脚手架只给可复制的 Join/Leave/sticky 骨架。`Join` 返回本进程 `serverId`，后续 sticky 请求体带上它；不带 `serverId` 时取服务发现 map 遍历到的第一个副本。与其他独立 backend 一样，经 `account.account.checkbind` 复查账户；滚动顺序见 [rolling-release.md](./rolling-release.md#滚动顺序建议)。
 
 ```bash
 AUTH_JWT_SECRET=compose-dev-secret \
@@ -221,16 +221,16 @@ if err != nil {
 }
 ```
 
-`sessionx.AuthReject` 的映射：
+`sessionx.AuthReject` 返回 `Code` 与 `Msg`（映射如下）。脚手架生成的 handler 与金样服务都应返回 `AuthReject` 的结果，不要硬编码文案或把所有拒绝都写成 `401`。
 
-| 错误 | 响应 |
-|------|------|
-| `sessionx.ErrNotBound` | `401 not logged in` |
-| 账户缺失 | `401 account not found` |
-| 账户禁用 | `403 account disabled` |
-| 查库 / `account.account.checkbind` 失败或未安装账户门 | `503 account lookup failed` |
+| 错误 | `Code` / `Msg` |
+|------|----------------|
+| `sessionx.ErrNotBound` | `401` / `not logged in` |
+| 账户缺失 | `401` / `account not found` |
+| 账户禁用 | `403` / `account disabled` |
+| 查库 / `account.account.checkbind` 失败或未安装账户门 | `503` / `account lookup failed` |
 
-账户禁用或缺失时 `RequireUID` / `RequireSession` 还会踢掉会话。不要把所有错误都写成 `401`。
+账户禁用或缺失时 `RequireUID` / `RequireSession` 还会踢掉会话。
 
 需要 session 对象（Push / OnClose / Get）时用 `sessionx.RequireSession(ctx)`。  
 `room`、`mailbox`、`friends`、`inventory`、`shop`、`roominvite` 与 `party` 已按此模式接入；不要再手写 `GetSessionFromCtx` + 空 UID 判断。
