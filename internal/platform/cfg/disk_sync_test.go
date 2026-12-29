@@ -102,6 +102,50 @@ func assertStoreUnchanged(t *testing.T, store *MemoryStore, puts int, hash strin
 	}
 }
 
+func TestApplyRemoteDiskPendingObservability(t *testing.T) {
+	dir := t.TempDir()
+	writeGoodTables(t, dir)
+	m, err := NewManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := remoteSnapshot(t, tighterCfg)
+	unblock := blockSnapshotWrite(t, dir)
+
+	if err := m.ApplyRemote(snap); err != nil {
+		t.Fatal(err)
+	}
+	if m.Hash() != snap.Hash {
+		t.Fatalf("memory hash=%s want %s", m.Hash(), snap.Hash)
+	}
+	if !m.DiskPending() {
+		t.Fatal("DiskPending() should be true after failed applyRemote disk sync")
+	}
+	wantPending := len(snap.Files)
+	ops := m.OpsState()
+	if !ops.DiskPending || ops.PendingFiles != wantPending {
+		t.Fatalf("OpsState()=%+v want PendingFiles=%d", ops, wantPending)
+	}
+	if diskHash(t, dir) == snap.Hash {
+		t.Fatal("disk should stay stale while writes are blocked")
+	}
+
+	unblock()
+	if err := m.ApplyRemote(snap); err != nil {
+		t.Fatal(err)
+	}
+	if m.DiskPending() {
+		t.Fatal("DiskPending() should clear after disk recovery")
+	}
+	ops = m.OpsState()
+	if ops.DiskPending || ops.PendingFiles != 0 {
+		t.Fatalf("OpsState() after recovery=%+v", ops)
+	}
+	if got := diskHash(t, dir); got != snap.Hash {
+		t.Fatalf("disk hash=%s want %s", got, snap.Hash)
+	}
+}
+
 func TestReloadRefusesStaleDiskAfterFailedSnapshotWrite(t *testing.T) {
 	m, _, store, snap, _ := newStaleDiskManager(t)
 	published := 0
