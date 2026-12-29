@@ -97,9 +97,9 @@ type CfgOps struct {
 func (m *Manager) OpsState() CfgOps {
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
-	pending := m.pendingDisk != nil
+	pending := m.diskPending.Load()
 	n := 0
-	if pending {
+	if m.pendingDisk != nil {
 		n = len(m.pendingDisk)
 	}
 	hash := m.hash
