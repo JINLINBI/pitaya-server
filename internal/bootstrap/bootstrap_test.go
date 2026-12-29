@@ -46,6 +46,38 @@ func TestInitDefaultAllOnConstructsSampleServices(t *testing.T) {
 	}
 }
 
+func TestInitMailboxOffSkipsMailboxService(t *testing.T) {
+	t.Setenv("PITAYA_MODULE_MAILBOX", "0")
+	loaded, err := modules.Load(filepath.Join(t.TempDir(), "missing.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := initMonolith(t, loaded)
+	if p.Mailbox != nil {
+		t.Fatal("mailbox off should not construct mailbox service")
+	}
+	if p.Inventory == nil || p.Shop == nil {
+		t.Fatal("other account modules stay on")
+	}
+}
+
+func TestInitRoomOffSkipsRoomLinkedServices(t *testing.T) {
+	t.Setenv("PITAYA_MODULE_ROOM", "0")
+	t.Setenv("PITAYA_MODULE_ROOMINVITE", "0")
+	t.Setenv("PITAYA_MODULE_PARTY", "0")
+	loaded, err := modules.Load(filepath.Join(t.TempDir(), "missing.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := initMonolith(t, loaded)
+	if p.RoomInvites != nil || p.Parties != nil {
+		t.Fatal("room-linked account services should be off")
+	}
+	if p.Mailbox == nil || p.Shop == nil {
+		t.Fatal("unrelated account modules stay on")
+	}
+}
+
 func TestInitShopOffLeavesInventory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pitaya.yaml")
 	t.Setenv("PITAYA_MODULE_SHOP", "0")
