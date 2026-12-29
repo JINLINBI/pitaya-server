@@ -126,7 +126,7 @@ func TestEnsureOwnedLogsLookupError(t *testing.T) {
 func TestEnsureOwnedLogsRebindError(t *testing.T) {
 	app := &groupErrApp{fakeApp: newFakeApp("room-10"), createErr: errString("group create failed")}
 	loc := NewMemoryLocator()
-	if err := loc.PutOwned(context.Background(), "rid-1", "room-10", "alice"); err != nil {
+	if err := loc.PutOwned(context.Background(), "rid-1", "room-10", aliceID); err != nil {
 		t.Fatal(err)
 	}
 	r := New(app, "connector", nil)
@@ -156,7 +156,7 @@ func TestFailedRebindWriteDoesNotOwnRoom(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			base := NewMemoryLocator()
-			if err := base.putRevokedBinds(ctx, "rid-1", "room-10", "alice", bindRevocations{revoked: []string{"bob"}, pendingExit: []string{"bob"}}); err != nil {
+			if err := base.putRevokedBinds(ctx, "rid-1", "room-10", aliceID, bindRevocations{revoked: []string{bobID}, pendingExit: []string{bobID}}); err != nil {
 				t.Fatal(err)
 			}
 			failing, errText := tc.setup(base)
@@ -171,7 +171,7 @@ func TestFailedRebindWriteDoesNotOwnRoom(t *testing.T) {
 				t.Fatal("failed Recover write must not own the room")
 			}
 
-			guestCtx, _ := boundStub("carol")
+			guestCtx, _ := boundStub(t, carolID)
 			ent, err := r.Enter(guestCtx, &EnterReq{RoomID: "rid-1"})
 			if err != nil || ent.Code != 404 {
 				t.Fatalf("enter after failed lazy recover: %+v err=%v", ent, err)
@@ -183,7 +183,7 @@ func TestFailedRebindWriteDoesNotOwnRoom(t *testing.T) {
 
 			r.SetLocator(base)
 			mustEnterRoom(t, r, guestCtx, "rid-1")
-			if r.owned.owner("rid-1") != "alice" || !r.owned.isPendingExit("rid-1", "bob") {
+			if r.owned.owner("rid-1") != aliceID || !r.owned.isPendingExit("rid-1", bobID) {
 				t.Fatal("retried lazy recover should restore owner and revocations")
 			}
 		})
@@ -193,7 +193,7 @@ func TestFailedRebindWriteDoesNotOwnRoom(t *testing.T) {
 func TestRepeatedRecoverKeepsExistingRoomOnWriteFailure(t *testing.T) {
 	ctx := context.Background()
 	loc := &failingRevocationLocator{MemoryLocator: NewMemoryLocator()}
-	if err := loc.PutOwned(ctx, "rid-1", "room-10", "alice"); err != nil {
+	if err := loc.PutOwned(ctx, "rid-1", "room-10", aliceID); err != nil {
 		t.Fatal(err)
 	}
 	r := New(newFakeApp("room-10"), "connector", nil)
@@ -201,19 +201,19 @@ func TestRepeatedRecoverKeepsExistingRoomOnWriteFailure(t *testing.T) {
 	if err := r.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.owned.revoke("rid-1", "bob", true)
+	r.owned.revoke("rid-1", bobID, true)
 	if err := r.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
 	rev, err := loc.revokedBinds(ctx, "rid-1")
-	if err != nil || len(rev.pendingExit) != 1 || rev.pendingExit[0] != "bob" {
+	if err != nil || len(rev.pendingExit) != 1 || rev.pendingExit[0] != bobID {
 		t.Fatalf("repeated Recover should keep in-memory revocations: %+v err=%v", rev, err)
 	}
 	loc.fail = true
 	if err := r.Recover(ctx); err == nil {
 		t.Fatal("Recover should return the directory write error")
 	}
-	if !r.owned.has("rid-1") || !r.owned.isPendingExit("rid-1", "bob") {
+	if !r.owned.has("rid-1") || !r.owned.isPendingExit("rid-1", bobID) {
 		t.Fatal("failed repeated Recover must keep the already owned room")
 	}
 }
@@ -397,8 +397,8 @@ func TestReclaimAndRollbackLogErrors(t *testing.T) {
 			r.SetLocator(loc)
 			id := "rid-1"
 			_ = app.GroupCreate(ctx, InstanceGroup(id))
-			r.owned.put(id, "alice")
-			_ = loc.PutOwned(ctx, id, "room-10", "alice")
+			r.owned.put(id, aliceID)
+			_ = loc.PutOwned(ctx, id, "room-10", aliceID)
 			logs := captureRoomLogs(t)
 
 			r.SetLocator(&failingDeleteLocator{Locator: loc})
@@ -419,7 +419,7 @@ func TestReclaimAndRollbackLogErrors(t *testing.T) {
 
 			logs.Reset()
 			app.deleteErr = constants.ErrGroupNotFound
-			r.owned.put(id, "alice")
+			r.owned.put(id, aliceID)
 			op(r, id)
 			requireNoLogs(t, logs)
 		})
@@ -437,7 +437,7 @@ func TestCreateCapacityLogsGroupDeleteError(t *testing.T) {
 		r.owned.put(id, "someone")
 	}
 	logs := captureRoomLogs(t)
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 503 {
 		t.Fatalf("create at capacity: %+v err=%v", created, err)
@@ -447,7 +447,7 @@ func TestCreateCapacityLogsGroupDeleteError(t *testing.T) {
 
 func TestFrontendDisconnectLogsUnexpectedGroupErrors(t *testing.T) {
 	app := newFakeApp("room-10")
-	_, s := boundStub("alice")
+	_, s := boundStub(t, aliceID)
 	_ = s.Set(SessionInstRoomID, "rid-1")
 	_ = s.Set(SessionInstLeaveRoomID, "rid-2")
 	logs := captureRoomLogs(t)
@@ -460,7 +460,7 @@ func TestFrontendDisconnectLogsUnexpectedGroupErrors(t *testing.T) {
 
 	app.removeMemberErr = errString("remove member failed")
 	removeFrontendSessionGroups(app, s)
-	requireLogged(t, logs, "alice", LobbyGroup, InstanceGroup("rid-1"), InstanceGroup("rid-2"), "remove member failed")
+	requireLogged(t, logs, aliceID, LobbyGroup, InstanceGroup("rid-1"), InstanceGroup("rid-2"), "remove member failed")
 }
 
 func TestInitLogsLobbyCreateError(t *testing.T) {
@@ -489,7 +489,7 @@ func TestOnCloseLogsUnexpectedGroupErrors(t *testing.T) {
 			return InstanceGroup(mustCreateRoom(t, r, ctx))
 		},
 		"enter": func(t *testing.T, r *Room, ctx context.Context) string {
-			ownerCtx, _ := boundStub("owner")
+			ownerCtx, _ := boundStub(t, carolID)
 			id := mustCreateRoom(t, r, ownerCtx)
 			mustEnterRoom(t, r, ctx, id)
 			return InstanceGroup(id)
@@ -500,7 +500,7 @@ func TestOnCloseLogsUnexpectedGroupErrors(t *testing.T) {
 			app := newFakeApp("room-10")
 			r := New(app, "connector", nil)
 			r.Init()
-			_, s := boundStub("alice")
+			_, s := boundStub(t, aliceID)
 			ctx, captured := captureOnClose(s)
 			group := bind(t, r, ctx)
 			if len(captured.callbacks) != 1 {
@@ -515,7 +515,7 @@ func TestOnCloseLogsUnexpectedGroupErrors(t *testing.T) {
 			}
 			app.removeMemberErr = errString("remove member failed")
 			captured.disconnect()
-			requireLogged(t, logs, "alice", group, "remove member failed")
+			requireLogged(t, logs, aliceID, group, "remove member failed")
 		})
 	}
 }

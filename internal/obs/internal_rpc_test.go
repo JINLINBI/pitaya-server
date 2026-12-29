@@ -17,8 +17,10 @@ func TestInternalRPCErrorCounter(t *testing.T) {
 	if after != before+1 {
 		t.Fatalf("counter: before=%v after=%v", before, after)
 	}
-	snap := InternalRPCErrorSnapshot()
-	if snap["checkbind"] != 1 {
-		t.Fatalf("snap=%v", snap)
+	snapBefore := InternalRPCErrorSnapshot()
+	noteInternalRPC("account.account.checkbind")
+	snapAfter := InternalRPCErrorSnapshot()
+	if snapAfter["checkbind"] != snapBefore["checkbind"]+1 {
+		t.Fatalf("snap before=%v after=%v", snapBefore, snapAfter)
 	}
 }

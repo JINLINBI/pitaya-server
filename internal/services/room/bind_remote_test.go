@@ -49,30 +49,30 @@ func TestClusterBindCheckSeesUnpersistedRevocation(t *testing.T) {
 	loc := &failingRevocationLocator{MemoryLocator: NewMemoryLocator()}
 	r := New(app, "connector", nil)
 	r.SetLocator(loc)
-	roomID := clusterCreate(t, r, newConnectorSession("alice"))
+	roomID := clusterCreate(t, r, newConnectorSession(t, aliceID))
 	checker := &clusterOwnerBindChecker{rpc: localBindRPC{remote: NewBindRemote(r)}}
 	ctx := context.Background()
 
-	if revoked, err := ClusterBindRevoked(ctx, loc, checker, roomID, "alice"); err != nil || revoked {
+	if revoked, err := ClusterBindRevoked(ctx, loc, checker, roomID, aliceID); err != nil || revoked {
 		t.Fatalf("bound owner should pass: revoked=%v err=%v", revoked, err)
 	}
 
 	loc.fail = true
-	bob := newConnectorSession("bob")
+	bob := newConnectorSession(t, bobID)
 	staleLeftover(t, app, r, bob, roomID)
-	if revoked, _ := LocatorBindRevoked(ctx, loc, roomID, "bob"); revoked {
+	if revoked, _ := LocatorBindRevoked(ctx, loc, roomID, bobID); revoked {
 		t.Fatal("setup should leave the revocation out of the directory")
 	}
-	if revoked, err := ClusterBindRevoked(ctx, loc, checker, roomID, "bob"); err != nil || !revoked {
+	if revoked, err := ClusterBindRevoked(ctx, loc, checker, roomID, bobID); err != nil || !revoked {
 		t.Fatalf("owner should report the unpersisted revocation: revoked=%v err=%v", revoked, err)
 	}
 
 	down := &clusterOwnerBindChecker{rpc: localBindRPC{err: errors.New("rpc down")}}
-	if _, err := ClusterBindRevoked(ctx, loc, down, roomID, "alice"); err == nil {
+	if _, err := ClusterBindRevoked(ctx, loc, down, roomID, aliceID); err == nil {
 		t.Fatal("unreachable owner should fail the check")
 	}
 	other := &clusterOwnerBindChecker{rpc: localBindRPC{remote: NewBindRemote(New(newFakeApp("room-10"), "connector", nil))}}
-	if _, err := ClusterBindRevoked(ctx, loc, other, roomID, "alice"); err == nil {
+	if _, err := ClusterBindRevoked(ctx, loc, other, roomID, aliceID); err == nil {
 		t.Fatal("owner that does not hold the room should fail the check")
 	}
 }

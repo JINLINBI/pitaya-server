@@ -56,7 +56,7 @@ func TestLiveOwnerKeepsDirectoryEntry(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(loc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -83,7 +83,7 @@ func TestRestartWithinLeaseWindowRestoresRooms(t *testing.T) {
 	r1 := New(app, "connector", nil)
 	r1.SetLocator(loc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r1.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -102,11 +102,11 @@ func TestRestartWithinLeaseWindowRestoresRooms(t *testing.T) {
 	if err := r2.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !r2.owned.has(created.RoomID) || r2.owned.owner(created.RoomID) != "alice" {
+	if !r2.owned.has(created.RoomID) || r2.owned.owner(created.RoomID) != aliceID {
 		t.Fatalf("restart within window should restore owner=%q", r2.owned.owner(created.RoomID))
 	}
 
-	carolCtx, _ := boundStub("carol")
+	carolCtx, _ := boundStub(t, carolID)
 	ent, err := r2.Enter(carolCtx, &EnterReq{RoomID: created.RoomID})
 	if err != nil || ent.Code != 200 {
 		t.Fatalf("enter after window restart: %+v err=%v", ent, err)
@@ -120,7 +120,7 @@ func TestExpiredOwnerKeysTreatedAsGone(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(loc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -151,7 +151,7 @@ func TestExpiredOwnerKeysTreatedAsGone(t *testing.T) {
 		t.Fatal("restart after lease expiry must not restore retired rooms")
 	}
 
-	guestCtx, _ := boundStub("bob")
+	guestCtx, _ := boundStub(t, bobID)
 	look, err := r2.Lookup(guestCtx, &LookupReq{RoomID: created.RoomID})
 	if err != nil || look.Code != 404 {
 		t.Fatalf("lookup after expiry: %+v err=%v", look, err)
@@ -162,7 +162,7 @@ func TestRetiredRoomRouteDoesNotHangOnDeadOwner(t *testing.T) {
 	ttl := 2 * time.Minute
 	loc, clk := newTTLLocator(t, ttl)
 	ctx := context.Background()
-	if err := loc.PutOwned(ctx, "rid-dead", "room-10", "alice"); err != nil {
+	if err := loc.PutOwned(ctx, "rid-dead", "room-10", aliceID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -217,7 +217,7 @@ func TestExpiredDirectoryFailsEvenWithStickyServerID(t *testing.T) {
 	ttl := 2 * time.Minute
 	loc, clk := newTTLLocator(t, ttl)
 	ctx := context.Background()
-	if err := loc.PutOwned(ctx, "rid-sticky", "room-10", "alice"); err != nil {
+	if err := loc.PutOwned(ctx, "rid-sticky", "room-10", aliceID); err != nil {
 		t.Fatal(err)
 	}
 	servers := map[string]*cluster.Server{
@@ -251,7 +251,7 @@ func TestKeepAliveKeepsLiveRoomDirectoryKey(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(loc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -317,7 +317,7 @@ func TestLocatorKeepAliveTickLogsAndReturnsPutOwnedError(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(loc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -365,7 +365,7 @@ func TestReclaimRacingKeepAliveLeavesDirectoryKeyGone(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(loc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -424,7 +424,7 @@ func TestReclaimRacingKeepAliveLeavesDirectoryKeyGone(t *testing.T) {
 		t.Fatal("reclaimed room must leave owner registry")
 	}
 
-	guestCtx, _ := boundStub("bob")
+	guestCtx, _ := boundStub(t, bobID)
 	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: created.RoomID})
 	if err != nil || look.Code != 404 {
 		t.Fatalf("lookup after reclaim race: %+v err=%v", look, err)
@@ -457,7 +457,7 @@ func TestFailedDirectoryDeleteKeepsOwnedRoom(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(&failingDeleteLocator{Locator: loc})
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -479,7 +479,7 @@ func TestFailedDirectoryDeleteKeepsOwnedRoom(t *testing.T) {
 		t.Fatal("failed directory delete must keep the empty room owned")
 	}
 
-	guestCtx, _ := boundStub("bob")
+	guestCtx, _ := boundStub(t, bobID)
 	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: created.RoomID})
 	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
 		t.Fatalf("lookup after failed reclaim: %+v err=%v", look, err)
@@ -514,7 +514,7 @@ func TestCreateRollbackFailedDeleteDoesNotDropOwnedRoom(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(&failingDeleteLocator{Locator: loc})
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err == nil {
 		t.Fatalf("create should fail when GroupAddMember fails: %+v", created)
@@ -539,7 +539,7 @@ func TestCreateRollbackFailedDeleteDoesNotDropOwnedRoom(t *testing.T) {
 		t.Fatal("failed directory delete during create rollback must keep the room owned")
 	}
 
-	guestCtx, _ := boundStub("bob")
+	guestCtx, _ := boundStub(t, bobID)
 	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: roomID})
 	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
 		t.Fatalf("lookup after failed create rollback: %+v err=%v", look, err)
@@ -579,7 +579,7 @@ func TestCreatePutOwnedWriteThenFailDoesNotDropOwnedWithoutDeletingKey(t *testin
 	r := New(app, "connector", nil)
 	r.SetLocator(putLoc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err == nil {
 		t.Fatalf("create should fail when PutOwned fails after write: %+v", created)
@@ -597,7 +597,7 @@ func TestCreatePutOwnedWriteThenFailDoesNotDropOwnedWithoutDeletingKey(t *testin
 		t.Fatal("PutOwned write-then-fail must not leave lookup succeeding against a room the owner dropped")
 	}
 
-	guestCtx, _ := boundStub("bob")
+	guestCtx, _ := boundStub(t, bobID)
 	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: roomID})
 	if err != nil {
 		t.Fatal(err)
@@ -626,7 +626,7 @@ func TestCreatePutOwnedWriteThenFailDeletesDirectoryKey(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(putLoc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err == nil {
 		t.Fatalf("create should fail when PutOwned fails after write: %+v", created)
@@ -646,7 +646,7 @@ func TestCreatePutOwnedWriteThenFailDeletesDirectoryKey(t *testing.T) {
 		t.Fatalf("successful PutOwned cleanup must drop owner registry, got %v", ids)
 	}
 
-	guestCtx, _ := boundStub("bob")
+	guestCtx, _ := boundStub(t, bobID)
 	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: putLoc.roomID})
 	if err != nil || look.Code != 404 {
 		t.Fatalf("lookup after successful PutOwned cleanup: %+v err=%v", look, err)
@@ -660,7 +660,7 @@ func TestCreatePutOwnedWriteThenFailFailedDeleteKeepsOwnedRoom(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(putLoc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err == nil {
 		t.Fatalf("create should fail when PutOwned fails after write: %+v", created)
@@ -681,7 +681,7 @@ func TestCreatePutOwnedWriteThenFailFailedDeleteKeepsOwnedRoom(t *testing.T) {
 		t.Fatal("failed directory delete after PutOwned write-then-fail must keep the room owned")
 	}
 
-	guestCtx, _ := boundStub("bob")
+	guestCtx, _ := boundStub(t, bobID)
 	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: roomID})
 	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
 		t.Fatalf("lookup after failed PutOwned cleanup: %+v err=%v", look, err)
@@ -695,7 +695,7 @@ func TestCreateRollbackDeletesDirectoryKey(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(loc)
 
-	ownerCtx, _ := boundStub("alice")
+	ownerCtx, _ := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err == nil {
 		t.Fatalf("create should fail when GroupAddMember fails: %+v", created)
@@ -721,7 +721,7 @@ func TestCapacityPruneFailedDeleteKeepsOwnedRoom(t *testing.T) {
 	r := New(app, "connector", func() *gencfg.Tables { return ptr.Load() })
 	r.SetLocator(&failingDeleteLocator{Locator: loc})
 
-	ownerCtx, ownerSess := boundStub("alice")
+	ownerCtx, ownerSess := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err != nil || created.Code != 200 {
 		t.Fatalf("create: %+v err=%v", created, err)
@@ -734,7 +734,7 @@ func TestCapacityPruneFailedDeleteKeepsOwnedRoom(t *testing.T) {
 		t.Fatal("exit should clear session room")
 	}
 
-	otherCtx, _ := boundStub("carol")
+	otherCtx, _ := boundStub(t, carolID)
 	next, err := r.Create(otherCtx, &CreateReq{})
 	if err != nil {
 		t.Fatal(err)
@@ -758,7 +758,7 @@ func TestCreateGroupMembersFailDoesNotLeaveCreatorBound(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.SetLocator(loc)
 
-	ownerCtx, ownerSess := boundStub("alice")
+	ownerCtx, ownerSess := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err == nil {
 		t.Fatalf("create should fail when GroupMembers fails after add: %+v", created)
@@ -766,7 +766,7 @@ func TestCreateGroupMembersFailDoesNotLeaveCreatorBound(t *testing.T) {
 	if ownerSess.Get(SessionInstRoomID) != "" || ownerSess.Get(SessionInstServerID) != "" {
 		t.Fatalf("failed Create must not leave creator session bound room=%v server=%v", ownerSess.Get(SessionInstRoomID), ownerSess.Get(SessionInstServerID))
 	}
-	if rid := r.uidRoom["alice"]; rid != "" {
+	if rid := r.uidRoom[aliceID]; rid != "" {
 		t.Fatalf("failed Create must not leave uidRoom bound, got %q", rid)
 	}
 
@@ -795,7 +795,7 @@ func TestCreateGroupMembersFailFailedDeleteKeepsOwnedRoomUnbindsCreator(t *testi
 	r := New(app, "connector", nil)
 	r.SetLocator(&failingDeleteLocator{Locator: loc})
 
-	ownerCtx, ownerSess := boundStub("alice")
+	ownerCtx, ownerSess := boundStub(t, aliceID)
 	created, err := r.Create(ownerCtx, &CreateReq{})
 	if err == nil {
 		t.Fatalf("create should fail when GroupMembers fails after add: %+v", created)
@@ -803,7 +803,7 @@ func TestCreateGroupMembersFailFailedDeleteKeepsOwnedRoomUnbindsCreator(t *testi
 	if ownerSess.Get(SessionInstRoomID) != "" || ownerSess.Get(SessionInstServerID) != "" {
 		t.Fatalf("failed Create must not leave creator session bound room=%v server=%v", ownerSess.Get(SessionInstRoomID), ownerSess.Get(SessionInstServerID))
 	}
-	if rid := r.uidRoom["alice"]; rid != "" {
+	if rid := r.uidRoom[aliceID]; rid != "" {
 		t.Fatalf("failed Create must not leave uidRoom bound, got %q", rid)
 	}
 
@@ -826,7 +826,7 @@ func TestCreateGroupMembersFailFailedDeleteKeepsOwnedRoomUnbindsCreator(t *testi
 		t.Fatal("failed directory delete during GroupMembers rollback must keep the room owned")
 	}
 
-	guestCtx, _ := boundStub("bob")
+	guestCtx, _ := boundStub(t, bobID)
 	look, err := r.Lookup(guestCtx, &LookupReq{RoomID: roomID})
 	if err != nil || look.Code != 200 || look.ServerID != "room-10" {
 		t.Fatalf("lookup after failed GroupMembers rollback: %+v err=%v", look, err)
@@ -842,7 +842,7 @@ func TestCreateGroupMembersFailFailedDeleteKeepsOwnedRoomUnbindsCreator(t *testi
 func TestOwnerDowntimeKeepsDirectoryUntilExpiry(t *testing.T) {
 	ttl := 2 * time.Minute
 	loc, clk := newTTLLocator(t, ttl)
-	if err := loc.PutOwned(context.Background(), "rid-1", "room-10", "alice"); err != nil {
+	if err := loc.PutOwned(context.Background(), "rid-1", "room-10", aliceID); err != nil {
 		t.Fatal(err)
 	}
 	clk.Advance(ttl - time.Second)

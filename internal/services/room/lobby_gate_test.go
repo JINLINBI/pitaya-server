@@ -32,13 +32,13 @@ func setupLobbyLeftover(t *testing.T) (*lobbyRealApp, *Room, context.Context, *s
 	app := newLobbyRealApp(t)
 	r := New(app, "connector", nil)
 	r.Init()
-	ctx, sess := boundStub("alice")
+	ctx, sess := boundStub(t, aliceID)
 	app.failMembersCall = 2
 	app.removeMemberErr = errors.New("group remove failed")
 	if joined, err := r.Join(ctx); !errors.Is(err, app.membersErr) {
 		t.Fatalf("join should fail on second GroupMembers: %+v err=%v", joined, err)
 	}
-	app.requireMember(t, LobbyGroup, "alice")
+	app.requireMember(t, LobbyGroup, aliceID)
 	app.removeMemberErr = nil
 	return app, r, ctx, sess
 }
@@ -83,7 +83,7 @@ func TestFailedLeftoverLobbyRetryStaysGated(t *testing.T) {
 	if joined, err := r.Join(ctx); !errors.Is(err, app.membersErr) {
 		t.Fatalf("leftover retry should fail on second GroupMembers: %+v err=%v", joined, err)
 	}
-	app.requireMember(t, LobbyGroup, "alice")
+	app.requireMember(t, LobbyGroup, aliceID)
 	r.Message(ctx, &UserMessage{Content: "still leftover"})
 	if n := app.broadcasts["onMessage"]; n != 0 {
 		t.Fatalf("failed leftover retry should not allow broadcast, got %d", n)
@@ -94,7 +94,7 @@ func TestFailedLeftoverLobbyRetryStaysGated(t *testing.T) {
 	if joined, err := r.Join(ctx); !errors.Is(err, app.membersErr) {
 		t.Fatalf("leftover retry should fail on second GroupMembers: %+v err=%v", joined, err)
 	}
-	if in, err := app.GroupContainsMember(ctx, LobbyGroup, "alice"); err != nil || in {
+	if in, err := app.GroupContainsMember(ctx, LobbyGroup, aliceID); err != nil || in {
 		t.Fatalf("failed leftover retry should roll back membership: in=%v err=%v", in, err)
 	}
 }
@@ -110,12 +110,12 @@ func TestLobbyJoinPushesMarkerToConnector(t *testing.T) {
 	r.Init()
 	other := New(app, "connector", nil)
 
-	alice := newConnectorSession("alice")
+	alice := newConnectorSession(t, aliceID)
 	ctx, _ := alice.request()
 	if joined, err := r.Join(ctx); err != nil || joined.Code != 200 {
 		t.Fatalf("join: %+v err=%v", joined, err)
 	}
-	if got := alice.get(lobbyJoinedKey); got != "alice" {
+	if got := alice.get(lobbyJoinedKey); got != aliceID {
 		t.Fatalf("join should push lobby marker to connector, got %q", got)
 	}
 	ctx, _ = alice.request()
@@ -129,7 +129,7 @@ func TestLobbyJoinPushesMarkerToConnector(t *testing.T) {
 	if joined, err := other.Join(ctx); err != nil || joined.Code != 200 {
 		t.Fatalf("repeated join should stay idempotent: %+v err=%v", joined, err)
 	}
-	if !inLobby(app, "alice") || app.broadcastCount("onNewUser") != 1 {
+	if !inLobby(app, aliceID) || app.broadcastCount("onNewUser") != 1 {
 		t.Fatalf("repeated join changed lobby state: onNewUser=%d", app.broadcastCount("onNewUser"))
 	}
 }
@@ -139,7 +139,7 @@ func TestLobbyJoinPushFailureRollsBack(t *testing.T) {
 		app := newFakeApp("room-10")
 		r := New(app, "connector", nil)
 		r.Init()
-		alice := newConnectorSession("alice")
+		alice := newConnectorSession(t, aliceID)
 		alice.failCall(1, apply)
 		ctx, s := alice.request()
 		if joined, err := r.Join(ctx); !errors.Is(err, errPush) {
@@ -151,7 +151,7 @@ func TestLobbyJoinPushFailureRollsBack(t *testing.T) {
 		if got := alice.get(lobbyJoinedKey); got != "" {
 			t.Fatalf("apply=%v: connector lobby marker should be rolled back, got %q", apply, got)
 		}
-		if inLobby(app, "alice") {
+		if inLobby(app, aliceID) {
 			t.Fatalf("apply=%v: lobby membership should be rolled back", apply)
 		}
 		if n := app.broadcastCount("onNewUser"); n != 0 {
@@ -173,14 +173,14 @@ func TestLobbyJoinPushFailureLeftoverCannotMessage(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
 	r.Init()
-	alice := newConnectorSession("alice")
+	alice := newConnectorSession(t, aliceID)
 	alice.failAll()
 	app.removeMemberErr = errors.New("group remove failed")
 	ctx, _ := alice.request()
 	if joined, err := r.Join(ctx); !errors.Is(err, errPush) {
 		t.Fatalf("join should fail on push error: %+v err=%v", joined, err)
 	}
-	if !inLobby(app, "alice") {
+	if !inLobby(app, aliceID) {
 		t.Fatal("expected leftover lobby member")
 	}
 	ctx, _ = alice.request()
@@ -204,8 +204,8 @@ func TestStaleLobbyMarkerClearedOnFailedJoin(t *testing.T) {
 	app := &nthMembersFailApp{fakeApp: newFakeApp("room-10"), err: errors.New("group members failed")}
 	r := New(app, "connector", nil)
 	r.Init()
-	alice := newConnectorSession("alice")
-	alice.front[lobbyJoinedKey] = "alice"
+	alice := newConnectorSession(t, aliceID)
+	alice.front[lobbyJoinedKey] = aliceID
 	app.failOn = 2
 	app.removeMemberErr = errors.New("group remove failed")
 	ctx, _ := alice.request()
@@ -249,49 +249,49 @@ func TestLobbyDisconnectCleanupWithGate(t *testing.T) {
 	r := New(app, "connector", nil)
 	r.Init()
 
-	_, front := poolBound(t, pool, "alice")
+	_, front := poolBound(t, pool, aliceID)
 	ctx, s := captureOnClose(front)
 	if joined, err := r.Join(ctx); err != nil || joined.Code != 200 {
 		t.Fatalf("monolith join: %+v err=%v", joined, err)
 	}
-	if got := sessionString(s, lobbyJoinedKey); got != "alice" {
+	if got := sessionString(s, lobbyJoinedKey); got != aliceID {
 		t.Fatalf("monolith join should record lobby marker, got %q", got)
 	}
 	s.disconnect()
-	if inLobby(app, "alice") {
+	if inLobby(app, aliceID) {
 		t.Fatal("monolith disconnect should remove lobby member")
 	}
 
 	leftoverApp := newLobbyRealApp(t)
 	leftoverRoom := New(leftoverApp, "connector", nil)
 	leftoverRoom.Init()
-	_, stub := boundStub("alice")
+	_, stub := boundStub(t, aliceID)
 	leftoverCtx, leftover := captureOnClose(stub)
 	leftoverApp.failMembersCall = 2
 	leftoverApp.removeMemberErr = errors.New("group remove failed")
 	if _, err := leftoverRoom.Join(leftoverCtx); !errors.Is(err, leftoverApp.membersErr) {
 		t.Fatalf("join should fail on second GroupMembers: err=%v", err)
 	}
-	leftoverApp.requireMember(t, LobbyGroup, "alice")
+	leftoverApp.requireMember(t, LobbyGroup, aliceID)
 	leftoverApp.removeMemberErr = nil
 	leftover.disconnect()
-	if in, err := leftoverApp.GroupContainsMember(context.Background(), LobbyGroup, "alice"); err != nil || in {
+	if in, err := leftoverApp.GroupContainsMember(context.Background(), LobbyGroup, aliceID); err != nil || in {
 		t.Fatalf("OnClose should remove leftover lobby member: in=%v err=%v", in, err)
 	}
 
 	hookApp, _, _, hookLeftover := setupLobbyLeftover(t)
 	removeFrontendSessionGroups(hookApp, hookLeftover)
-	if in, err := hookApp.GroupContainsMember(context.Background(), LobbyGroup, "alice"); err != nil || in {
+	if in, err := hookApp.GroupContainsMember(context.Background(), LobbyGroup, aliceID); err != nil || in {
 		t.Fatalf("disconnect hook should remove leftover lobby member: in=%v err=%v", in, err)
 	}
 
-	bob := newConnectorSession("bob")
+	bob := newConnectorSession(t, bobID)
 	bobCtx, _ := bob.request()
 	if joined, err := r.Join(bobCtx); err != nil || joined.Code != 200 {
 		t.Fatalf("cluster join: %+v err=%v", joined, err)
 	}
-	removeFrontendSessionGroups(app, &stubSession{uid: "bob", data: bob.front})
-	if inLobby(app, "bob") {
+	removeFrontendSessionGroups(app, &stubSession{uid: bobID, data: bob.front})
+	if inLobby(app, bobID) {
 		t.Fatal("connector disconnect should remove lobby member")
 	}
 }

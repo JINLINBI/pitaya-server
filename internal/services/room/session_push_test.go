@@ -6,7 +6,6 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/JINLINBI/pitaya-server/internal/sessionx"
 	"github.com/topfreegames/pitaya/v3/pkg/constants"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
@@ -22,8 +21,9 @@ type connectorSession struct {
 	fail func(call int) (err error, apply bool)
 }
 
-func newConnectorSession(uid string) *connectorSession {
-	sessionx.SetAccountGateIfNil(sessionx.AllowAllGate{})
+func newConnectorSession(t *testing.T, uid string) *connectorSession {
+	t.Helper()
+	useDefaultRoomPlayers(t)
 	return &connectorSession{uid: uid, front: map[string]interface{}{}}
 }
 
@@ -107,7 +107,7 @@ func TestMonolithFrontSessionPushIsNoop(t *testing.T) {
 	pool := session.NewSessionPool()
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
-	ownerCtx, owner := poolBound(t, pool, "alice")
+	ownerCtx, owner := poolBound(t, pool, aliceID)
 	if err := owner.PushToFront(ownerCtx); !errors.Is(err, constants.ErrFrontSessionCantPushToFront) {
 		t.Fatalf("frontend session should return ErrFrontSessionCantPushToFront, got %v", err)
 	}
@@ -117,7 +117,7 @@ func TestMonolithFrontSessionPushIsNoop(t *testing.T) {
 		t.Fatalf("stale leave marker should be cleared, got %q", got)
 	}
 
-	bobCtx, bob := poolBound(t, pool, "bob")
+	bobCtx, bob := poolBound(t, pool, bobID)
 	_ = bob.Set(SessionInstRoomID, "gone-room")
 	mustEnterRoom(t, r, bobCtx, roomID)
 	mustExitRoom(t, r, bobCtx, roomID)
@@ -126,8 +126,8 @@ func TestMonolithFrontSessionPushIsNoop(t *testing.T) {
 	}
 
 	app.membersErr = errors.New("members failed")
-	app.membersFailIfPresent = "carol"
-	carolCtx, carol := poolBound(t, pool, "carol")
+	app.membersFailIfPresent = carolID
+	carolCtx, carol := poolBound(t, pool, carolID)
 	if _, err := r.Enter(carolCtx, &EnterReq{RoomID: roomID}); err != app.membersErr {
 		t.Fatalf("rollback on frontend session should return only the members error, got %v", err)
 	}
@@ -142,7 +142,7 @@ func TestCreatePushFailureRollsBack(t *testing.T) {
 	for _, apply := range []bool{false, true} {
 		app := newFakeApp("room-10")
 		r := New(app, "connector", nil)
-		alice := newConnectorSession("alice")
+		alice := newConnectorSession(t, aliceID)
 		alice.failCall(1, apply)
 		ctx, s := alice.request()
 		created, err := r.Create(ctx, &CreateReq{})
@@ -170,8 +170,8 @@ func TestEnterPushFailureRollsBack(t *testing.T) {
 	for _, apply := range []bool{false, true} {
 		app := newFakeApp("room-10")
 		r := New(app, "connector", nil)
-		roomID := clusterCreate(t, r, newConnectorSession("alice"))
-		bob := newConnectorSession("bob")
+		roomID := clusterCreate(t, r, newConnectorSession(t, aliceID))
+		bob := newConnectorSession(t, bobID)
 		bob.failCall(1, apply)
 		ctx, s := bob.request()
 		ent, err := r.Enter(ctx, &EnterReq{RoomID: roomID})
@@ -182,10 +182,10 @@ func TestEnterPushFailureRollsBack(t *testing.T) {
 		if got := bob.get(SessionInstRoomID); got != "" {
 			t.Fatalf("apply=%v: connector bind should be rolled back, got %q", apply, got)
 		}
-		if inGroup(app, roomID, "bob") {
+		if inGroup(app, roomID, bobID) {
 			t.Fatalf("apply=%v: new membership should be rolled back", apply)
 		}
-		if !inGroup(app, roomID, "alice") || !r.owned.has(roomID) {
+		if !inGroup(app, roomID, aliceID) || !r.owned.has(roomID) {
 			t.Fatalf("apply=%v: room and owner should stay", apply)
 		}
 		if n := app.broadcastCount("onNewUser"); n != 0 {
@@ -197,14 +197,14 @@ func TestEnterPushFailureRollsBack(t *testing.T) {
 func TestReenterPushFailureKeepsExistingBind(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
-	alice := newConnectorSession("alice")
+	alice := newConnectorSession(t, aliceID)
 	roomID := clusterCreate(t, r, alice)
 	alice.failAll()
 	ctx, _ := alice.request()
 	if ent, err := r.Enter(ctx, &EnterReq{RoomID: roomID}); !errors.Is(err, errPush) {
 		t.Fatalf("re-enter should fail on push error: %+v err=%v", ent, err)
 	}
-	if !inGroup(app, roomID, "alice") || r.uidRoom["alice"] != roomID {
+	if !inGroup(app, roomID, aliceID) || r.uidRoom[aliceID] != roomID {
 		t.Fatal("existing membership should stay")
 	}
 	alice.heal()
@@ -218,8 +218,8 @@ func TestReenterPushFailureKeepsExistingBind(t *testing.T) {
 func TestExitPushFailureIsReturned(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
-	roomID := clusterCreate(t, r, newConnectorSession("alice"))
-	bob := newConnectorSession("bob")
+	roomID := clusterCreate(t, r, newConnectorSession(t, aliceID))
+	bob := newConnectorSession(t, bobID)
 	clusterEnter(t, r, bob, roomID)
 
 	bob.failAll()
@@ -227,7 +227,7 @@ func TestExitPushFailureIsReturned(t *testing.T) {
 	if ex, err := r.Exit(ctx, &ExitReq{RoomID: roomID}); !errors.Is(err, errPush) {
 		t.Fatalf("exit should fail on push error: %+v err=%v", ex, err)
 	}
-	if inGroup(app, roomID, "bob") {
+	if inGroup(app, roomID, bobID) {
 		t.Fatal("membership should already be removed")
 	}
 	ctx, _ = bob.request()
@@ -245,7 +245,7 @@ func TestExitPushFailureIsReturned(t *testing.T) {
 func TestExitPushFailureKeepsEmptyRoomForRetry(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
-	alice := newConnectorSession("alice")
+	alice := newConnectorSession(t, aliceID)
 	roomID := clusterCreate(t, r, alice)
 	alice.failAll()
 	ctx, _ := alice.request()
@@ -268,8 +268,8 @@ func TestForgetIfLeftPushFailureAborts(t *testing.T) {
 		t.Run(op, func(t *testing.T) {
 			app := newFakeApp("room-10")
 			r := New(app, "connector", nil)
-			roomID := clusterCreate(t, r, newConnectorSession("alice"))
-			bob := newConnectorSession("bob")
+			roomID := clusterCreate(t, r, newConnectorSession(t, aliceID))
+			bob := newConnectorSession(t, bobID)
 			bob.front[SessionInstRoomID] = "gone-room"
 			bob.front[SessionInstServerID] = "room-10"
 			bob.failCall(1, false)
@@ -286,7 +286,7 @@ func TestForgetIfLeftPushFailureAborts(t *testing.T) {
 			if got := sessionInstRoomID(s); got != "gone-room" {
 				t.Fatalf("snapshot should keep the stale bind, got %q", got)
 			}
-			if r.owned.len() != 1 || inGroup(app, roomID, "bob") || r.uidRoom["bob"] != "" {
+			if r.owned.len() != 1 || inGroup(app, roomID, bobID) || r.uidRoom[bobID] != "" {
 				t.Fatalf("%s should stop before joining", op)
 			}
 		})
@@ -298,8 +298,8 @@ func TestReconcileLeaveMarkerPushFailureRollsBack(t *testing.T) {
 		t.Run(op, func(t *testing.T) {
 			app := newFakeApp("room-10")
 			r := New(app, "connector", nil)
-			roomID := clusterCreate(t, r, newConnectorSession("alice"))
-			bob := newConnectorSession("bob")
+			roomID := clusterCreate(t, r, newConnectorSession(t, aliceID))
+			bob := newConnectorSession(t, bobID)
 			bob.front[SessionInstLeaveRoomID] = "gone-room"
 			bob.failCall(2, false)
 			ctx, s := bob.request()
@@ -319,7 +319,7 @@ func TestReconcileLeaveMarkerPushFailureRollsBack(t *testing.T) {
 			if got := bob.get(SessionInstLeaveRoomID); got != "gone-room" {
 				t.Fatalf("leave marker should be kept after rollback, got %q", got)
 			}
-			if r.owned.len() != 1 || inGroup(app, roomID, "bob") {
+			if r.owned.len() != 1 || inGroup(app, roomID, bobID) {
 				t.Fatalf("%s should roll back the new membership", op)
 			}
 		})
@@ -369,8 +369,8 @@ func requireStaleBindRejected(t *testing.T, app *fakeApp, r *Room, c *connectorS
 func TestUnbindPushFailureRevokesStaleBind(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
-	roomID := clusterCreate(t, r, newConnectorSession("alice"))
-	bob := newConnectorSession("bob")
+	roomID := clusterCreate(t, r, newConnectorSession(t, aliceID))
+	bob := newConnectorSession(t, bobID)
 	staleLeftover(t, app, r, bob, roomID)
 	requireStaleBindRejected(t, app, r, bob, roomID)
 
@@ -407,7 +407,7 @@ func TestCreateUnbindPushFailureRevokesOwnerBind(t *testing.T) {
 	r := New(app, "connector", nil)
 	loc := NewMemoryLocator()
 	r.SetLocator(keepDirectoryLocator{loc})
-	alice := newConnectorSession("alice")
+	alice := newConnectorSession(t, aliceID)
 	app.membersErr = errors.New("members failed")
 	app.removeMemberErr = errors.New("remove failed")
 	alice.failCall(2, false)
@@ -441,7 +441,7 @@ func TestCreateUnbindPushFailureRevokesOwnerBind(t *testing.T) {
 // emptyRoom 创建房间后让房主断线，留下一间空房。
 func emptyRoom(t *testing.T, app *fakeApp, r *Room) string {
 	t.Helper()
-	alice := newConnectorSession("alice")
+	alice := newConnectorSession(t, aliceID)
 	roomID := clusterCreate(t, r, alice)
 	_, s := alice.request()
 	removeFrontendSessionGroups(app, s)
@@ -473,9 +473,9 @@ func TestExitAfterFailedJoinDoesNotReclaimEmptyRoom(t *testing.T) {
 			app := newFakeApp("room-10")
 			r := New(app, "connector", nil)
 			roomID := emptyRoom(t, app, r)
-			bob := newConnectorSession("bob")
+			bob := newConnectorSession(t, bobID)
 			app.membersErr = errors.New("members failed")
-			app.membersFailIfPresent = "bob"
+			app.membersFailIfPresent = bobID
 			bob.failCall(2, false)
 			ctx, _ := bob.request()
 			if _, err := r.Enter(ctx, &EnterReq{RoomID: roomID}); !errors.Is(err, errPush) {
@@ -483,7 +483,7 @@ func TestExitAfterFailedJoinDoesNotReclaimEmptyRoom(t *testing.T) {
 			}
 			app.membersErr, app.membersFailIfPresent = nil, ""
 			bob.heal()
-			if inGroup(app, roomID, "bob") || bob.get(SessionInstRoomID) != roomID {
+			if inGroup(app, roomID, bobID) || bob.get(SessionInstRoomID) != roomID {
 				t.Fatal("setup should leave a removed member with a stale connector bind")
 			}
 			if restart {
@@ -523,7 +523,7 @@ func TestExitAfterOtherFailedUnbindDoesNotReclaimEmptyRoom(t *testing.T) {
 			app := newFakeApp("room-10")
 			r := New(app, "connector", nil)
 			roomID := emptyRoom(t, app, r)
-			bob := newConnectorSession("bob")
+			bob := newConnectorSession(t, bobID)
 			bob.front[SessionInstRoomID] = roomID
 			bob.failAll()
 			ctx, _ := bob.request()
@@ -539,7 +539,7 @@ func TestExitAfterOtherFailedUnbindDoesNotReclaimEmptyRoom(t *testing.T) {
 func TestDeferredExitReclaimSurvivesRecovery(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
-	alice := newConnectorSession("alice")
+	alice := newConnectorSession(t, aliceID)
 	roomID := clusterCreate(t, r, alice)
 	alice.failAll()
 	for i := 0; i < 2; i++ {
