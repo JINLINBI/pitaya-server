@@ -5,12 +5,14 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/JINLINBI/pitaya-server/internal/obs"
 	"github.com/topfreegames/pitaya/v3/pkg/constants"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
@@ -44,7 +46,11 @@ func captureRoomLogs(t *testing.T) *syncLogBuffer {
 	buf := &syncLogBuffer{}
 	prev := log.Writer()
 	log.SetOutput(buf)
-	t.Cleanup(func() { log.SetOutput(prev) })
+	restoreObs := obs.SwapEventLogger(slog.New(slog.NewJSONHandler(buf, nil)))
+	t.Cleanup(func() {
+		restoreObs()
+		log.SetOutput(prev)
+	})
 	return buf
 }
 

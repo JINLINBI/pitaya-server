@@ -267,6 +267,7 @@ func runMonolith(port, nodeID int, hs *health.Server, platform *bootstrap.Platfo
 	rm := registerRoom(app, "connector", platform, nil, builder.SessionPool)
 	registerRoomInvite(app, platform, roominvite.NewLocalGate(rm), app)
 	registerParty(app, platform, party.NewLocalGate(rm), app)
+	attachOpsReader(hs, platform, opsParts{room: rm})
 
 	hs.SetReady(true)
 	log.Printf("monolith listening tcp :%d server_id=%s groups=memory", port, sid)
@@ -310,6 +311,9 @@ func runClusterFrontend(port, nodeID int, hs *health.Server, platform *bootstrap
 		if err := room.AddStickyRoute(app, roomLoc); err != nil {
 			log.Fatalf("room sticky route: %v", err)
 		}
+		attachOpsReader(hs, platform, opsParts{loc: roomLoc})
+	} else {
+		attachOpsReader(hs, platform, opsParts{})
 	}
 	// scaffold:frontend-sticky:begin
 	// scaffold:frontend-sticky:end
@@ -357,6 +361,7 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 			registerRoomInvite(app, platform, roominvite.WithOwnerBindCheck(roominvite.NewClusterGate(app, roomLoc), ownerBinds), app)
 			registerParty(app, platform, party.WithOwnerBindCheck(party.NewClusterGate(app, roomLoc), ownerBinds), app)
 		}
+		attachOpsReader(hs, platform, opsParts{})
 		log.Printf("account backend started server_id=%s etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	case "room":
@@ -372,11 +377,13 @@ func runClusterBackend(svType string, nodeID int, hs *health.Server, platform *b
 		if slices.Equal(cfg.Groups.Etcd.Endpoints, cfg.Cluster.SD.Etcd.Endpoints) {
 			roomLoc.EnableCleanup(cfg.Groups.Etcd.Prefix, cfg.Cluster.SD.Etcd.Prefix, svType)
 		}
-		registerRoom(app, "connector", platform, roomLoc, builder.SessionPool)
+		rm := registerRoom(app, "connector", platform, roomLoc, builder.SessionPool)
+		attachOpsReader(hs, platform, opsParts{room: rm})
 		log.Printf("room backend started server_id=%s groups=etcd etcd=%v nats=%s",
 			sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect)
 	default:
 		registerTypedBackend(app, svType, platform)
+		attachOpsReader(hs, platform, opsParts{})
 		log.Printf("%s backend started server_id=%s etcd=%v nats=%s need_db=%v",
 			svType, sid, cfg.Cluster.SD.Etcd.Endpoints, cfg.Cluster.RPC.Client.Nats.Connect, env.NeedDB(svType))
 	}

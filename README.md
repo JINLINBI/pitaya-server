@@ -158,7 +158,7 @@ go run ./cmd/client --addr 127.0.0.1:38081 --user bob --password secret --regist
 | `DRAIN_TIMEOUT` | SIGTERM 排空等待上限，默认 `15s` |
 | `LUBAN_DATA_DIR` | Luban 导出 JSON 目录 |
 | `CFG_WATCH` | `1` 时监听配置目录 JSON 变更并自动 Reload |
-| `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload`、`GET /admin/cfg`、`GET /admin/sessions`、`GET /metrics` 与 `/debug/pprof/`；生产缺省不设更安全 |
+| `ADMIN_TOKEN` | 设置后才暴露 `POST /admin/cfg/reload`、`GET /admin/cfg`、`GET /admin/ops`、`GET /admin/sessions`、`GET /metrics` 与 `/debug/pprof/`；生产缺省不设更安全 |
 | `PITAYA_CONFIG` | Pitaya YAML 路径；文件内默认值可被 `PITAYA_ETCD_ENDPOINTS` / `PITAYA_NATS_URL` 与启动参数覆盖 |
 | `PITAYA_MODULE_<NAME>` | 覆盖 YAML 模块开关，如 `PITAYA_MODULE_SHOP=0`；未知 `<NAME>` 启动失败 |
 | `ALLOW_DEMO_LOGIN` | `1` 时允许无密码 `connector.login` |

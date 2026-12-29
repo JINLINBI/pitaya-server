@@ -3,11 +3,11 @@ package sessionx
 import (
 	"context"
 	"errors"
-	"log"
 	"sync"
 	"time"
 
 	domain "github.com/JINLINBI/pitaya-server/internal/domain/account"
+	"github.com/JINLINBI/pitaya-server/internal/obs"
 	"github.com/topfreegames/pitaya/v3/pkg/modules"
 	"github.com/topfreegames/pitaya/v3/pkg/session"
 )
@@ -26,10 +26,10 @@ func accountRevoked(err error) bool {
 func kickSession(ctx context.Context, s session.Session, reason error) {
 	uid := s.UID()
 	if err := s.Kick(ctx); err != nil {
-		log.Printf("kick session failed uid=%s reason=%v err=%v", uid, reason, err)
+		obs.Event("session kick failed", "uid", uid, "reason", reason.Error(), "error", err.Error())
 		return
 	}
-	log.Printf("kicked session uid=%s reason=%v", uid, reason)
+	obs.Event("session kicked", "uid", uid, "reason", reason.Error())
 }
 
 // Rechecker 在 frontend 定期复查已绑定会话，踢掉账户已禁用或缺失的空闲会话。
@@ -53,7 +53,14 @@ func NewRechecker(pool session.SessionPool, interval time.Duration) *Rechecker {
 	r := &Rechecker{pool: pool, interval: interval, sessions: map[int64]session.Session{}}
 	pool.OnAfterSessionBind(r.track)
 	pool.OnSessionClose(r.forget)
+	SetRecheckTracked(r.trackedCount)
 	return r
+}
+
+func (r *Rechecker) trackedCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.sessions)
 }
 
 func (r *Rechecker) track(_ context.Context, s session.Session) error {
@@ -116,6 +123,8 @@ func (r *Rechecker) Sweep(ctx context.Context) {
 	}
 	r.mu.Unlock()
 
+	checked := 0
+	kicked := 0
 	for _, s := range snapshot {
 		if ctx.Err() != nil {
 			return
@@ -125,6 +134,7 @@ func (r *Rechecker) Sweep(ctx context.Context) {
 			r.forget(s)
 			continue
 		}
+		checked++
 		checkCtx, cancel := context.WithTimeout(ctx, recheckTimeout)
 		err := recheckAccount(checkCtx, uid)
 		cancel()
@@ -133,10 +143,13 @@ func (r *Rechecker) Sweep(ctx context.Context) {
 		}
 		if !accountRevoked(err) {
 			if ctx.Err() == nil {
-				log.Printf("session recheck skipped uid=%s err=%v", uid, err)
+				obs.Event("session recheck skipped", "uid", uid, "error", err.Error())
+				recordRecheckSweep(checked, kicked, true, err.Error())
 			}
 			return
 		}
 		kickSession(ctx, s, err)
+		kicked++
 	}
+	recordRecheckSweep(checked, kicked, false, "")
 }

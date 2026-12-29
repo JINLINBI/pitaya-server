@@ -50,6 +50,9 @@ func (c *countingRPCClient) Call(
 	res, err := c.RPCClient.Call(ctx, rpcType, rt, sess, msg, server)
 	if err != nil && isRPCTransportError(err) {
 		rpcErrors.Inc()
+		if rt != nil {
+			noteInternalRPC(rt.String())
+		}
 	}
 	return res, err
 }

@@ -35,11 +35,34 @@ var (
 		Name: "pitaya_rpc_errors_total",
 		Help: "handler / RPC 返回 error 的次数",
 	})
+	cfgDiskGauge = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "pitaya_cfg_disk_pending",
+		Help: "配置远端快照尚未完整落盘时为 1",
+	}, func() float64 {
+		if cfgDiskPending.Load() {
+			return 1
+		}
+		return 0
+	})
 	reqLog = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 )
 
 func init() {
-	registry.MustRegister(bindTotal, joinTotal, rpcErrors)
+	registry.MustRegister(bindTotal, joinTotal, rpcErrors, internalRPCErrors, cfgDiskGauge)
+}
+
+// Event 记录运维相关 JSON 日志（与请求日志共用 handler）。
+func Event(msg string, attrs ...any) {
+	reqLog.Info(msg, attrs...)
+}
+
+// SwapEventLogger 临时替换 Event / 请求日志输出（单测用）。
+func SwapEventLogger(l *slog.Logger) (restore func()) {
+	prev := reqLog
+	if l != nil {
+		reqLog = l
+	}
+	return func() { reqLog = prev }
 }
 
 // MetricsHandler 返回本进程薄计数的 Prometheus 文本。
@@ -94,6 +117,9 @@ func observe(serverID string, ctx context.Context, err error) {
 		attrs = append(attrs, "error", err.Error())
 		reqLog.Error("request", attrs...)
 		rpcErrors.Inc()
+		if isInternalRPCRoute(route) {
+			noteInternalRPC(route)
+		}
 	} else {
 		reqLog.Info("request", attrs...)
 	}
