@@ -552,6 +552,14 @@ func pushSession(ctx context.Context, s session.Session) error {
 	return err
 }
 
+// withRollbackErr 在回滚也失败时把回滚错误并入原错误。
+func withRollbackErr(err, rollbackErr error) error {
+	if rollbackErr == nil {
+		return err
+	}
+	return errors.Join(err, rollbackErr)
+}
+
 // leaveGroupOnClose 在会话断开时退组，意外失败只记日志。
 func leaveGroupOnClose(app pitaya.Pitaya, group, uid string) {
 	if err := app.GroupRemoveMember(context.Background(), group, uid); err != nil && !memberGone(err) {
@@ -647,10 +655,13 @@ func (h *Handler) Init() {
 func (h *Handler) rollbackJoin(ctx context.Context, s session.Session, err error) error {
 	if rmErr := h.app.GroupRemoveMember(ctx, GroupName, s.UID()); rmErr != nil && !memberGone(rmErr) {
 		log.Printf("${NAME}: rollback remove %s from %s failed: %v", s.UID(), GroupName, rmErr)
+		err = withRollbackErr(err, rmErr)
 	}
-	_ = s.Remove(SessionGroupID)
+	if rmErr := s.Remove(SessionGroupID); rmErr != nil {
+		err = withRollbackErr(err, rmErr)
+	}
 	if pushErr := pushSession(ctx, s); pushErr != nil {
-		return errors.Join(err, pushErr)
+		err = withRollbackErr(err, pushErr)
 	}
 	return err
 }
