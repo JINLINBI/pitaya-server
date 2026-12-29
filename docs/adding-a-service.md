@@ -147,7 +147,7 @@ db 模板在 `internal/domain/<name>/table.go` 生成 `s.table()`；group 模板
 
 样例与脚手架服务都走同一套启动开关（静态构建，无热插拔）。缺省全部开启。关闭后不注册该模块的路由、Push 与后台任务；调用其路由表现为未知路由。库表迁移仍执行，不删表。
 
-配置写在 `configs/pitaya.yaml` 的 `modules:` 段，或环境变量 `PITAYA_MODULE_<NAME>`（如 `PITAYA_MODULE_QUEST=0`）。未知名字、非法布尔值、或依赖不一致时启动失败。`account` 与 `connector` 不可关闭。某 `--type` 若没有任何该角色应当服务的已开启模块，启动失败（集群 `--type room` 在 `room` 关闭时失败；独立 `--type` 在其模块全关时失败）。`account` / `connector` / `monolith` 仍保留始终开启的平台能力，样例全关也可启动。不会自动打开已关闭的模块。
+配置写在 `configs/pitaya.yaml` 的 `modules:` 段，或环境变量 `PITAYA_MODULE_<NAME>`（如 `PITAYA_MODULE_QUEST=0`）。开关表、典型组合与 Luban 表规则见 [docs/config.md](./config.md)。未知名字、非法布尔值、或依赖不一致时启动失败。`account` 与 `connector` 不可关闭。某 `--type` 若没有任何该角色应当服务的已开启模块，启动失败（集群 `--type room` 在 `room` 关闭时失败；独立 `--type` 在其模块全关时失败）。`account` / `connector` / `monolith` 仍保留始终开启的平台能力，样例全关也可启动。不会自动打开已关闭的模块。
 
 内置依赖：
 
