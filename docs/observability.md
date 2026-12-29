@@ -57,6 +57,7 @@ curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/admin/cfg
 
 # 运维快照：配置磁盘滞后、room 目录租约/uncertain、会话复查、内部 RPC 失败计数
 curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/admin/ops
+# 字段含义、宽限期、分区行为与人工清理边界见 instance-room-ops.md
 
 # 本进程会话 dump（frontend / 单体上才有玩家 TCP 会话）
 curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/admin/sessions
@@ -71,3 +72,7 @@ curl -sS -H "X-Admin-Token: $ADMIN_TOKEN" http://127.0.0.1:8008/debug/pprof/
 会话 dump 含 `id` / `uid` / `remote_addr` 与会话 data。`GET /admin/sessions` 仍须 `ADMIN_TOKEN`。脱敏不只看键名：键名含 token / password / secret / jwt 等会替换为 `[redacted]`；键被改名或嵌套时，形如 JWT、`Bearer ` 前缀、bcrypt 哈希或 PEM 私钥的值同样替换。嵌套 map / 切片，以及看起来像 JSON 对象或数组的字符串，会继续往里扫。集群 backend 通常没有玩家 TCP 会话，列表可能为空。
 
 Pitaya `SessionPool` **没有**列出全部会话的公开方法。dump 使用公开的 `GetSessionCount` + `GetSessionByID` 按递增 ID 扫描（关闭的 ID 会留空洞）。这依赖当前实现里 frontend 会话 ID 从 1 递增；若 Pitaya 以后改分配策略，列表可能不全。扫描方式不放松脱敏。
+
+## 实例房运维（集群 room / connector）
+
+`room` 进程的 `/admin/ops.room.locator` 含租约 TTL、owner 离线宽限期（秒）与 `uncertain_rooms` / `pending_reattach` / `has_lost_groups`。`connector` 看 `session_recheck` 与 `internal_rpc_errors`。发布后应监控哪些字段、etcd 分区时清理为何暂停、以及何时用手工脚本清理无索引残留 Group，见 [instance-room-ops.md](./instance-room-ops.md)。

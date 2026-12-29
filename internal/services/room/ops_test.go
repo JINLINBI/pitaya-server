@@ -18,4 +18,7 @@ func TestRoomOpsStateIncludesLocator(t *testing.T) {
 	if len(st.Locator.UncertainRooms) != 1 || len(st.Locator.PendingReattach) != 1 {
 		t.Fatalf("uncertain/reattach: %+v", st.Locator)
 	}
+	if st.Locator.LeaseTTLSec <= 0 || st.Locator.OwnerGoneGraceSec <= st.Locator.LeaseTTLSec {
+		t.Fatalf("grace/ttl: %+v", st.Locator)
+	}
 }

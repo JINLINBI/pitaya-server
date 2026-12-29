@@ -126,7 +126,7 @@ Pitaya 官方 cluster demo 常用 Memory Groups；**本仓刻意不用**，否�
 - 未挂租约的旧目录键在 owner 连续 4 分钟离线后连同 Group 删除。
 - 本进程不在服务发现中或读取 etcd 失败时不清理，并重新计算离线时长。
 - owner 与 etcd 失联超过宽限期后回来时，若索引已被清理，直接丢弃该房，不再写回目录。
-- 本版本之前创建、没有索引键的 Group 在目录键过期后仍需人工清理；owner 以本版本恢复该房后会补上索引。
+- 本版本之前创建、没有索引键的 Group 在目录键过期后仍需人工清理；owner 以本版本恢复该房后会补上索引。步骤与风险见 [instance-room-ops.md](./instance-room-ops.md)。
 
 每副本设不同稳定 ID（见下）。
 
