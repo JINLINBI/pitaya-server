@@ -65,7 +65,7 @@ flowchart LR
 
 | 信号 | 位置 | 含义 / 动作 |
 |------|------|-------------|
-| `has_lost_groups` | `room.locator` | 本进程近期有索引被清导致的「丢房」；查同机日志 `room: deleted leftover group` |
+| `has_lost_groups` | `room.locator` | 本进程曾把房间记入 `lostGroups`（例如换租约时发现索引已不存在）；与**其它** room 副本日志里的 `room: deleted leftover group` 不是同一信号 |
 | `uncertain_rooms` / `pending_reattach` | `room.locator` | 目录写入或换租约未决；非空持续数分钟 → 查 etcd 与 `room locator lease recovery failed` 结构化日志 |
 | `rebind_pending` | `room` | 本机重绑目录排队；实例房流量异常时可对照 |
 | `leftover_members` / `leftover_retry_pending` | `room` | leftover 退组重试积压 |

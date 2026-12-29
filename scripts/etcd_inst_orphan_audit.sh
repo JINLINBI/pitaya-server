@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 审计（并可选删除）无目录、无 group 索引的 inst:* etcd Group（升级前残留）。
-# 默认 dry-run。依赖 etcdctl v3。
+# 默认 dry-run。需要 etcdctl v3（ETCDCTL_API=3；键存在性用 get --keys-only，不用 --count-only）。
 #
 #   PITAYA_ETCD_ENDPOINTS=127.0.0.1:2379 ./scripts/etcd_inst_orphan_audit.sh
 #   PITAYA_ETCD_ENDPOINTS=127.0.0.1:2379 ./scripts/etcd_inst_orphan_audit.sh --apply
@@ -36,6 +36,21 @@ fi
 export ETCDCTL_API=3
 etcd=(etcdctl --endpoints="$endpoints")
 
+# etcd_key_present 在键存在时返回 0；键不存在返回 1。etcd 不可达时终止脚本。
+etcd_key_present() {
+	local key="$1"
+	local out code
+	set +e
+	out=$("${etcd[@]}" get "$key" --keys-only 2>&1)
+	code=$?
+	set -e
+	if [[ $code -ne 0 ]]; then
+		echo "etcd get failed for $key: $out" >&2
+		exit 1
+	fi
+	[[ -n "$out" ]]
+}
+
 group_root="${groups_prefix}groups/inst:"
 echo "== inst group orphan audit =="
 echo "endpoints=$endpoints"
@@ -69,13 +84,10 @@ for key in "${group_keys[@]}"; do
 	loc_key="${loc_prefix}${room_id}"
 	index_key="${index_prefix}${room_id}"
 
-	loc_count=$("${etcd[@]}" get "$loc_key" --count-only 2>/dev/null | awk '{print $2}' || echo 0)
-	index_count=$("${etcd[@]}" get "$index_key" --count-only 2>/dev/null | awk '{print $2}' || echo 0)
-
-	if [[ "${loc_count:-0}" -gt 0 ]]; then
+	if etcd_key_present "$loc_key"; then
 		continue
 	fi
-	if [[ "${index_count:-0}" -gt 0 ]]; then
+	if etcd_key_present "$index_key"; then
 		continue
 	fi
 	candidates+=("$room_id")
