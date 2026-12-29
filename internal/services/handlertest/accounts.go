@@ -19,7 +19,26 @@ type scopedMemory struct {
 	svc  *domain.Service
 }
 
-var memoryByScope sync.Map
+var (
+	memoryByScope  sync.Map
+	testAccountMu    sync.Mutex
+	testAccountHeld  sync.Map // testScope -> struct{}
+)
+
+// 进程级账户门不是并行安全的：同一 package 内 t.Parallel 测试须串行安装/使用门。
+func holdTestAccountGate(t testing.TB) {
+	t.Helper()
+	scope := testScope(t.Name())
+	if _, ok := testAccountHeld.Load(scope); ok {
+		return
+	}
+	testAccountMu.Lock()
+	testAccountHeld.Store(scope, struct{}{})
+	t.Cleanup(func() {
+		testAccountHeld.Delete(scope)
+		testAccountMu.Unlock()
+	})
+}
 
 func testScope(name string) string {
 	if i := strings.Index(name, "/"); i >= 0 {
@@ -52,6 +71,7 @@ func seedPlayerIDs(t testing.TB, repo *domain.Repository, uids ...string) {
 // 之后用这些 UID 构造的 Bound 会话会经过真实账户复查。测试结束时清掉账户门。
 func UseAccounts(t testing.TB, repo *domain.Repository, uids ...string) {
 	t.Helper()
+	holdTestAccountGate(t)
 	seedPlayerIDs(t, repo, uids...)
 	svc := domain.NewService(repo, nil, func() *gencfg.Tables { return nil })
 	sessionx.SetAccountGate(sessionx.LocalAccounts{Accounts: svc})
@@ -62,6 +82,7 @@ func UseAccounts(t testing.TB, repo *domain.Repository, uids ...string) {
 // 同一顶层 Test 及其子测试复用同一内存库，多次调用只追加缺失的 player_id。
 func UseMemoryAccounts(t testing.TB, uids ...string) {
 	t.Helper()
+	holdTestAccountGate(t)
 	scope := testScope(t.Name())
 	if v, ok := memoryByScope.Load(scope); ok {
 		mem := v.(*scopedMemory)

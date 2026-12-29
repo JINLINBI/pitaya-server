@@ -240,7 +240,6 @@ func TestReconcilePushFailureRestoresAllLeaveMarkers(t *testing.T) {
 }
 
 func TestBackgroundRetryRemovesLeftoverMember(t *testing.T) {
-	t.Parallel()
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
 	aliceCtx, _ := boundStub(t, aliceID)
@@ -263,7 +262,6 @@ func TestBackgroundRetryRemovesLeftoverMember(t *testing.T) {
 }
 
 func TestBackgroundRetryKeepsReboundMember(t *testing.T) {
-	t.Parallel()
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
 	aliceCtx, _ := boundStub(t, aliceID)
@@ -283,7 +281,6 @@ func TestBackgroundRetryKeepsReboundMember(t *testing.T) {
 
 // TestBackgroundRetrySerializesWithEnter 让后台补退与 Enter 并发，成功进房的玩家必须留在组内。
 func TestBackgroundRetrySerializesWithEnter(t *testing.T) {
-	t.Parallel()
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
 	aliceCtx, _ := boundStub(t, aliceID)
@@ -329,7 +326,6 @@ func TestBackgroundRetrySerializesWithEnter(t *testing.T) {
 }
 
 func TestLeftoverRetryStopsOnShutdown(t *testing.T) {
-	t.Parallel()
 	a := newLeftoverApp()
 	r := New(a, "connector", nil)
 	aliceCtx, _ := boundStub(t, aliceID)
@@ -458,7 +454,6 @@ func TestLeftoverMemberExcludedFromBroadcasts(t *testing.T) {
 }
 
 func TestBackgroundRetryKeepsRevokedStaleBind(t *testing.T) {
-	t.Parallel()
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
 	roomID := emptyRoom(t, app, r)
