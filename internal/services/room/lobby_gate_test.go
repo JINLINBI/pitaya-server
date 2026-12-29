@@ -169,6 +169,45 @@ func TestLobbyJoinPushFailureRollsBack(t *testing.T) {
 	}
 }
 
+func TestLobbyJoinIncompleteRollbackKicksWhenStillInGroup(t *testing.T) {
+	app := newFakeApp("room-10")
+	r := New(app, "connector", nil)
+	r.Init()
+	alice := newConnectorSession(t, aliceID)
+	kicked := false
+	alice.onKick = func(_ context.Context, s session.Session) {
+		kicked = true
+		app.removeMemberErr = nil
+		removeFrontendSessionGroups(app, s)
+		alice.front[lobbyJoinedKey] = ""
+	}
+	alice.fail = func(call int) (error, bool) {
+		if call == 1 {
+			return errPush, true // join marker applied on connector, then error
+		}
+		if call == 2 {
+			return errPush, false // rollback marker clear fails
+		}
+		return nil, false
+	}
+	app.removeMemberErr = errors.New("group remove failed")
+	ctx, _ := alice.request()
+	if joined, err := r.Join(ctx); err == nil {
+		t.Fatalf("join should fail: %+v", joined)
+	}
+	if !kicked {
+		t.Fatal("incomplete rollback should kick session still in lobby group")
+	}
+	if inLobby(app, aliceID) {
+		t.Fatal("kicked session should leave lobby group")
+	}
+	ctx, _ = alice.request()
+	r.Message(ctx, &UserMessage{Content: "must not send"})
+	if n := app.broadcastCount("onMessage"); n != 0 {
+		t.Fatalf("after kick must not broadcast, got %d", n)
+	}
+}
+
 func TestLobbyJoinPushFailureLeftoverCannotMessage(t *testing.T) {
 	app := newFakeApp("room-10")
 	r := New(app, "connector", nil)
