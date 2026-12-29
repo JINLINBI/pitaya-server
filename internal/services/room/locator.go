@@ -740,12 +740,15 @@ func (e *EtcdLocator) adoptUncertainLocked(ctx context.Context) {
 
 // LocatorOps 集群目录租约、不确定写入与重挂状态（GET /admin/ops）。
 type LocatorOps struct {
-	OwnerStarted    bool     `json:"owner_started"`
-	LeaseID         uint64   `json:"lease_id,omitempty"`
-	OwnedRooms      int      `json:"owned_rooms"`
-	UncertainRooms  []string `json:"uncertain_rooms,omitempty"`
-	PendingReattach []string `json:"pending_reattach,omitempty"`
-	HasLostGroups   bool     `json:"has_lost_groups"`
+	OwnerStarted       bool     `json:"owner_started"`
+	LeaseID            uint64   `json:"lease_id,omitempty"`
+	LeaseTTLSec        int      `json:"lease_ttl_sec"`
+	OwnerGoneGraceSec  int      `json:"owner_gone_grace_sec"`
+	CleanupIntervalSec int      `json:"cleanup_interval_sec"`
+	OwnedRooms         int      `json:"owned_rooms"`
+	UncertainRooms     []string `json:"uncertain_rooms,omitempty"`
+	PendingReattach    []string `json:"pending_reattach,omitempty"`
+	HasLostGroups      bool     `json:"has_lost_groups"`
 }
 
 // OpsState 返回本进程 etcd 目录运维快照；只读，不含玩家数据。
@@ -756,9 +759,12 @@ func (e *EtcdLocator) OpsState() *LocatorOps {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := &LocatorOps{
-		OwnerStarted:  e.ownerStarted,
-		OwnedRooms:    len(e.owned),
-		HasLostGroups: e.hasLostGroups.Load(),
+		OwnerStarted:       e.ownerStarted,
+		OwnedRooms:         len(e.owned),
+		HasLostGroups:      e.hasLostGroups.Load(),
+		LeaseTTLSec:        int(LocatorLeaseTTL / time.Second),
+		OwnerGoneGraceSec:  int(ownerGoneGrace / time.Second),
+		CleanupIntervalSec: int(leaseCleanupInterval / time.Second),
 	}
 	if e.leaseID != 0 {
 		out.LeaseID = uint64(e.leaseID)

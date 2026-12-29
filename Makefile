@@ -1,4 +1,4 @@
-.PHONY: build test luban new-service test-new-service up up-postgres up-mysql down rebuild logs ps wait-healthy cluster-smoke dual-room-smoke instance-room-smoke obs-check verify verify-dual-room verify-instance-room migrate-up migrate-down migrate-status sqlite-backup sqlite-restore clean
+.PHONY: build test luban new-service test-new-service up up-postgres up-mysql down rebuild logs ps wait-healthy cluster-smoke dual-room-smoke instance-room-smoke obs-check orphan-audit verify verify-dual-room verify-instance-room migrate-up migrate-down migrate-status sqlite-backup sqlite-restore clean
 
 build:
 	go build -o bin/server ./cmd/server
@@ -62,6 +62,11 @@ wait-healthy:
 obs-check:
 	chmod +x ./scripts/obs_check.sh
 	./scripts/obs_check.sh
+
+# 列出无目录、无 group 索引的 inst:* Group（默认 dry-run；见 docs/instance-room-ops.md）
+orphan-audit:
+	chmod +x ./scripts/etcd_inst_orphan_audit.sh
+	./scripts/etcd_inst_orphan_audit.sh
 
 cluster-smoke:
 	chmod +x ./scripts/cluster_smoke.sh
